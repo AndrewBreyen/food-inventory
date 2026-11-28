@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >-
-  Shared household food inventory stack with private CloudFront hosting,
+  Shared household food inventory stack with optional CloudFront hosting,
   Cognito sign-in, an authenticated HTTP API, Lambda, and DynamoDB.
 Metadata:
   AWSToolsMetrics:
@@ -16,6 +16,36 @@ Metadata:
       - at: ../README.md
         has: Architecture choices, data access patterns, local use, scanner path, deployment steps
         scope: project
+Parameters:
+  ScannerTokenSha256:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([a-f0-9]{64})?$'
+    Description: SHA-256 digest of the Home Assistant scanner token. An empty value disables scanner access.
+  InventoryRuntimeNamePrefix:
+    Type: String
+    Default: pantry-food-inventory
+    AllowedPattern: '^[a-z][a-z0-9-]{0,20}$'
+    Description: Resource name prefix permitted by the inventory CloudFormation execution role.
+  InventoryTableName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([A-Za-z0-9_.-]{3,255})?$'
+    Description: Optional explicit name for the inventory table on a new deployment.
+  InventoryWebBucketName:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([a-z0-9][a-z0-9-]{1,61}[a-z0-9])?$'
+    Description: Optional explicit name for the private web assets bucket on a new deployment.
+  UseCloudFront:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Set false to serve the app through the same HTTPS API when CloudFront is unavailable.
+Conditions:
+  HasInventoryTableName: !Not [!Equals [!Ref InventoryTableName, '']]
+  HasInventoryWebBucketName: !Not [!Equals [!Ref InventoryWebBucketName, '']]
+  UseCloudFrontDistribution: !Equals [!Ref UseCloudFront, 'true']
 Resources:
   InventoryTable:
     Type: AWS::DynamoDB::Table
@@ -28,9 +58,11 @@ Resources:
         mutable: change-with-constraints
         mutability:
           KeySchema: must-never-change
+          TableName: must-never-change
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
+      TableName: !If [HasInventoryTableName, !Ref InventoryTableName, !Ref AWS::NoValue]
       AttributeDefinitions:
         - AttributeName: pk
           AttributeType: S
@@ -50,6 +82,9 @@ Resources:
       DeletionProtectionEnabled: true
       SSESpecification:
         SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
       Tags:
         - Key: App
           Value: pantry-food-inventory
@@ -112,7 +147,7 @@ Resources:
   InventoryLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
-      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-InventoryApi
+      LogGroupName: !Sub /aws/lambda/${InventoryRuntimeNamePrefix}-InventoryApi-live
       RetentionInDays: 7
       Tags:
         - Key: App
@@ -125,6 +160,7 @@ Resources:
         must:
           - Do not add wildcard data-plane permissions or access to unrelated tables
     Properties:
+      RoleName: !Sub ${InventoryRuntimeNamePrefix}-InventoryLambdaRole-live
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
@@ -147,8 +183,13 @@ Resources:
                   - dynamodb:Query
                   - dynamodb:UpdateItem
                   - dynamodb:DeleteItem
-                  - dynamodb:TransactWriteItems
                 Resource: !GetAtt InventoryTable.Arn
+              - Effect: Allow
+                Action: dynamodb:ConditionCheckItem
+                Resource: !GetAtt InventoryTable.Arn
+                Condition:
+                  StringEquals:
+                    dynamodb:EnclosingOperation: TransactWriteItems
         - PolicyName: InventoryLogWrite
           PolicyDocument:
             Version: '2012-10-17'
@@ -164,10 +205,12 @@ Resources:
       com.aws.cloudformation.Context:
         why: Implements the same /api contract as the local JSON server; SAM maps authenticated HTTP API events to the bundled Node 22 handler
         must:
-          - Require Cognito JWT authorization on every API route
+          - Protect browser API routes with Cognito JWT authorization
+          - Accept the Home Assistant credential only on the scanner submission route
           - Keep stock and event writes in a DynamoDB transaction
         mutable: change-with-constraints
     Properties:
+      FunctionName: !Sub ${InventoryRuntimeNamePrefix}-InventoryApiFunction-live
       CodeUri: ../.build/lambda/
       Runtime: nodejs22.x
       Handler: index.handler
@@ -179,10 +222,37 @@ Resources:
       Environment:
         Variables:
           TABLE_NAME: !Ref InventoryTable
+          SCANNER_TOKEN_SHA256: !Ref ScannerTokenSha256
+          WEB_USER_POOL_ID: !Ref HouseholdUsers
+          WEB_USER_POOL_CLIENT_ID: !Ref HouseholdWebClient
       Description: Household inventory API used by the React pantry app
       Tags:
         App: pantry-food-inventory
       Events:
+        HomePageRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref InventoryHttpApi
+            Path: /
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        RuntimeConfigRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref InventoryHttpApi
+            Path: /runtime-config.json
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        WebsiteAssetsRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref InventoryHttpApi
+            Path: /assets/{filename}
+            Method: GET
+            Auth:
+              Authorizer: NONE
         StateRoute:
           Type: HttpApi
           Properties:
@@ -195,12 +265,26 @@ Resources:
             ApiId: !Ref InventoryHttpApi
             Path: /api/products
             Method: POST
+        ProductLookupRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref InventoryHttpApi
+            Path: /api/products/lookup/{barcode}
+            Method: GET
         ScanRoute:
           Type: HttpApi
           Properties:
             ApiId: !Ref InventoryHttpApi
             Path: /api/scans
             Method: POST
+        HomeAssistantScanRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref InventoryHttpApi
+            Path: /api/integrations/home-assistant/scans
+            Method: POST
+            Auth:
+              Authorizer: HomeAssistantAuthorizer
         StockRoute:
           Type: HttpApi
           Properties:
@@ -224,6 +308,15 @@ Resources:
         MaxAge: 3600
       Auth:
         Authorizers:
+          HomeAssistantAuthorizer:
+            FunctionArn: !GetAtt InventoryApiFunction.Arn
+            AuthorizerPayloadFormatVersion: '2.0'
+            EnableSimpleResponses: true
+            EnableFunctionDefaultPermissions: true
+            Identity:
+              Headers:
+                - Authorization
+              ReauthorizeEvery: 0
           HouseholdJwtAuthorizer:
             IdentitySource: $request.header.Authorization
             JwtConfiguration:
@@ -245,6 +338,7 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
+      BucketName: !If [HasInventoryWebBucketName, !Ref InventoryWebBucketName, !Ref AWS::NoValue]
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
@@ -267,6 +361,7 @@ Resources:
           Value: pantry-food-inventory
   WebAssetsBucketPolicy:
     Type: AWS::S3::BucketPolicy
+    Condition: UseCloudFrontDistribution
     Properties:
       Bucket: !Ref WebAssetsBucket
       PolicyDocument:
@@ -304,6 +399,7 @@ Resources:
         SigningProtocol: sigv4
   PantryDistribution:
     Type: AWS::CloudFront::Distribution
+    Condition: UseCloudFrontDistribution
     Metadata:
       com.aws.cloudformation.Context:
         why: One HTTPS origin serves the React app, runtime Cognito config, and API; same-origin requests simplify browser auth and avoid CORS dependence
@@ -381,9 +477,13 @@ Resources:
           CloudFrontDefaultCertificate: true
 Outputs:
   AppUrl:
-    Description: HTTPS URL of the pantry app after uploading the built frontend assets.
-    Value: !Sub https://${PantryDistribution.DomainName}
+    Description: HTTPS URL of the pantry app.
+    Value: !If
+      - UseCloudFrontDistribution
+      - !Sub https://${PantryDistribution.DomainName}
+      - !Sub https://${InventoryHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
   DistributionId:
+    Condition: UseCloudFrontDistribution
     Description: CloudFront distribution ID used to invalidate cached frontend files after uploads.
     Value: !Ref PantryDistribution
   AssetsBucketName:

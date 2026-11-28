@@ -10,7 +10,7 @@ Use Node.js 22.12 or newer (`.nvmrc` points to 22). Run `npm install`, then `npm
 
 - React pantry interface with product search, categories, low stock, add/remove actions, and recent activity.
 - Barcode camera support in browsers that provide `BarcodeDetector`, plus a manual field that works with keyboard-wedge USB/Bluetooth scanners.
-- Open Food Facts lookup with manual correction.
+- Open Food Facts lookup that automatically adds matched products after a new barcode is scanned.
 - Local Node API and JSON persistence for development.
 - AWS SAM template for Cognito sign-in, API Gateway HTTP API, Lambda, DynamoDB, private S3 hosting, and CloudFront.
 - Cloud builds read Cognito configuration from a deployment-generated `/runtime-config.json`; local development doesn't require AWS credentials.
@@ -27,16 +27,18 @@ This model suits a small household and key-based lookups. If expiration tracking
 
 `infra/food-inventory.yaml` is an AWS SAM template. SAM defines the Lambda function, authenticated HTTP API routes, and their connection; CloudFormation still creates and manages the stack and the remaining AWS resources. The function source is bundled locally, then SAM uploads the built package to the existing artifact bucket under the `inventory-api/` prefix.
 
+The live household app uses [its API Gateway HTTPS address](https://b02s1hcyg6.execute-api.us-east-1.amazonaws.com/). AWS requires account verification to create its CloudFront distribution. The `pantry-food-inventory-service` stack remains in `UPDATE_FAILED`, and the live default API stage, three public frontend routes, and current Lambda bundle were deployed directly. Review the stage and API routes before executing a stack update or rollback because those operations can remove resources from a failed deployment.
+
 The CloudFormation execution role `PantryFoodInventoryCloudFormationExecution` and artifact bucket already exist. The first stack creation reached `ROLLBACK_COMPLETE` before any resources were created because the plain Lambda resource's `Tags` property was a map; CloudFormation expected an array of tag objects. The SAM function uses the map format SAM expects and translates it to CloudFormation's format.
 
 When the validation finding is resolved, build the Lambda bundle, then deploy from a shell that has AWS credentials allowed to upload to the artifact bucket, create/update the stack, and pass the execution role:
 
 ```sh
 npm install
+npm run build
 npm run package:lambda
 sam validate --template-file infra/food-inventory.yaml
 sam build --template-file infra/food-inventory.yaml
-npm run build
 sam deploy \
   --template-file infra/food-inventory.yaml \
   --stack-name pantry-food-inventory \
@@ -49,7 +51,9 @@ sam deploy \
 
 SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. The existing execution policy currently allows reading only `inventory-api.zip`; before deploying the SAM package, update that role policy to allow `s3:GetObject` on `arn:aws:s3:::pantry-artifacts-475693412214-us-east-1-an/inventory-api/*`.
 
-After deployment, read the `AssetsBucketName`, `UserPoolId`, and `UserPoolClientId` stack outputs. Upload the frontend and runtime Cognito settings, then invalidate CloudFront so the new app appears:
+Set `UseCloudFront=false` in the SAM deployment parameters to serve the public sign-in page and compiled assets directly through API Gateway. The Lambda package includes the frontend and generates the public Cognito settings from its environment. Inventory requests still require Cognito sign-in, and Home Assistant uses its own credential.
+
+For CloudFront hosting, read the `AssetsBucketName`, `UserPoolId`, and `UserPoolClientId` stack outputs. Upload the frontend and runtime Cognito settings, then invalidate CloudFront so the new app appears:
 
 ```sh
 aws s3 sync dist/ s3://YOUR-ASSETS-BUCKET --delete
@@ -64,3 +68,21 @@ AWS usage can incur charges. DynamoDB uses provisioned capacity within the servi
 ## Scanner path
 
 Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint already accepts a barcode and add/remove action, but hosted requests require Cognito authorization.
+
+The hosted API also accepts one-item adds from Home Assistant at
+`POST /api/integrations/home-assistant/scans`. Set the stack's
+`ScannerTokenSha256` to the lowercase SHA-256 digest of a 32-byte random
+token encoded as lowercase hex. Store the token itself in Home Assistant's
+secrets and send it as an HTTPS Authorization bearer token. If the digest
+parameter is empty, the scanner endpoint rejects all requests.
+
+Trigger on `eyoyo_barcode_scanned` and forward the barcode as text with the
+Home Assistant event context ID, for example
+`{"barcode":"000100","eventId":"01M8G1EF6TPQT2351TT9YEWDA1"}`. Submit each
+event with its own context ID. Retries using the same ID within seven days
+do not change stock twice. Unknown barcodes appear in the pending setup list.
+The hosted scanner looks up the barcode in [Open Food Facts](https://world.openfoodfacts.org/) after recording the scan. An exact match creates the product and applies the accumulated scans in one transaction. The inventory keeps the barcode exactly as scanned, including any leading zeros. Scans without a match or received during an outage remain available for manual entry.
+
+### Eyoyo mode labels
+
+The Eyoyo starts in Add mode. Scan the Code 128 label `PANTRY-MODE-ADD` or `PANTRY-MODE-REMOVE` to switch what subsequent product scans do. The selected mode stays in effect until the other label is scanned, including after a scanner or Home Assistant restart. Scan the Add label when you finish removing items. Remove mode also cancels one unit from a matching pending barcode and clears the entry when the last unit is removed. If the barcode has no stock or pending units, Remove leaves the inventory as it is.

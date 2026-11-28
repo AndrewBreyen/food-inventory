@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import foodFacts from './open-food-facts.cjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dataDir = join(root, 'data');
@@ -51,6 +52,14 @@ const server = createServer(async (req, res) => {
   try {
     if (url.pathname === '/api/health') return json(res, 200, { ok: true });
     if (url.pathname === '/api/state' && req.method === 'GET') return json(res, 200, await loadState());
+    if (req.method === 'GET' && url.pathname.startsWith('/api/products/lookup/')) {
+      const barcode = url.pathname.slice('/api/products/lookup/'.length);
+      try {
+        return json(res, 200, { details: await foodFacts.lookUpBarcode(barcode) });
+      } catch {
+        return json(res, 503, { error: 'Open Food Facts is unavailable right now.' });
+      }
+    }
 
     if (url.pathname === '/api/products' && req.method === 'POST') {
       const input = await body(req);
@@ -90,12 +99,24 @@ const server = createServer(async (req, res) => {
         const product = state.products.find(item => item.barcode === barcode);
         if (!product) {
           let pending = state.pendingScans.find(scan => scan.barcode === barcode);
+          if (input.action === 'remove') {
+            if (!pending) return { status: 'nothing_to_remove' };
+            const remaining = Math.max(0, (pending.delta ?? pending.count) - 1);
+            if (remaining === 0) {
+              state.pendingScans = state.pendingScans.filter(scan => scan.id !== pending.id);
+            } else {
+              pending.count = Math.max(remaining, pending.count - 1);
+              pending.delta = remaining;
+              pending.lastSeenAt = new Date().toISOString();
+            }
+            return { status: 'pending_removed', remaining };
+          }
           if (!pending) {
             pending = { id: randomUUID(), barcode, count: 0, delta: 0, firstSeenAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() };
             state.pendingScans.unshift(pending);
           }
+          pending.delta = (pending.delta ?? pending.count) + 1;
           pending.count += 1;
-          pending.delta = Number(pending.delta || 0) + (input.action === 'remove' ? -1 : 1);
           pending.lastSeenAt = new Date().toISOString();
           return { status: 'needs_product', pending };
         }
