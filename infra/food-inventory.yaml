@@ -42,10 +42,16 @@ Parameters:
     Default: 'true'
     AllowedValues: ['true', 'false']
     Description: Set false to serve the app through the same HTTPS API when CloudFront is unavailable.
+  GitHubPagesUserPoolClientId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^([a-zA-Z0-9]+)?$'
+    Description: Optional public OAuth client ID in the household user pool for GitHub Pages.
 Conditions:
   HasInventoryTableName: !Not [!Equals [!Ref InventoryTableName, '']]
   HasInventoryWebBucketName: !Not [!Equals [!Ref InventoryWebBucketName, '']]
   UseCloudFrontDistribution: !Equals [!Ref UseCloudFront, 'true']
+  HasGitHubPagesClient: !Not [!Equals [!Ref GitHubPagesUserPoolClientId, '']]
 Resources:
   InventoryTable:
     Type: AWS::DynamoDB::Table
@@ -322,6 +328,7 @@ Resources:
             JwtConfiguration:
               Audience:
                 - !Ref HouseholdWebClient
+                - !If [HasGitHubPagesClient, !Ref GitHubPagesUserPoolClientId, !Ref AWS::NoValue]
               Issuer: !Sub https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${HouseholdUsers}
         DefaultAuthorizer: HouseholdJwtAuthorizer
       Tags:

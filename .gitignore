@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-pages/
 .build/
 inventory-api.zip
 data/inventory.json

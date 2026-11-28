@@ -63,6 +63,14 @@ aws cloudfront create-invalidation --distribution-id YOUR-DISTRIBUTION-ID --path
 
 Create the first user in the Cognito console; self-registration is disabled. Use the `AppUrl` output to open the app.
 
+## GitHub Pages
+
+[Food Inventory on GitHub Pages](https://andrewbreyen.github.io/food-inventory/) uses the same AWS API, household accounts, and inventory as the AWS site. The Pages deployment redirects password entry to AWS Cognito. Home Assistant sends scans directly to the AWS API.
+
+The GitHub Actions workflow builds and publishes Pages from `main`. Use `npm run build:pages` to build locally into `dist-pages/`. The `/food-inventory/` asset path is set in the Vite configuration. The AWS and local builds continue to use `npm run build` and `dist/`.
+
+`public-pages/runtime-config.json` contains public connection settings. The Pages Cognito client is in the same user pool as the AWS site and uses the authorization code flow with PKCE. Its sign-in and sign-out URLs match the Pages URL exactly. The inventory API accepts tokens from both clients. Set `GitHubPagesUserPoolClientId` to the Pages client ID when deploying the infrastructure for both sites.
+
 AWS usage can incur charges. DynamoDB uses provisioned capacity within the service's published free allowance, if available on the account. S3, CloudFront, API Gateway, Lambda, Cognito, backups, logs, and data transfer also have account-specific pricing and free-tier rules. Check current pricing and billing alerts before deploying; free-tier eligibility and remaining credits could not be verified from the connected role.
 
 ## Scanner path

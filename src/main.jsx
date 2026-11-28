@@ -1,18 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Amplify } from 'aws-amplify';
-import { confirmResetPassword, confirmSignIn, fetchAuthSession, getCurrentUser, resetPassword, signIn, signOut } from 'aws-amplify/auth';
+import { confirmResetPassword, confirmSignIn, fetchAuthSession, getCurrentUser, resetPassword, signIn, signInWithRedirect, signOut } from 'aws-amplify/auth';
 import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
-import { sessionStorage } from 'aws-amplify/utils';
+import { Hub, sessionStorage } from 'aws-amplify/utils';
 import './styles.css';
 
 let cloudAuth = false;
+let apiBaseUrl = '';
 
 const categories = ['Pantry', 'Produce', 'Dairy', 'Frozen', 'Beverages', 'Snacks', 'Other'];
 const api = async (path, options = {}) => {
   const session = cloudAuth ? await fetchAuthSession() : null;
   const token = session?.tokens?.idToken?.toString();
-  const response = await fetch(path, { ...options, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) } });
+  const response = await fetch(`${apiBaseUrl}${path}`, { ...options, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) } });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || 'Something went wrong.');
   return data;
@@ -194,6 +195,97 @@ function SignInGate({ children }) {
   </main>;
 }
 
+function PagesSignInGate({ children }) {
+  const [session, setSession] = useState(undefined);
+  const [configured, setConfigured] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    function fail(message) {
+      if (controller.signal.aborted) return;
+      setError(message);
+      setSession(null);
+    }
+    async function readSession() {
+      try {
+        const auth = await fetchAuthSession();
+        if (!controller.signal.aborted) setSession(auth.tokens?.idToken ?? null);
+      } catch {
+        fail('Could not load your sign-in session. Try signing in again.');
+      }
+    }
+    const stopListening = Hub.listen('auth', ({ payload }) => {
+      if (payload.event === 'signInWithRedirect') void readSession();
+      if (payload.event === 'signInWithRedirect_failure') fail('AWS sign-in did not finish. Try again.');
+    });
+    async function initialize() {
+      try {
+        const response = await fetch(`${import.meta.env.BASE_URL}runtime-config.json`, { signal: controller.signal });
+        if (!response.ok) throw new Error('Missing runtime configuration');
+        const config = await response.json();
+        if (controller.signal.aborted) return;
+        const apiUrl = new URL(config.apiBaseUrl);
+        const siteUrl = new URL(config.siteUrl);
+        if (apiUrl.protocol !== 'https:' || siteUrl.href !== new URL(import.meta.env.BASE_URL, window.location.origin).href ||
+            !config.authDomain?.endsWith('.amazoncognito.com') || !config.userPoolId || !config.userPoolClientId) {
+          throw new Error('Invalid runtime configuration');
+        }
+        apiBaseUrl = apiUrl.origin;
+        cloudAuth = true;
+        cognitoUserPoolsTokenProvider.setKeyValueStorage(sessionStorage);
+        Amplify.configure({ Auth: { Cognito: {
+          userPoolId: config.userPoolId,
+          userPoolClientId: config.userPoolClientId,
+          loginWith: { oauth: {
+            domain: config.authDomain,
+            scopes: ['openid', 'email'],
+            redirectSignIn: [siteUrl.href],
+            redirectSignOut: [siteUrl.href],
+            responseType: 'code',
+          } },
+        } } });
+        setConfigured(true);
+        await readSession();
+      } catch {
+        fail('Food Inventory sign-in could not be loaded. Refresh to try again.');
+      }
+    }
+    void initialize();
+    return () => {
+      controller.abort();
+      stopListening();
+    };
+  }, []);
+
+  async function openSignIn() {
+    setError('');
+    setBusy(true);
+    try {
+      await signInWithRedirect();
+    } catch {
+      setError('Could not open AWS sign-in. Try again.');
+      setBusy(false);
+    }
+  }
+
+  if (session === undefined) return <div className="auth-loading">Opening your pantry…</div>;
+  if (session) return React.cloneElement(children, {
+    signedInEmail: session.payload.email || 'Household account',
+    onSignOut: async () => { await signOut(); setSession(null); },
+  });
+  return <main className="auth-screen">
+    <section className="auth-card">
+      <div className="brand"><div className="brand-mark">P</div><span>pantry<span className="brand-dot">.</span></span></div>
+      <h1>Welcome back</h1>
+      <p>Sign in to see your household inventory.</p>
+      {error && <div className="error-banner" role="alert">{error}</div>}
+      {configured && <button className="button button-primary" type="button" onClick={openSignIn} disabled={busy}>Sign in with AWS</button>}
+    </section>
+  </main>;
+}
+
 function CameraDialog({ onClose, onScan }) {
   const video = useRef(null);
   const [message, setMessage] = useState('Starting camera…');
@@ -303,4 +395,5 @@ function App({ signedInEmail, onSignOut }) {
 
 function foodEmoji(category) { return ({ Pantry: '🌾', Produce: '🥬', Dairy: '🥛', Frozen: '🧊', Beverages: '🧃', Snacks: '🥨', Other: '🥣' })[category] || '🥣'; }
 
-createRoot(document.getElementById('root')).render(<React.StrictMode><SignInGate><App/></SignInGate></React.StrictMode>);
+const InventorySignIn = import.meta.env.MODE === 'github-pages' ? PagesSignInGate : SignInGate;
+createRoot(document.getElementById('root')).render(<React.StrictMode><InventorySignIn><App/></InventorySignIn></React.StrictMode>);
