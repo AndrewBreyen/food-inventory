@@ -22,6 +22,13 @@ const shortDate = value => new Intl.DateTimeFormat(undefined, { month: 'short', 
 
 const productLookupPath = barcode => `/api/products/lookup/${encodeURIComponent(barcode)}`;
 
+function Brand({ mobile = false }) {
+  return <div className={mobile ? 'mobile-brand' : 'brand'}>
+    <span className="brand-mark" aria-hidden="true">F</span>
+    <span>food-inventory</span>
+  </div>;
+}
+
 function ProductDialog({ onClose, onSave, initialBarcode = '', pendingCount = 0, pendingDelta, initialDetails, lookUpOnOpen }) {
   const startingQuantity = pendingDelta === undefined ? Math.max(1, pendingCount) : Math.max(0, pendingDelta);
   const [form, setForm] = useState({
@@ -71,7 +78,7 @@ function ProductDialog({ onClose, onSave, initialBarcode = '', pendingCount = 0,
       e.preventDefault();
       onSave(form.barcode === initialBarcode && pendingCount > 0 ? { ...form, pendingDelta: pendingDelta ?? pendingCount } : form);
     }}>
-      <div className="dialog-top"><div><span className="eyebrow">YOUR PANTRY</span><h2>Add a food</h2></div><button type="button" className="close-btn" onClick={onClose} aria-label="Close">×</button></div>
+      <div className="dialog-top"><div><span className="eyebrow">YOUR INVENTORY</span><h2>Add a food</h2></div><button type="button" className="close-btn" onClick={onClose} aria-label="Close">×</button></div>
       <p className="muted">Save it once, then every scan can update its quantity.</p>
       <label>Barcode <div className="lookup-row"><input value={form.barcode} onChange={e => set('barcode', e.target.value)} placeholder="Scan or enter a barcode" /><button className="button button-light" type="button" onClick={findProduct}>Look up</button></div></label>
       {lookup && <div className="lookup-note">{lookup}</div>}
@@ -107,7 +114,7 @@ function SignInGate({ children }) {
       setUser(null);
     }).catch(() => setUser(null));
   }, []);
-  if (user === undefined) return <div className="auth-loading">Opening your pantry…</div>;
+  if (user === undefined) return <div className="auth-loading">Opening your inventory…</div>;
   if (!cloudAuth) return children;
 
   function changeStep(nextStep) {
@@ -154,7 +161,7 @@ function SignInGate({ children }) {
         if (result.isSignedIn) setUser(await getCurrentUser());
         else if (result.nextStep.signInStep === 'CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED') changeStep('first-password');
         else if (result.nextStep.signInStep === 'RESET_PASSWORD') changeStep('reset');
-        else setError('This sign-in step is not supported yet. Contact the person who set up the pantry.');
+        else setError('This sign-in step is not supported yet. Contact the person who set up your inventory.');
       }
     } catch (failure) {
       if (failure.name === 'PasswordResetRequiredException') changeStep('reset');
@@ -168,7 +175,7 @@ function SignInGate({ children }) {
   const resetting = step === 'reset';
   return <main className="auth-screen">
     <form className="auth-card" onSubmit={submit}>
-      <div className="brand"><div className="brand-mark">P</div><span>pantry<span className="brand-dot">.</span></span></div>
+      <Brand/>
       <h1>{signingIn ? 'Welcome back' : resetting ? 'Reset password' : 'Choose a new password'}</h1>
       {signingIn && <p>Sign in to see your household inventory.</p>}
       {resetting && <p>Enter the code from your email to choose a new password.</p>}
@@ -249,7 +256,7 @@ function PagesSignInGate({ children }) {
         setConfigured(true);
         await readSession();
       } catch {
-        fail('Food Inventory sign-in could not be loaded. Refresh to try again.');
+        fail('food-inventory sign-in could not be loaded. Refresh to try again.');
       }
     }
     void initialize();
@@ -270,14 +277,14 @@ function PagesSignInGate({ children }) {
     }
   }
 
-  if (session === undefined) return <div className="auth-loading">Opening your pantry…</div>;
+  if (session === undefined) return <div className="auth-loading">Opening your inventory…</div>;
   if (session) return React.cloneElement(children, {
     signedInEmail: session.payload.email || 'Household account',
     onSignOut: async () => { await signOut(); setSession(null); },
   });
   return <main className="auth-screen">
     <section className="auth-card">
-      <div className="brand"><div className="brand-mark">P</div><span>pantry<span className="brand-dot">.</span></span></div>
+      <Brand/>
       <h1>Welcome back</h1>
       <p>Sign in to see your household inventory.</p>
       {error && <div className="error-banner" role="alert">{error}</div>}
@@ -364,13 +371,13 @@ function App({ signedInEmail, onSignOut }) {
   const cameraScan = React.useCallback(code => { setDialog(null); scan(code); }, [action, data.pendingScans]);
   const latest = data.events.slice(0, 5);
   return <div className="app-shell">
-    <aside className="sidebar"><div className="brand"><div className="brand-mark">P</div><span>pantry<span className="brand-dot">.</span></span></div><div className="side-label">YOUR HOME</div><button className="nav-item active"><span>▦</span> Inventory <b>{data.products.length}</b></button><button className="nav-item" onClick={() => document.getElementById('recent')?.scrollIntoView({ behavior: 'smooth' })}><span>◷</span> Recent activity</button><div className="sidebar-bottom"><div className="server-status"><span className="status-dot"/><div><strong>Inventory saved</strong><small>{cloudAuth ? 'Shared household' : 'On this Mac'}</small></div></div>{signedInEmail && <button className="signout-button" onClick={onSignOut}>Sign out · {signedInEmail}</button>}<div className="sidebar-note">A little more organized,<br/>one scan at a time.</div></div></aside>
-    <main className="main"><header className="topbar"><div className="mobile-brand"><span className="brand-mark">P</span> pantry<span className="brand-dot">.</span></div><div className="topbar-right"><span className="date-label">YOUR KITCHEN INVENTORY</span><button className="avatar">A</button></div></header>
-      <div className="content"><div className="welcome-row"><div><div className="eyebrow">HOME INVENTORY</div><h1>Your pantry, <em>at a glance.</em></h1><p className="subtitle">Keep track of what you have and what’s running low.</p></div><div className="welcome-art" aria-hidden="true"><span>🥬</span><span>🥫</span><span>🍋</span></div></div>
+    <aside className="sidebar"><Brand/><div className="side-label">YOUR HOME</div><button className="nav-item active"><span>▦</span> Inventory <b>{data.products.length}</b></button><button className="nav-item" onClick={() => document.getElementById('recent')?.scrollIntoView({ behavior: 'smooth' })}><span>◷</span> Recent activity</button><div className="sidebar-bottom"><div className="server-status"><span className="status-dot"/><div><strong>Inventory saved</strong><small>{cloudAuth ? 'Shared household' : 'On this Mac'}</small></div></div>{signedInEmail && <button className="signout-button" onClick={onSignOut}>Sign out · {signedInEmail}</button>}<div className="sidebar-note">A little more organized,<br/>one scan at a time.</div></div></aside>
+    <main className="main"><header className="topbar"><Brand mobile/><div className="topbar-right"><span className="date-label">YOUR KITCHEN INVENTORY</span><button className="avatar">A</button></div></header>
+      <div className="content"><div className="welcome-row"><div><div className="eyebrow">HOME INVENTORY</div><h1>Your inventory, <em>at a glance.</em></h1><p className="subtitle">Keep track of what you have and what’s running low.</p></div><div className="welcome-art" aria-hidden="true"><span>🥬</span><span>🥫</span><span>🍋</span></div></div>
         <section className="scan-panel"><div className="scan-copy"><div className="scan-icon">⌕</div><div><h2>Quick scan</h2><p>{data.scannerMode ? `Eyoyo is in ${data.scannerMode === 'remove' ? 'Remove' : 'Add'} mode.` : 'Scan a barcode or enter it below to update stock.'}</p></div></div><div className="scan-actions"><div className="segmented"><button className={action === 'add' ? 'selected' : ''} onClick={() => setAction('add')}>＋ Add</button><button className={action === 'remove' ? 'selected remove-selected' : ''} onClick={() => setAction('remove')}>− Remove</button></div><button className="button button-camera" onClick={() => setDialog({ type: 'camera' })}><span>▣</span> Camera</button></div><form className="scan-form" onSubmit={e => { e.preventDefault(); scan(barcode); }}><span className="input-scan-icon">⌕</span><input ref={scanInput} value={barcode} onChange={e => setBarcode(e.target.value)} placeholder="Scan barcode or type it here…" aria-label="Barcode"/><button type="submit" className="button button-dark">{action === 'add' ? 'Add item' : 'Remove item'} <span>↗</span></button></form><div className="scan-hint"><span className="kbd">↵</span> A connected USB or Bluetooth scanner types here and presses Enter.</div></section>
         {error && <div className="error-banner">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
-        <div className="stats-grid"><div className="stat-card"><div className="stat-top"><span>ITEMS IN STOCK</span><span className="stat-icon green">▤</span></div><strong>{total}</strong><small>across {data.products.length} foods</small></div><div className="stat-card"><div className="stat-top"><span>FOODS TRACKED</span><span className="stat-icon yellow">◉</span></div><strong>{data.products.length}</strong><small>unique products</small></div><div className="stat-card"><div className="stat-top"><span>RUNNING LOW</span><span className="stat-icon peach">⌄</span></div><strong>{low}</strong><small>{low ? '2 or fewer in stock' : 'you’re all stocked up'}</small></div><div className="stat-card tip-card"><div className="tip-star">✳</div><div><strong>Small steps add up.</strong><p>Scan groceries as they come in, and your pantry stays in sync.</p></div></div></div>
-        <section className="inventory-section"><div className="section-head"><div><div className="eyebrow">THE SHELVES</div><h2>Your foods <span className="count-pill">{filtered.length}</span></h2></div><button className="button button-primary" onClick={() => setDialog({ type: 'product', barcode: '' })}><span>＋</span> Add food</button></div><div className="toolbar"><div className="search-wrap"><span>⌕</span><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search your pantry"/></div><div className="filter-wrap"><span>Category</span><select value={category} onChange={e => setCategory(e.target.value)}><option>All foods</option>{categories.map(c => <option key={c}>{c}</option>)}</select></div></div>
+        <div className="stats-grid"><div className="stat-card"><div className="stat-top"><span>ITEMS IN STOCK</span><span className="stat-icon green">▤</span></div><strong>{total}</strong><small>across {data.products.length} foods</small></div><div className="stat-card"><div className="stat-top"><span>FOODS TRACKED</span><span className="stat-icon yellow">◉</span></div><strong>{data.products.length}</strong><small>unique products</small></div><div className="stat-card"><div className="stat-top"><span>RUNNING LOW</span><span className="stat-icon peach">⌄</span></div><strong>{low}</strong><small>{low ? '2 or fewer in stock' : 'you’re all stocked up'}</small></div><div className="stat-card tip-card"><div className="tip-star">✳</div><div><strong>Small steps add up.</strong><p>Scan groceries as they come in, and your inventory stays in sync.</p></div></div></div>
+        <section className="inventory-section"><div className="section-head"><div><div className="eyebrow">THE SHELVES</div><h2>Your foods <span className="count-pill">{filtered.length}</span></h2></div><button className="button button-primary" onClick={() => setDialog({ type: 'product', barcode: '' })}><span>＋</span> Add food</button></div><div className="toolbar"><div className="search-wrap"><span>⌕</span><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search your inventory"/></div><div className="filter-wrap"><span>Category</span><select value={category} onChange={e => setCategory(e.target.value)}><option>All foods</option>{categories.map(c => <option key={c}>{c}</option>)}</select></div></div>
           {data.pendingScans.length > 0 && <div className="pending-box">
             <div><strong>{data.pendingScans.length} pending scan{data.pendingScans.length > 1 ? 's' : ''}</strong><p>Add details for barcodes that haven’t been matched automatically.</p></div>
             <div className="pending-list">{data.pendingScans.map(item => <button key={item.id} onClick={() => setDialog({
@@ -381,7 +388,7 @@ function App({ signedInEmail, onSignOut }) {
               <span>{item.count} scan{item.count === 1 ? '' : 's'} · {item.productDetails ? 'Review match' : 'Add details'} →</span>
             </button>)}</div>
           </div>}
-          {filtered.length === 0 ? <div className="empty-state"><div className="empty-illustration">🥣</div><h3>{query || category !== 'All foods' ? 'No foods found' : 'Your pantry is ready'}</h3><p>{query || category !== 'All foods' ? 'Try another search or category.' : 'Add your first food, or scan a barcode to get started.'}</p>{!data.products.length && <button className="button button-primary" onClick={() => setDialog({ type: 'product', barcode: '' })}>＋ Add your first food</button>}</div> : <div className="product-list"><div className="list-heading"><span>FOOD</span><span>LOCATION</span><span>IN STOCK</span><span>UPDATE</span></div>{filtered.map((product, i) => <article className="product-row" key={product.id}><div className="food-cell"><div className={`food-emoji tone-${i % 5}`}>{foodEmoji(product.category)}</div><div><strong>{product.name}</strong><small>{[product.brand, product.category, product.barcode].filter(Boolean).join(' · ')}{product.catalogCode && <> · <a href={`https://world.openfoodfacts.org/product/${product.catalogCode}`} target="_blank" rel="noreferrer">Open Food Facts</a></>}</small></div></div><div className="location-cell"><span className="pin">⌖</span>{product.location}</div><div className="quantity-cell"><strong>{product.quantity}</strong><small>{product.unit}{product.quantity === 1 ? '' : 's'}</small>{product.quantity > 0 && product.quantity <= 2 && <span className="low-badge">LOW</span>}</div><div className="row-actions"><button aria-label={`Remove one ${product.name}`} onClick={() => changeStock(product, -1)}>−</button><button aria-label={`Add one ${product.name}`} onClick={() => changeStock(product, 1)}>＋</button></div></article>)}</div>}
+          {filtered.length === 0 ? <div className="empty-state"><div className="empty-illustration">🥣</div><h3>{query || category !== 'All foods' ? 'No foods found' : 'Your inventory is ready'}</h3><p>{query || category !== 'All foods' ? 'Try another search or category.' : 'Add your first food, or scan a barcode to get started.'}</p>{!data.products.length && <button className="button button-primary" onClick={() => setDialog({ type: 'product', barcode: '' })}>＋ Add your first food</button>}</div> : <div className="product-list"><div className="list-heading"><span>FOOD</span><span>LOCATION</span><span>IN STOCK</span><span>UPDATE</span></div>{filtered.map((product, i) => <article className="product-row" key={product.id}><div className="food-cell"><div className={`food-emoji tone-${i % 5}`}>{foodEmoji(product.category)}</div><div><strong>{product.name}</strong><small>{[product.brand, product.category, product.barcode].filter(Boolean).join(' · ')}{product.catalogCode && <> · <a href={`https://world.openfoodfacts.org/product/${product.catalogCode}`} target="_blank" rel="noreferrer">Open Food Facts</a></>}</small></div></div><div className="location-cell"><span className="pin">⌖</span>{product.location}</div><div className="quantity-cell"><strong>{product.quantity}</strong><small>{product.unit}{product.quantity === 1 ? '' : 's'}</small>{product.quantity > 0 && product.quantity <= 2 && <span className="low-badge">LOW</span>}</div><div className="row-actions"><button aria-label={`Remove one ${product.name}`} onClick={() => changeStock(product, -1)}>−</button><button aria-label={`Add one ${product.name}`} onClick={() => changeStock(product, 1)}>＋</button></div></article>)}</div>}
         </section>
         <section className="recent-section" id="recent"><div className="section-head compact-head"><div><div className="eyebrow">JUST HAPPENED</div><h2>Recent activity</h2></div><span className="muted">Latest 5 updates</span></div>{latest.length ? <div className="activity-list">{latest.map(event => <div className="activity-row" key={event.id}><span className={`activity-symbol ${event.delta >= 0 ? 'plus' : 'minus'}`}>{event.delta >= 0 ? '＋' : '−'}</span><div><strong>{event.productName}</strong><small>{event.source === 'scanner' ? 'Scanner' : event.source === 'setup' ? 'Initial stock' : 'Inventory update'} · {shortDate(event.at)}</small></div><b className={event.delta >= 0 ? 'delta-positive' : 'delta-negative'}>{event.delta > 0 ? '+' : ''}{event.delta}</b></div>)}</div> : <div className="activity-empty">Stock changes will show up here.</div>}</section>
         <footer>Made for the everyday rhythm of a home kitchen <span>✳</span></footer>

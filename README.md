@@ -1,4 +1,4 @@
-# Pantry food inventory
+# food-inventory
 
 A household inventory app with barcode entry and a path to shared access across phones, computers, and a Mac mini.
 
@@ -8,7 +8,7 @@ Use Node.js 22.12 or newer (`.nvmrc` points to 22). Run `npm install`, then `npm
 
 ## What's here
 
-- React pantry interface with product search, categories, low stock, add/remove actions, and recent activity.
+- React inventory interface with product search, categories, low stock, add/remove actions, and recent activity.
 - Barcode camera support in browsers that provide `BarcodeDetector`, plus a manual field that works with keyboard-wedge USB/Bluetooth scanners.
 - Open Food Facts lookup that automatically adds matched products after a new barcode is scanned.
 - Local Node API and JSON persistence for development.
@@ -65,7 +65,7 @@ Create the first user in the Cognito console; self-registration is disabled. Use
 
 ## GitHub Pages
 
-[Food Inventory on GitHub Pages](https://andrewbreyen.github.io/food-inventory/) uses the same AWS API, household accounts, and inventory as the AWS site. The Pages deployment redirects password entry to AWS Cognito. Home Assistant sends scans directly to the AWS API.
+[food-inventory on GitHub Pages](https://andrewbreyen.github.io/food-inventory/) uses the same AWS API, household accounts, and inventory as the AWS site. The Pages deployment redirects password entry to AWS Cognito. Home Assistant sends scans directly to the AWS API.
 
 The GitHub Actions workflow builds and publishes Pages from `main`. Use `npm run build:pages` to build locally into `dist-pages/`. The `/food-inventory/` asset path is set in the Vite configuration. The AWS and local builds continue to use `npm run build` and `dist/`.
 
