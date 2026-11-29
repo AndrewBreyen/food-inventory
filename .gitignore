@@ -1,9 +1,11 @@
 node_modules/
 dist/
 dist-pages/
+dist-ios/
 .build/
 inventory-api.zip
 data/inventory.json
 data/inventory.json.tmp
 .env
+.env.ios.local
 .DS_Store

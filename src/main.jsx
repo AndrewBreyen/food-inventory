@@ -158,6 +158,7 @@ function SignInGate({ children }) {
     fetch('/runtime-config.json').then(response => response.ok ? response.json() : null).catch(() => null).then(config => {
       if (config?.userPoolId && config?.userPoolClientId) {
         cloudAuth = true;
+        apiBaseUrl = config.apiBaseUrl || '';
         Amplify.configure({ Auth: { Cognito: { userPoolId: config.userPoolId, userPoolClientId: config.userPoolClientId, loginWith: { email: true } } } });
         cognitoUserPoolsTokenProvider.setKeyValueStorage(sessionStorage);
         return getCurrentUser().then(setUser).catch(() => setUser(null));

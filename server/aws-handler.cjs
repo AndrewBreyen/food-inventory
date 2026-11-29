@@ -34,6 +34,7 @@ async function serveWebsite(path) {
     json: 'application/json',
     js: 'text/javascript; charset=utf-8',
     css: 'text/css; charset=utf-8',
+    svg: 'image/svg+xml',
   };
   const contentType = contentTypes[file.split('.').at(-1)];
   try {
@@ -403,7 +404,7 @@ exports.handler = async event => {
   try {
     const method = event.requestContext?.http?.method || 'GET';
     const path = event.rawPath || '';
-    if (method === 'GET' && (path === '/' || path === '/runtime-config.json' || /^\/assets\/[A-Za-z0-9_.-]+\.(js|css)$/.test(path))) {
+    if (method === 'GET' && (path === '/' || path === '/runtime-config.json' || /^\/assets\/[A-Za-z0-9_.-]+\.(js|css|svg)$/.test(path))) {
       return await serveWebsite(path);
     }
     const scannerRequest = method === 'POST' && path === scannerPath;

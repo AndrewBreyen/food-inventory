@@ -7,6 +7,9 @@ export default defineConfig(({ mode }) => ({
     base: '/food-inventory/',
     publicDir: 'public-pages',
     build: { outDir: 'dist-pages' },
+  } : mode === 'ios' ? {
+    publicDir: 'public-ios',
+    build: { outDir: 'dist-ios' },
   } : {}),
   server: {
     proxy: { '/api': 'http://127.0.0.1:4179' },
