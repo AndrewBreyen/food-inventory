@@ -1,5 +1,6 @@
 export const testScanBarcode = 'PANTRY-TEST-SCAN';
 export const testScanResult = { status: 'test_scan', message: 'Scan successful' };
+export const scanModes = ['add', 'remove', 'audit', 'expiration'];
 export const auditFeedLimit = 20;
 export const auditScanLifetimeMs = 24 * 60 * 60 * 1000;
 export const legacyAuditId = 'legacy';

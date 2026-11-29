@@ -5,7 +5,8 @@ const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
 const { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
 const { canLookUpBarcode, lookUpBarcode } = require('./open-food-facts.cjs');
 const { initialStock, locationName, pendingChange, scanLocation, scanLocations, stockChange } = require('../src/locations.js');
-const { auditFeedLimit, auditScanLifetimeMs, auditScanResult, legacyAuditId, testScanBarcode, testScanResult } = require('../src/scan-commands.js');
+const { auditFeedLimit, auditScanLifetimeMs, auditScanResult, legacyAuditId, scanModes, testScanBarcode, testScanResult } = require('../src/scan-commands.js');
+const { expirationQueueOrder, makeExpirationRequest, validExpirationDate } = require('../src/expiration.js');
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const table = process.env.TABLE_NAME;
@@ -18,6 +19,7 @@ const scannerModeLabels = new Map([
   ['PANTRY-MODE-ADD', { mode: 'add' }],
   ['PANTRY-MODE-REMOVE', { mode: 'remove' }],
   ['PANTRY-MODE-AUDIT', { mode: 'audit' }],
+  ['PANTRY-MODE-EXPIRATION', { mode: 'expiration' }],
   ...scanLocations.map(location => [`PANTRY-MODE-${location.toUpperCase()}`, { mode: 'add', location }]),
 ]);
 
@@ -91,7 +93,7 @@ async function currentScannerMode(consistentRead = true) {
   const setting = await getItem(scannerModeKey, consistentRead);
   const mode = setting?.mode;
   return {
-    mode: mode === 'remove' || mode === 'audit' ? mode : 'add',
+    mode: scanModes.includes(mode) ? mode : 'add',
     location: scanLocation(setting?.location),
     auditId: setting?.auditId || legacyAuditId,
   };
@@ -144,6 +146,55 @@ async function stopAudit(expectedAuditId) {
   } catch (error) {
     if (error.name === 'ConditionalCheckFailedException') {
       return json(409, { error: 'This audit has already ended or the scanner mode changed.' });
+    }
+    throw error;
+  }
+}
+
+const expirationKey = barcode => ({ pk: home, sk: `EXPIRATION#${barcode}` });
+
+async function queueExpirationRequest(product, barcode, at, receipt) {
+  const key = expirationKey(barcode);
+  const request = makeExpirationRequest(randomUUID(), barcode, product, at);
+  const update = { Update: {
+    TableName: table, Key: key,
+    UpdateExpression: 'SET id = if_not_exists(id, :id), barcode = :barcode, requestedAt = if_not_exists(requestedAt, :at), productName = :productName, expirationDate = :date',
+    ExpressionAttributeValues: {
+      ':id': request.id, ':barcode': barcode, ':at': at,
+      ':productName': request.productName, ':date': request.expirationDate,
+    },
+  } };
+  return commitScan(receipt, async () => {
+    const queued = receipt ? null : await getItem(key);
+    return { status: 'expiration_requested', request: queued ? pendingRow(queued) : null };
+  }, update);
+}
+
+async function resolveExpirationRequest(input) {
+  const barcode = clean(input.barcode);
+  const { requestId, expirationDate } = input;
+  const saving = input.action === 'save_expiration';
+  if (!barcode || Buffer.byteLength(barcode) > 1000 || typeof requestId !== 'string' || !requestId) {
+    return json(400, { error: 'An expiration scan is required.' });
+  }
+  if (saving && !validExpirationDate(expirationDate)) return json(400, { error: 'Enter a valid expiration date.' });
+
+  const operations = [{ Delete: {
+    TableName: table, Key: expirationKey(barcode),
+    ConditionExpression: 'id = :id',
+    ExpressionAttributeValues: { ':id': requestId },
+  } }];
+  if (saving) operations.push({ Update: {
+    TableName: table, Key: { pk: home, sk: `PRODUCT#${barcode}` },
+    ConditionExpression: 'attribute_exists(pk)',
+    UpdateExpression: 'SET expirationDate = :date',
+    ExpressionAttributeValues: { ':date': expirationDate },
+  } });
+  try {
+    return await commitScan(null, { status: saving ? 'expiration_saved' : 'expiration_skipped' }, ...operations);
+  } catch (error) {
+    if (canRetryTransaction(error)) {
+      return json(409, { error: 'The scan was already handled or the product is unavailable. Scan it again if needed.' });
     }
     throw error;
   }
@@ -365,6 +416,10 @@ exports.handler = async event => {
     }
     if (method === 'GET' && path === '/api/health') return json(200, { ok: true });
     if (method === 'GET' && path === '/api/state') {
+      if (event.queryStringParameters?.expirationQueue === '1') {
+        const requests = await rows('EXPIRATION#');
+        return json(200, { expirationRequests: requests.map(pendingRow).sort(expirationQueueOrder) });
+      }
       if (event.queryStringParameters?.auditFeed === '1') {
         const { auditId } = await currentScannerMode(false);
         return json(200, { auditId, auditScans: await recentAuditScans(auditId) });
@@ -425,11 +480,14 @@ exports.handler = async event => {
       return json(201, { product });
     }
     if (scannerRequest || (method === 'POST' && path === '/api/scans')) {
+      if (!scannerRequest && (input.action === 'save_expiration' || input.action === 'skip_expiration')) {
+        return await resolveExpirationRequest(input);
+      }
       if (!scannerRequest && input.action === 'stop_audit') return await stopAudit(input.auditId);
       if (!scannerRequest && input.action === 'set_scanner_mode') {
         const { mode } = input;
         const location = scanLocation(input.location);
-        if (mode !== 'add' && mode !== 'remove' && mode !== 'audit') return json(400, { error: 'Choose Add, Remove, or Audit.' });
+        if (!scanModes.includes(mode)) return json(400, { error: 'Choose Add, Remove, Audit, or Expiration.' });
         if (input.location != null && (!location || mode !== 'add')) {
           return json(400, { error: 'Choose Fridge, Freezer, or Cabinets for Add mode.' });
         }
@@ -457,6 +515,10 @@ exports.handler = async event => {
       const scanner = scannerRequest ? settings : { mode: input.action, location: scanLocation(input.location) };
       const now = new Date().toISOString();
       const source = scannerRequest ? 'scanner' : input.source || 'scanner';
+      if (scanner.mode === 'expiration') {
+        if (Buffer.byteLength(barcode) > 1000) return json(400, { error: 'Barcode is too long.' });
+        return await queueExpirationRequest(product, barcode, now, receipt);
+      }
       if (scanner.mode === 'audit') {
         if (input.auditId != null && input.auditId !== settings.auditId) {
           return json(409, { error: 'This audit has already ended.' });

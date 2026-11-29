@@ -75,11 +75,13 @@ AWS usage can incur charges. DynamoDB uses provisioned capacity within the servi
 
 ## Scanner path
 
-Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint accepts a barcode and an Add, Remove, or Audit action. Hosted requests require Cognito authorization.
+Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint accepts a barcode and an Add, Remove, Audit, or Expiration action. Hosted requests require Cognito authorization.
 
 For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets**. In the hosted app, this sets the same destination for the Eyoyo, barcode field, and camera. Wait for the Eyoyo status to show the new destination before scanning. **Remove** remembers the last destination, and **Add** resumes it. Choose a destination before your first add. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
 
 In **Audit** mode, a scan checks for a product record by barcode, even if its stock is zero. **Recent audit scans** updates automatically and shows the latest 20 results from the past day, including Eyoyo scans. Missing barcodes also appear under **Missing from inventory**, with a scan count and the time of the last miss. **Stop audit** clears both lists and returns the scanner to Add at the last selected destination. Switching modes with the other controls keeps the current audit results. The scan API returns `audit_matched` or `audit_unmatched`.
+
+In **Expiration** mode, scanning a barcode opens its date picker in the app. **Save date** sets one editable expiration date per product barcode, displayed in the inventory list. **Skip** advances to the next scan. Scans wait in order until reviewed. Add an unknown product to inventory before scanning it for a date.
 
 The hosted API also accepts scans from Home Assistant at
 `POST /api/integrations/home-assistant/scans`. Set the stack's
@@ -107,6 +109,7 @@ Choose a destination from **Quick scan** or scan a destination code before your 
 | `PANTRY-MODE-ADD` | Resume adding to the last selected destination |
 | `PANTRY-MODE-REMOVE` | Remove one unit |
 | `PANTRY-MODE-AUDIT` | Check whether each barcode is in the inventory |
+| `PANTRY-MODE-EXPIRATION` | Queue each scanned product for its expiration date picker |
 
 Remove mode also cancels one unit from a matching pending barcode and clears the entry when the last unit is removed. To remove from a specific location, use the corresponding row in the inventory.
 

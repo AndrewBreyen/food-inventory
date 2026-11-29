@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import foodFacts from './open-food-facts.cjs';
 import { initialStock, locationName, pendingChange, scanLocation, stockChange } from '../src/locations.js';
 import { auditFeedLimit, auditScanLifetimeMs, auditScanResult, legacyAuditId, testScanBarcode, testScanResult } from '../src/scan-commands.js';
+import { expirationQueueOrder, makeExpirationRequest, validExpirationDate } from '../src/expiration.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dataDir = join(root, 'data');
@@ -16,7 +17,7 @@ const port = Number(process.env.PORT || 4179);
 const host = process.env.HOST || '127.0.0.1';
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
-const emptyState = () => ({ products: [], events: [], pendingScans: [], auditId: legacyAuditId, auditMisses: [], auditScans: [] });
+const emptyState = () => ({ products: [], events: [], pendingScans: [], auditId: legacyAuditId, auditMisses: [], auditScans: [], expirationRequests: [] });
 await mkdir(dataDir, { recursive: true });
 if (!existsSync(dataFile)) await writeFile(dataFile, JSON.stringify(emptyState(), null, 2));
 
@@ -65,6 +66,9 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/api/health') return json(res, 200, { ok: true });
     if (url.pathname === '/api/state' && req.method === 'GET') {
       const state = await loadState();
+      if (url.searchParams.get('expirationQueue') === '1') {
+        return json(res, 200, { expirationRequests: state.expirationRequests.sort(expirationQueueOrder) });
+      }
       if (url.searchParams.get('auditFeed') === '1') {
         const cutoff = Date.now() - auditScanLifetimeMs;
         return json(res, 200, { auditId: state.auditId, auditScans: state.auditScans.filter(scan => Date.parse(scan.at) > cutoff) });
@@ -130,6 +134,33 @@ const server = createServer(async (req, res) => {
       const barcode = normalizeCode(input.barcode);
       if (!barcode) return json(res, 400, { error: 'Barcode is required.' });
       if (barcode === testScanBarcode) return json(res, 200, testScanResult);
+      if (input.action === 'save_expiration' || input.action === 'skip_expiration') {
+        const saving = input.action === 'save_expiration';
+        if (saving && !validExpirationDate(input.expirationDate)) return json(res, 400, { error: 'Enter a valid expiration date.' });
+        const resolved = await updateState(state => {
+          const request = state.expirationRequests.find(item => item.barcode === barcode && item.id === input.requestId);
+          if (!request) return false;
+          if (saving) {
+            const product = state.products.find(item => item.barcode === barcode);
+            if (!product) return false;
+            product.expirationDate = input.expirationDate;
+          }
+          state.expirationRequests = state.expirationRequests.filter(item => item.id !== request.id);
+          return true;
+        });
+        return resolved ? json(res, 200, { status: saving ? 'expiration_saved' : 'expiration_skipped' })
+          : json(res, 409, { error: 'The scan was already handled or the product is unavailable. Scan it again if needed.' });
+      }
+      if (input.action === 'expiration') {
+        const request = await updateState(state => {
+          const product = state.products.find(item => item.barcode === barcode);
+          const existing = state.expirationRequests.find(item => item.barcode === barcode);
+          const queued = makeExpirationRequest(existing?.id || randomUUID(), barcode, product, existing?.requestedAt || new Date().toISOString());
+          state.expirationRequests = [...state.expirationRequests.filter(item => item.barcode !== barcode), queued];
+          return queued;
+        });
+        return json(res, 200, { status: 'expiration_requested', request });
+      }
       if (input.action === 'audit') {
         const result = await updateState(state => {
           if (input.auditId != null && input.auditId !== state.auditId) return null;

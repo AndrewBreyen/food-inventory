@@ -16,7 +16,20 @@
 .scan-header .scan-actions {
   position: static;
   margin: 0;
+  flex-wrap: wrap;
 }
+
+.expiration-product {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 10px;
+  color: #58665c;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.expiration-product code { color: #68756c; }
 
 .scan-destination {
   display: flex;

@@ -6,7 +6,8 @@ import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { Hub, sessionStorage } from 'aws-amplify/utils';
 import './styles.css';
 import { scanLocations, stockLocations, totalStock } from './locations.js';
-import { auditFeedLimit, auditScanLifetimeMs, legacyAuditId, testScanBarcode } from './scan-commands.js';
+import { auditFeedLimit, auditScanLifetimeMs, legacyAuditId, scanModes, testScanBarcode } from './scan-commands.js';
+import { expirationQueueOrder } from './expiration.js';
 
 let cloudAuth = false;
 let apiBaseUrl = '';
@@ -22,6 +23,7 @@ const api = async (path, options = {}) => {
 };
 const shortDate = value => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value));
 const auditDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+const expirationDateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
 
 const productLookupPath = barcode => `/api/products/lookup/${encodeURIComponent(barcode)}`;
 
@@ -298,7 +300,7 @@ function PagesSignInGate({ children }) {
   </main>;
 }
 
-function CameraDialog({ onClose, onScan, location, audit, error }) {
+function CameraDialog({ onClose, onScan, location, audit, expiration, error }) {
   const video = useRef(null);
   const [message, setMessage] = useState('Starting camera…');
   const continuous = Boolean(location || audit);
@@ -346,11 +348,41 @@ function CameraDialog({ onClose, onScan, location, audit, error }) {
   }, [continuous, onScan]);
   return <div className="scrim" onMouseDown={e => e.target === e.currentTarget && onClose()}>
     <section className="dialog camera-dialog" role="dialog" aria-modal="true" aria-labelledby="camera-title">
-      <div className="dialog-top"><h2 id="camera-title">{audit ? 'Audit barcodes' : location ? `Scan to ${location}` : 'Scan a barcode'}</h2><button className="close-btn" onClick={onClose} aria-label="Close camera">×</button></div>
+      <div className="dialog-top"><h2 id="camera-title">{audit ? 'Audit barcodes' : expiration ? 'Scan to set an expiration date' : location ? `Scan to ${location}` : 'Scan a barcode'}</h2><button className="close-btn" onClick={onClose} aria-label="Close camera">×</button></div>
       <video ref={video} muted playsInline />
       <div className="scan-frame" />
       <p className="camera-message">{message}</p>
       {error && <p className="camera-error" role="alert">{error}</p>}
+    </section>
+  </div>;
+}
+
+function ExpirationDialog({ request, onResolve }) {
+  const [date, setDate] = useState(request.expirationDate || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  async function resolve(expirationDate) {
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    try { await onResolve(request, expirationDate); }
+    catch (err) { setError(err.message); }
+    finally { setSaving(false); }
+  }
+  const found = Boolean(request.productName);
+  return <div className="scrim">
+    <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="expiration-heading">
+      <h2 id="expiration-heading">{found ? request.expirationDate ? 'Edit expiration date' : 'Add expiration date' : 'Product not in inventory'}</h2>
+      {found ? <p className="expiration-product"><strong>{request.productName}</strong><code>{request.barcode}</code></p>
+        : <p className="expiration-product">Add barcode <code>{request.barcode}</code> to inventory before setting a date.</p>}
+      <form onSubmit={event => { event.preventDefault(); if (found) resolve(date); }}>
+        {found && <label>Expiration date<input type="date" required min="0001-01-01" max="9999-12-31" autoFocus value={date} onChange={event => setDate(event.target.value)} /></label>}
+        {error && <p className="error-banner" role="alert">{error}</p>}
+        <div className="dialog-actions">
+          <button type="button" className="button button-light" disabled={saving} onClick={() => resolve()}>{found ? 'Skip' : 'Dismiss'}</button>
+          {found && <button type="submit" className="button button-primary" disabled={saving}>{saving ? 'Saving…' : 'Save date'}</button>}
+        </div>
+      </form>
     </section>
   </div>;
 }
@@ -372,11 +404,14 @@ function App({ signedInEmail, onSignOut }) {
   const [toast, setToast] = useState('');
   const [audit, setAudit] = useState({ auditId: legacyAuditId, auditScans: [], auditMisses: [] });
   const [auditFeedError, setAuditFeedError] = useState(false);
+  const [expirationRequests, setExpirationRequests] = useState([]);
+  const [expirationQueueError, setExpirationQueueError] = useState(false);
   const scanInput = useRef(null);
   const scanQueue = useRef(Promise.resolve());
   const scannerRequestId = useRef(0);
   const scannerWrite = useRef(false);
   const readAuditReport = useRef(false);
+  const expirationQueueRevision = useRef(0);
   const auditIdRef = useRef(legacyAuditId);
   const applyAudit = React.useCallback((snapshot, expectedAuditId) => {
     if (expectedAuditId !== auditIdRef.current) return;
@@ -412,7 +447,7 @@ function App({ signedInEmail, onSignOut }) {
     const requestId = ++scannerRequestId.current;
     const expectedAuditId = auditIdRef.current;
     const { auditMisses, ...settings } = await api(readAuditReport.current ? '/api/state?scanner=1&audit=1' : '/api/state?scanner=1');
-    if (requestId === scannerRequestId.current && expectedAuditId === auditIdRef.current && ['add', 'remove', 'audit'].includes(settings.mode)) {
+    if (requestId === scannerRequestId.current && expectedAuditId === auditIdRef.current && scanModes.includes(settings.mode)) {
       readAuditReport.current = settings.mode === 'audit';
       setScannerSettings(settings);
       applyAudit({ auditId: settings.auditId, auditMisses }, expectedAuditId);
@@ -448,6 +483,7 @@ function App({ signedInEmail, onSignOut }) {
   const low = data.products.filter(p => p.quantity > 0 && p.quantity <= 2).length;
   const action = scannerSettings?.mode || 'add';
   const auditing = action === 'audit';
+  const settingExpiration = action === 'expiration';
   const { auditScans, auditMisses } = audit;
   useEffect(() => {
     if (!auditing) return;
@@ -472,13 +508,36 @@ function App({ signedInEmail, onSignOut }) {
     poll();
     return () => { active = false; window.clearTimeout(timer); };
   }, [auditing, applyAudit]);
+  useEffect(() => {
+    if (!settingExpiration) return;
+    let active = true;
+    let timer;
+    async function poll() {
+      if (!document.hidden) {
+        const revision = expirationQueueRevision.current;
+        try {
+          const { expirationRequests } = await api('/api/state?expirationQueue=1');
+          if (!Array.isArray(expirationRequests)) throw new Error('Expiration queue is unavailable.');
+          if (active && revision === expirationQueueRevision.current) {
+            setExpirationRequests(expirationRequests);
+            setExpirationQueueError(false);
+          }
+        } catch {
+          if (active) setExpirationQueueError(true);
+        }
+      }
+      if (active && cloudAuth) timer = window.setTimeout(poll, 1250);
+    }
+    poll();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [settingExpiration]);
   const rememberedLocation = scannerSettings?.location;
   const activeDestination = action === 'add' ? rememberedLocation : undefined;
   const scannerBusy = !scannerSettings || savingScanner;
   const scanDisabled = scannerBusy || (action === 'add' && !activeDestination);
   const submitDisabled = scannerBusy || (scanDisabled && barcode.replace(/\s/g, '') !== testScanBarcode);
-  const scanLabel = { add: 'Add item', remove: 'Remove item', audit: 'Check barcode' }[action];
-  const scannerLabel = { add: activeDestination ? `Add to ${activeDestination}` : 'Choose a destination', remove: 'Remove', audit: 'Audit' }[action];
+  const scanLabel = { add: 'Add item', remove: 'Remove item', audit: 'Check barcode', expiration: 'Find product' }[action];
+  const scannerLabel = { add: activeDestination ? `Add to ${activeDestination}` : 'Choose a destination', remove: 'Remove', audit: 'Audit', expiration: 'Expiration' }[action];
   const scan = React.useCallback((code, mode, location) => {
     const clean = String(code || '').replace(/\s/g, '');
     if (!clean) return;
@@ -488,6 +547,13 @@ function App({ signedInEmail, onSignOut }) {
       try {
         const result = await api('/api/scans', { method: 'POST', body: JSON.stringify({ barcode: clean, action: mode, location: location || undefined, source: 'app', auditId }) });
         if (auditId && auditId !== auditIdRef.current) return;
+        if (result.status === 'expiration_requested') {
+          if (result.request) {
+            expirationQueueRevision.current += 1;
+            setExpirationRequests(current => [...current.filter(item => item.id !== result.request.id), result.request].sort(expirationQueueOrder));
+          }
+          return;
+        }
         if (result.status === 'test_scan') {
           setToast(result.message);
           return;
@@ -570,6 +636,26 @@ function App({ signedInEmail, onSignOut }) {
     try { await api('/api/products', { method: 'POST', body: JSON.stringify(form) }); await refresh(); setDialog(null); setToast(`${form.name} saved`); }
     catch (e) { setError(e.message); }
   }
+  async function resolveExpiration(request, expirationDate) {
+    await api('/api/scans', {
+      method: 'POST',
+      body: JSON.stringify({
+        action: expirationDate ? 'save_expiration' : 'skip_expiration',
+        barcode: request.barcode, requestId: request.id, expirationDate,
+      }),
+    });
+    expirationQueueRevision.current += 1;
+    setExpirationRequests(current => current.filter(item => item.id !== request.id));
+    if (expirationDate) {
+      setData(current => ({ ...current, products: current.products.map(
+        product => product.barcode === request.barcode ? { ...product, expirationDate } : product,
+      ) }));
+      setToast(`Expiration date saved for ${request.productName}`);
+    }
+    requestAnimationFrame(() => {
+      if (!document.getElementById('expiration-heading')) scanInput.current?.focus();
+    });
+  }
   const cameraScan = React.useCallback(code => {
     if (!activeDestination && !auditing) setDialog(null);
     if (!scanDisabled) scan(code, action, activeDestination);
@@ -598,6 +684,7 @@ function App({ signedInEmail, onSignOut }) {
                 <button className={action === 'add' ? 'selected' : ''} aria-pressed={action === 'add'} disabled={scannerBusy} onClick={() => chooseScanMode('add')}>＋ Add</button>
                 <button className={action === 'remove' ? 'selected remove-selected' : ''} aria-pressed={action === 'remove'} disabled={scannerBusy} onClick={() => chooseScanMode('remove')}>− Remove</button>
                 <button className={auditing ? 'selected' : ''} aria-pressed={auditing} disabled={scannerBusy} onClick={() => chooseScanMode('audit')}>Audit</button>
+                <button className={settingExpiration ? 'selected' : ''} aria-pressed={settingExpiration} disabled={scannerBusy} onClick={() => chooseScanMode('expiration')}>Expiration</button>
               </div>
               <button className="button button-camera" disabled={scanDisabled} onClick={() => setDialog({ type: 'camera' })}><span aria-hidden="true">▣</span> Camera</button>
             </div>
@@ -618,7 +705,9 @@ function App({ signedInEmail, onSignOut }) {
             : action === 'add'
               ? activeDestination ? `Keep scanning to add items to ${activeDestination}.` : 'Choose Fridge, Freezer, or Cabinets before scanning.'
               : auditing ? 'Each scan appears below with its inventory match.'
-                : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
+                : settingExpiration
+                  ? expirationQueueError ? 'Could not load expiration scans.' : 'Scan a product to open its expiration date picker.'
+                  : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
         </section>
         {error && <div className="error-banner">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
         {auditing && <section className="audit-feed" aria-labelledby="audit-feed-heading">
@@ -678,7 +767,7 @@ function App({ signedInEmail, onSignOut }) {
             : <div className="product-list">
               <div className="list-heading"><span>FOOD</span><span>LOCATION</span><span>IN STOCK</span><span>UPDATE</span></div>
               {filtered.map((product, i) => <article className="product-row" key={JSON.stringify([product.id, product.location])}>
-                <div className="food-cell"><div className={`food-emoji tone-${i % 5}`}>{foodEmoji(product.category)}</div><div><strong>{product.name}</strong><small>{[product.brand, product.category, product.barcode].filter(Boolean).join(' · ')}{product.catalogCode && <> · <a href={`https://world.openfoodfacts.org/product/${product.catalogCode}`} target="_blank" rel="noreferrer">Open Food Facts</a></>}</small></div></div>
+                <div className="food-cell"><div className={`food-emoji tone-${i % 5}`}>{foodEmoji(product.category)}</div><div><strong>{product.name}</strong><small>{[product.brand, product.category, product.barcode].filter(Boolean).join(' · ')}{product.catalogCode && <> · <a href={`https://world.openfoodfacts.org/product/${product.catalogCode}`} target="_blank" rel="noreferrer">Open Food Facts</a></>}</small>{product.expirationDate && <small>Expires <time dateTime={product.expirationDate}>{expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`))}</time></small>}</div></div>
                 <div className="location-cell"><span className="pin" aria-hidden="true">⌖</span>{product.location}</div>
                 <div className="quantity-cell"><strong>{product.quantity}</strong><small>{product.unit}{product.quantity === 1 ? '' : 's'}</small>{product.quantity > 0 && product.quantity <= 2 && <span className="low-badge">LOW</span>}</div>
                 <div className="row-actions">
@@ -693,7 +782,8 @@ function App({ signedInEmail, onSignOut }) {
       </div>
     </main>
     {dialog?.type === 'product' && <ProductDialog key={dialog.barcode} initialBarcode={dialog.barcode} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} onClose={() => setDialog(null)} onSave={saveProduct}/>}
-    {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} error={error}/>}
+    {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} expiration={settingExpiration} error={error}/>}
+    {!dialog && settingExpiration && expirationRequests.length > 0 && <ExpirationDialog key={expirationRequests[0].id} request={expirationRequests[0]} onResolve={resolveExpiration} />}
     {toast && <div className="toast" role="status"><span aria-hidden="true">✓</span>{toast}</div>}
   </div>;
 }
