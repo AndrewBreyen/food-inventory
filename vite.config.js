@@ -12,6 +12,6 @@ export default defineConfig(({ mode }) => ({
     build: { outDir: 'dist-ios' },
   } : {}),
   server: {
-    proxy: { '/api': 'http://127.0.0.1:4179' },
+    proxy: { '/api': { target: 'http://127.0.0.1:4179', xfwd: true } },
   },
 }));

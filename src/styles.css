@@ -239,6 +239,15 @@
   padding-top: env(safe-area-inset-top, 0px);
 }
 
+.inventory-admin { margin-top: 28px; color: #59665d; font-size: 12px; }
+.inventory-admin summary { width: fit-content; padding: 8px 0; cursor: pointer; font-weight: 700; }
+.inventory-admin .button { color: #932f25; }
+.admin-dialog { border: 0; color: inherit; width: min(calc(100% - 36px), 500px); }
+.admin-dialog::backdrop { background: #1b241f66; backdrop-filter: blur(3px); }
+.admin-dialog > p { color: #59665d; font-size: 13px; line-height: 1.55; }
+.button-danger { background: #a6372c; color: white; }
+.button-danger:disabled { opacity: .55; cursor: default; transform: none; }
+
 @media (max-width: 680px) {
   .topbar { height: calc(58px + env(safe-area-inset-top, 0px)); }
 }

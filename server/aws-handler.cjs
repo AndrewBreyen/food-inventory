@@ -2,11 +2,12 @@ const { createHash, randomUUID, timingSafeEqual } = require('node:crypto');
 const { readFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
-const { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
+const { DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
 const { canLookUpBarcode, lookUpBarcode } = require('./open-food-facts.cjs');
 const { initialStock, locationName, pendingChange, scanLocation, scanLocations, stockChange } = require('../src/locations.js');
 const { auditFeedLimit, auditScanLifetimeMs, auditScanResult, legacyAuditId, scanModes, testScanBarcode, testScanResult } = require('../src/scan-commands.js');
 const { expirationQueueOrder, makeExpirationRequest, validExpirationDate } = require('../src/expiration.js');
+const { inventoryReset, isInventoryAdmin } = require('./inventory-reset.cjs');
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const table = process.env.TABLE_NAME;
@@ -15,6 +16,7 @@ const json = (statusCode, value) => ({ statusCode, headers: { 'content-type': 'a
 const clean = value => String(value || '').replace(/\s/g, '');
 const scannerPath = '/api/integrations/home-assistant/scans';
 const scannerModeKey = { pk: home, sk: 'SETTINGS#SCANNER' };
+const reset = inventoryReset(db, table, home, scannerModeKey);
 const scannerModeLabels = new Map([
   ['PANTRY-MODE-ADD', { mode: 'add' }],
   ['PANTRY-MODE-REMOVE', { mode: 'remove' }],
@@ -106,10 +108,10 @@ function canRetryTransaction(error) {
   );
 }
 
-async function commitScan(receipt, result, ...operations) {
+async function commitScan(write, receipt, result, ...operations) {
   if (receipt) operations.unshift(receipt);
   try {
-    await db.send(new TransactWriteCommand({ TransactItems: operations }));
+    await write(operations);
   } catch (error) {
     if (isDuplicateScan(error, receipt)) return json(200, { status: 'duplicate' });
     throw error;
@@ -117,14 +119,14 @@ async function commitScan(receipt, result, ...operations) {
   return json(200, typeof result === 'function' ? await result() : result);
 }
 
-function setScannerMode({ mode, location }, receipt) {
+function setScannerMode(write, { mode, location }, receipt) {
   const update = {
     TableName: table, Key: scannerModeKey,
     UpdateExpression: location ? 'SET #mode = :mode, #location = :location' : 'SET #mode = :mode',
     ExpressionAttributeNames: location ? { '#mode': 'mode', '#location': 'location' } : { '#mode': 'mode' },
     ExpressionAttributeValues: location ? { ':mode': mode, ':location': location } : { ':mode': mode },
   };
-  return commitScan(receipt, async () => {
+  return commitScan(write, receipt, async () => {
     const settings = location ? { mode, location } : await currentScannerMode();
     return { status: 'mode_changed', ...settings };
   }, { Update: update });
@@ -162,7 +164,7 @@ function deleteExpirationRequest(barcode, requestId) {
   } };
 }
 
-async function queueExpirationRequest(product, barcode, at, receipt) {
+async function queueExpirationRequest(write, product, barcode, at, receipt) {
   const key = expirationKey(barcode);
   const request = makeExpirationRequest(randomUUID(), barcode, product, at);
   const update = { Update: {
@@ -173,13 +175,13 @@ async function queueExpirationRequest(product, barcode, at, receipt) {
       ':productName': request.productName, ':date': request.expirationDate,
     },
   } };
-  return commitScan(receipt, async () => {
+  return commitScan(write, receipt, async () => {
     const queued = receipt ? null : await getItem(key);
     return { status: 'expiration_requested', request: queued ? pendingRow(queued) : null };
   }, update);
 }
 
-async function resolveExpirationRequest(input) {
+async function resolveExpirationRequest(write, input) {
   const barcode = clean(input.barcode);
   const { requestId, expirationDate } = input;
   const saving = input.action === 'save_expiration';
@@ -196,7 +198,7 @@ async function resolveExpirationRequest(input) {
     ExpressionAttributeValues: { ':date': expirationDate },
   } });
   try {
-    return await commitScan(null, { status: saving ? 'expiration_saved' : 'expiration_skipped' }, ...operations);
+    return await commitScan(write, null, { status: saving ? 'expiration_saved' : 'expiration_skipped' }, ...operations);
   } catch (error) {
     if (canRetryTransaction(error)) {
       return json(409, { error: 'The scan was already handled or the product is unavailable. Scan it again if needed.' });
@@ -258,7 +260,7 @@ async function recentAuditScans(auditId) {
   return Items.filter(item => item.expiresAt > now).map(({ pk, sk, expiresAt, ...scan }) => scan);
 }
 
-async function auditScan(productKey, product, barcode, now, receipt, auditId) {
+async function auditScan(write, productKey, product, barcode, now, receipt, auditId) {
   const id = randomUUID();
   const expiresAt = Math.floor((Date.parse(now) + auditScanLifetimeMs) / 1000);
   const absent = { ConditionCheck: { TableName: table, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
@@ -273,8 +275,8 @@ async function auditScan(productKey, product, barcode, now, receipt, auditId) {
     const result = auditScanResult(id, now, barcode, product);
     const entry = { Put: { TableName: table, Item: { pk: home, sk: `${auditFeedPrefix(auditId)}${now}#${id}`, expiresAt, ...result.auditScan } } };
     try {
-      if (product) return await commitScan(receipt, result, entry);
-      return await commitScan(receipt, result, absent, reportMiss, entry);
+      if (product) return await commitScan(write, receipt, result, entry);
+      return await commitScan(write, receipt, result, absent, reportMiss, entry);
     } catch (error) {
       if (!canRetryTransaction(error)) throw error;
       product = await getItem(productKey);
@@ -283,7 +285,7 @@ async function auditScan(productKey, product, barcode, now, receipt, auditId) {
   return json(409, { error: 'Inventory changed while checking this barcode. Scan it again.' });
 }
 
-async function applyPendingScan(productKey, barcode, amount, source, now, receipt, location) {
+async function applyPendingScan(write, productKey, barcode, amount, source, now, receipt, location) {
   const key = { pk: home, sk: `PENDING#${barcode}` };
   const productAbsent = { ConditionCheck: { TableName: table, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
   const removing = amount < 0;
@@ -317,19 +319,19 @@ async function applyPendingScan(productKey, barcode, amount, source, now, receip
     const operations = [productAbsent, change];
     if (receipt) operations.unshift(receipt);
     try {
-      await db.send(new TransactWriteCommand({ TransactItems: operations }));
+      await write(operations);
     } catch (error) {
       if (isDuplicateScan(error, receipt)) return json(200, { status: 'duplicate' });
       if (!canRetryTransaction(error)) throw error;
       const product = await getItem(productKey);
-      if (product) return applyStock(product, amount, source, now, receipt, location);
+      if (product) return applyStock(write, product, amount, source, now, receipt, location);
       continue;
     }
     if (removing) {
       return json(200, pending ? { status: 'pending_removed', remaining: next.delta } : { status: 'nothing_to_remove' });
     }
     const saved = await getItem(key);
-    const resolved = saved && await resolvePendingProduct(saved, source);
+    const resolved = saved && await resolvePendingProduct(write, saved, source);
     if (resolved) return json(200, resolved);
     const product = await getItem(productKey);
     if (product) return json(200, { status: 'recorded', product: productRow(product) });
@@ -339,7 +341,7 @@ async function applyPendingScan(productKey, barcode, amount, source, now, receip
   return json(409, { error: 'This pending scan changed. Refresh and try again.' });
 }
 
-async function resolvePendingProduct(pending, source) {
+async function resolvePendingProduct(write, pending, source) {
   const { barcode, pk, sk, id } = pending;
   if (!canLookUpBarcode(barcode)) return;
   const key = { pk, sk };
@@ -382,7 +384,7 @@ async function resolvePendingProduct(pending, source) {
         ...events.map(writeEvent),
       ];
       try {
-        await db.send(new TransactWriteCommand({ TransactItems: operations }));
+        await write(operations);
         return { product, event: events.length === 1 ? events[0] : undefined, status: 'recorded' };
       } catch (error) {
         if (!canRetryTransaction(error)) throw error;
@@ -410,6 +412,10 @@ exports.handler = async event => {
     const scannerRequest = method === 'POST' && path === scannerPath;
     if (scannerRequest && !authorizedScanner(event)) return json(401, { error: 'Unauthorized.' });
     const input = event.body ? JSON.parse(event.body) : {};
+    if (method === 'POST' && path === '/api/scans' && input.action === 'delete_all_inventory') {
+      if (!isInventoryAdmin(event)) return json(403, { error: 'An inventory admin must confirm this action.' });
+      return await reset.advance(input, json);
+    }
     if (method === 'GET' && path.startsWith('/api/products/lookup/')) {
       const barcode = path.slice('/api/products/lookup/'.length);
       if (!canLookUpBarcode(barcode)) return json(200, { details: null });
@@ -447,6 +453,11 @@ exports.handler = async event => {
         }
         return json(200, scanner);
       }
+      const resetState = await reset.read();
+      const admin = isInventoryAdmin(event) ? { inventoryReset: { id: resetState?.id ?? null, active: Boolean(resetState?.active) } } : {};
+      if (resetState?.active) {
+        return json(200, { products: [], pendingScans: [], events: [], inventoryResetInProgress: true, ...admin });
+      }
       const [products, events, pendingScans, scanner] = await Promise.all([
         rows('PRODUCT#'), rows('EVENT#'), rows('PENDING#'), currentScannerMode(),
       ]);
@@ -456,8 +467,13 @@ exports.handler = async event => {
         pendingScans: pendingScans.map(pendingRow).sort((a,b) => b.lastSeenAt.localeCompare(a.lastSeenAt)),
         auditId: scanner.auditId, auditMisses: await auditMisses(scanner.auditId),
         scannerMode: scanner.mode, scannerLocation: scanner.location,
+        ...admin,
       });
     }
+    const writesInventory = method === 'POST' && (scannerRequest || ['/api/products', '/api/scans', '/api/stock'].includes(path));
+    const resetState = writesInventory ? await reset.read() : null;
+    if (resetState?.active) return json(409, { error: 'Inventory is being cleared. Wait for the reset to finish before trying again.' });
+    const write = writesInventory && reset.writer(resetState);
     if (method === 'POST' && path === '/api/products') {
       const barcode = clean(input.barcode);
       const { expirationRequestId, expirationDate } = input;
@@ -484,9 +500,9 @@ exports.handler = async event => {
         const result = await db.send(new UpdateCommand({
           TableName: table, Key: key,
           UpdateExpression: `SET ${fields.map(([field]) => `#${field} = :${field}`).join(', ')}`,
-          ConditionExpression: 'attribute_exists(pk)',
+          ConditionExpression: 'createdAt = :createdAt',
           ExpressionAttributeNames: Object.fromEntries(fields.map(([field]) => [`#${field}`, field])),
-          ExpressionAttributeValues: Object.fromEntries(fields.map(([field, value]) => [`:${field}`, value])),
+          ExpressionAttributeValues: { ...Object.fromEntries(fields.map(([field, value]) => [`:${field}`, value])), ':createdAt': old.createdAt },
           ReturnValues: 'ALL_NEW',
         }));
         return json(201, { product: productRow(result.Attributes) });
@@ -501,7 +517,7 @@ exports.handler = async event => {
       if (barcode) operations.push(deletePending(pendingKey, pending));
       if (fromExpiration) operations.push(deleteExpirationRequest(barcode, expirationRequestId));
       operations.push(...initialEvents(product, 'setup', now).map(writeEvent));
-      try { await db.send(new TransactWriteCommand({ TransactItems: operations })); }
+      try { await write(operations); }
       catch (error) {
         if (error.name === 'TransactionCanceledException') return json(409, { error: 'Inventory changed while saving. Refresh and try again.' });
         throw error;
@@ -510,7 +526,7 @@ exports.handler = async event => {
     }
     if (scannerRequest || (method === 'POST' && path === '/api/scans')) {
       if (!scannerRequest && (input.action === 'save_expiration' || input.action === 'skip_expiration')) {
-        return await resolveExpirationRequest(input);
+        return await resolveExpirationRequest(write, input);
       }
       if (!scannerRequest && input.action === 'stop_audit') return await stopAudit(input.auditId);
       if (!scannerRequest && input.action === 'set_scanner_mode') {
@@ -520,7 +536,7 @@ exports.handler = async event => {
         if (input.location != null && (!location || mode !== 'add')) {
           return json(400, { error: 'Choose Fridge, Freezer, or Cabinets for Add mode.' });
         }
-        return await setScannerMode({ mode, location });
+        return await setScannerMode(write, { mode, location });
       }
       if (scannerRequest && (typeof input.barcode !== 'string' || !/^[A-Z0-9]{26}$/.test(input.eventId || ''))) {
         return json(400, { error: 'A barcode string and Home Assistant event ID are required.' });
@@ -530,12 +546,12 @@ exports.handler = async event => {
       if (scannerRequest && Buffer.byteLength(barcode) > 1000) return json(400, { error: 'Barcode is too long.' });
       const receipt = scannerRequest ? scanReceipt(input.eventId) : null;
       if (barcode === testScanBarcode) {
-        return receipt ? await commitScan(receipt, testScanResult) : json(200, testScanResult);
+        return receipt ? await commitScan(write, receipt, testScanResult) : json(200, testScanResult);
       }
       const label = scannerModeLabels.get(barcode);
       if (label) {
         if (!scannerRequest) return json(400, { error: 'Use the Eyoyo to scan a mode label.' });
-        return await setScannerMode(label, receipt);
+        return await setScannerMode(write, label, receipt);
       }
       const productKey = { pk: home, sk: `PRODUCT#${barcode}` };
       const [product, settings] = await Promise.all([
@@ -546,25 +562,25 @@ exports.handler = async event => {
       const source = scannerRequest ? 'scanner' : input.source || 'scanner';
       if (scanner.mode === 'expiration') {
         if (Buffer.byteLength(barcode) > 1000) return json(400, { error: 'Barcode is too long.' });
-        return await queueExpirationRequest(product, barcode, now, receipt);
+        return await queueExpirationRequest(write, product, barcode, now, receipt);
       }
       if (scanner.mode === 'audit') {
         if (input.auditId != null && input.auditId !== settings.auditId) {
           return json(409, { error: 'This audit has already ended.' });
         }
-        return await auditScan(productKey, product, barcode, now, receipt, settings.auditId);
+        return await auditScan(write, productKey, product, barcode, now, receipt, settings.auditId);
       }
       const removing = scanner.mode === 'remove';
       const location = removing ? undefined : scanner.location;
       if (scannerRequest && !removing && !location) {
-        return await commitScan(receipt, { status: 'needs_location', message: 'Choose Fridge, Freezer, or Cabinets before scanning items.' });
+        return await commitScan(write, receipt, { status: 'needs_location', message: 'Choose Fridge, Freezer, or Cabinets before scanning items.' });
       }
       if (!scannerRequest && !removing && input.location != null && !location) return json(400, { error: 'Choose Fridge, Freezer, or Cabinets.' });
       const amount = scannerRequest ? 1 : Math.max(1, Number(input.quantity || 1));
       if (!Number.isFinite(amount)) return json(400, { error: 'Enter a valid scan quantity.' });
       const change = removing ? -amount : amount;
-      if (!product) return await applyPendingScan(productKey, barcode, change, source, now, receipt, location);
-      return await applyStock(product, change, source, now, receipt, location);
+      if (!product) return await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location);
+      return await applyStock(write, product, change, source, now, receipt, location);
     }
     if (method === 'POST' && path === '/api/stock') {
       const products = await rows('PRODUCT#');
@@ -572,7 +588,7 @@ exports.handler = async event => {
       if (!product) return json(404, { error: 'Product not found.' });
       const delta = Math.trunc(Number(input.delta));
       if (!Number.isFinite(delta)) return json(400, { error: 'Enter a valid quantity.' });
-      return await applyStock(product, delta, 'app', new Date().toISOString(), null, locationName(input.location));
+      return await applyStock(write, product, delta, 'app', new Date().toISOString(), null, locationName(input.location));
     }
     return json(404, { error: 'Not found.' });
   } catch (error) {
@@ -581,11 +597,11 @@ exports.handler = async event => {
   }
 };
 
-async function applyStock(item, requestedDelta, source, now, receipt, requestedLocation) {
+async function applyStock(write, item, requestedDelta, source, now, receipt, requestedLocation) {
   const key = { pk: home, sk: item.sk };
   for (let attempt = 0; attempt < 5 && item; attempt++) {
     const { delta, location, quantity, stockByLocation } = stockChange(item, requestedDelta, requestedLocation);
-    if (receipt && delta === 0) return commitScan(receipt, { status: 'nothing_to_remove' });
+    if (receipt && delta === 0) return commitScan(write, receipt, { status: 'nothing_to_remove' });
     const product = { ...productRow(item), quantity, stockByLocation, updatedAt: now };
     const event = stockEvent(product, location, delta, source, now);
     const previousRevision = item.revision ? 'revision = :previousRevision' : 'attribute_not_exists(revision)';
@@ -602,7 +618,7 @@ async function applyStock(item, requestedDelta, source, now, receipt, requestedL
       },
     } };
     try {
-      return await commitScan(receipt, { product, event, status: 'recorded' }, update, writeEvent(event));
+      return await commitScan(write, receipt, { product, event, status: 'recorded' }, update, writeEvent(event));
     } catch (error) {
       if (!canRetryTransaction(error)) throw error;
       item = await getItem(key);

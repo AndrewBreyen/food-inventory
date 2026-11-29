@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import foodFacts from './open-food-facts.cjs';
 import { initialStock, locationName, pendingChange, scanLocation, stockChange } from '../src/locations.js';
-import { auditFeedLimit, auditScanLifetimeMs, auditScanResult, legacyAuditId, testScanBarcode, testScanResult } from '../src/scan-commands.js';
+import { auditFeedLimit, auditScanLifetimeMs, auditScanResult, deleteAllConfirmation, legacyAuditId, testScanBarcode, testScanResult } from '../src/scan-commands.js';
 import { expirationQueueOrder, makeExpirationRequest, validExpirationDate } from '../src/expiration.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -50,6 +50,16 @@ async function body(req) {
 }
 function normalizeCode(code) { return String(code || '').replace(/\s/g, ''); }
 
+function localAdmin(req) {
+  const loopback = /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/;
+  const forwarded = req.headers['x-forwarded-for']?.split(',').at(-1).trim();
+  const requestHost = req.headers.host || '';
+  const origin = req.headers.origin;
+  return loopback.test(req.socket.remoteAddress) && (!forwarded || loopback.test(forwarded)) &&
+    /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(requestHost) &&
+    (!origin || origin === `http://${requestHost}` || origin === `https://${requestHost}`);
+}
+
 function applyStock(state, product, requestedDelta, source, requestedLocation) {
   const { delta, location, quantity, stockByLocation } = stockChange(product, requestedDelta, requestedLocation);
   product.quantity = quantity;
@@ -76,7 +86,7 @@ const server = createServer(async (req, res) => {
       if (url.searchParams.get('scannerEvents') === '1') {
         return json(res, 200, { events: state.events.filter(event => event.source === 'scanner').slice(0, 50) });
       }
-      return json(res, 200, state);
+      return json(res, 200, { ...state, ...(localAdmin(req) && { inventoryReset: { id: null, active: false } }) });
     }
     if (req.method === 'GET' && url.pathname.startsWith('/api/products/lookup/')) {
       const barcode = url.pathname.slice('/api/products/lookup/'.length);
@@ -137,6 +147,16 @@ const server = createServer(async (req, res) => {
 
     if (url.pathname === '/api/scans' && req.method === 'POST') {
       const input = await body(req);
+      if (input.action === 'delete_all_inventory') {
+        if (!localAdmin(req)) return json(res, 403, { error: 'Open the app on this Mac to manage inventory.' });
+        if (input.confirmation !== deleteAllConfirmation) return json(res, 400, { error: `Type ${deleteAllConfirmation} to confirm.` });
+        const auditId = await updateState(state => {
+          const nextAuditId = randomUUID();
+          Object.assign(state, emptyState(), { auditId: nextAuditId });
+          return nextAuditId;
+        });
+        return json(res, 200, { status: 'inventory_deleted', mode: 'add', auditId });
+      }
       if (input.action === 'stop_audit') {
         const stopped = await updateState(state => {
           if (input.auditId !== state.auditId) return null;

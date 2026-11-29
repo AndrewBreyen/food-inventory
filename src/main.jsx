@@ -6,7 +6,7 @@ import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { Hub, sessionStorage } from 'aws-amplify/utils';
 import './styles.css';
 import { scanLocations, stockLocations, totalStock } from './locations.js';
-import { auditFeedLimit, auditScanLifetimeMs, legacyAuditId, scanModes, testScanBarcode } from './scan-commands.js';
+import { auditFeedLimit, auditScanLifetimeMs, deleteAllConfirmation, legacyAuditId, scanModes, testScanBarcode } from './scan-commands.js';
 import { expirationQueueOrder, formatExpirationEntry, formatExpirationInput, parseExpirationEntry } from './expiration.js';
 
 let cloudAuth = false;
@@ -479,6 +479,50 @@ function ExpirationDialog({ request, onResolve, onAdd }) {
   </div>;
 }
 
+function DeleteInventoryDialog({ reset, onClose, onDelete }) {
+  const dialog = useRef(null);
+  const [id] = useState(() => reset.active ? reset.id : crypto.randomUUID());
+  const [confirmation, setConfirmation] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  async function submit(event) {
+    event.preventDefault();
+    if (deleting || confirmation !== deleteAllConfirmation) return;
+    setDeleting(true);
+    setError('');
+    try { await onDelete({ confirmation, id, previousId: reset.id }); }
+    catch (error) { setError(error.message); setDeleting(false); }
+  }
+
+  return <dialog ref={dialog} className="dialog admin-dialog" aria-labelledby="delete-inventory-heading" onCancel={event => {
+    event.preventDefault();
+    if (!deleting) onClose();
+  }}>
+    <h2 id="delete-inventory-heading">Delete all inventory</h2>
+    <p>This permanently deletes every product, stock history, audit result, and pending scan. The scanner returns to Add mode.</p>
+    <form onSubmit={submit}>
+      <label>Type <strong>{deleteAllConfirmation}</strong> to confirm
+        <input value={confirmation} onChange={event => setConfirmation(event.target.value)} autoFocus autoComplete="off" disabled={deleting}/>
+      </label>
+      {deleting && <p role="status">Clearing inventory…</p>}
+      {error && <p className="error-banner" role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="button button-light" disabled={deleting} onClick={onClose}>Cancel</button>
+        <button type="submit" className="button button-danger" disabled={deleting || confirmation !== deleteAllConfirmation}>
+          {reset.active ? 'Finish deleting inventory' : 'Delete all inventory'}
+        </button>
+      </div>
+    </form>
+  </dialog>;
+}
+
 function stockSummary(stock) {
   return Object.entries(stock || {}).map(([location, quantity]) => `${location} × ${quantity}`).join(' · ');
 }
@@ -502,6 +546,7 @@ function App({ signedInEmail, onSignOut }) {
   const [expirationQueueError, setExpirationQueueError] = useState(false);
   const scanInput = useRef(null);
   const scanQueue = useRef(Promise.resolve());
+  const stateRequestId = useRef(0);
   const scannerRequestId = useRef(0);
   const scannerWrite = useRef(false);
   const readAuditReport = useRef(false);
@@ -533,8 +578,10 @@ function App({ signedInEmail, onSignOut }) {
     });
   }, []);
   const refresh = React.useCallback(async () => {
+    const requestId = ++stateRequestId.current;
     const expectedAuditId = auditIdRef.current;
     const state = await api('/api/state');
+    if (requestId !== stateRequestId.current) return;
     setData(state);
     applyAudit(state, expectedAuditId);
   }, [applyAudit]);
@@ -676,7 +723,7 @@ function App({ signedInEmail, onSignOut }) {
   }, [settingExpiration]);
   const rememberedLocation = scannerSettings?.location;
   const activeDestination = action === 'add' ? rememberedLocation : undefined;
-  const scannerBusy = !scannerSettings || savingScanner;
+  const scannerBusy = !scannerSettings || savingScanner || data.inventoryResetInProgress;
   const scanDisabled = scannerBusy || (action === 'add' && !activeDestination);
   const submitDisabled = scannerBusy || (scanDisabled && barcode.replace(/\s/g, '') !== testScanBarcode);
   const scanLabel = { add: 'Add item', remove: 'Remove item', audit: 'Check barcode', expiration: 'Find product' }[action];
@@ -783,6 +830,39 @@ function App({ signedInEmail, onSignOut }) {
   async function changeStock(product, delta) {
     try { await api('/api/stock', { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) }); await refresh(); announce(`${delta > 0 ? 'Added' : 'Removed'} ${product.name} ${delta > 0 ? 'to' : 'from'} ${product.location}`); }
     catch (e) { setError(e.message); }
+  }
+  async function deleteInventory(request) {
+    await scanQueue.current;
+    let singleItem = false;
+    let cleared;
+    while (!cleared) {
+      const result = await api('/api/scans', {
+        method: 'POST', body: JSON.stringify({ ...request, action: 'delete_all_inventory', singleItem }),
+      });
+      if (result.status === 'inventory_deleted') {
+        cleared = result;
+      } else if (result.status === 'deleting') {
+        singleItem ||= Boolean(result.singleItem);
+        if (result.retryAfterMs) await new Promise(resolve => setTimeout(resolve, result.retryAfterMs));
+      } else {
+        throw new Error('The server did not confirm that inventory was cleared.');
+      }
+    }
+    stateRequestId.current += 1;
+    scannerRequestId.current += 1;
+    expirationQueueRevision.current += 1;
+    readAuditReport.current = false;
+    applyAudit({ auditId: cleared.auditId, auditMisses: [], auditScans: [] }, auditIdRef.current);
+    setScannerSettings({ mode: 'add', location: cloudAuth ? cleared.location : rememberedLocation });
+    setExpirationRequests([]);
+    setExpirationQueueError(false);
+    setAuditFeedError(false);
+    setData({ products: [], events: [], pendingScans: [], inventoryReset: { id: cloudAuth ? request.id : null, active: false } });
+    setBarcode('');
+    setError('');
+    setScannerPopup(null);
+    setDialog(null);
+    announce('Inventory cleared. Scanner is ready in Add mode.');
   }
   async function saveProduct(form) {
     await api('/api/products', { method: 'POST', body: JSON.stringify(form) });
@@ -945,12 +1025,22 @@ function App({ signedInEmail, onSignOut }) {
             </div>}
         </section>
         <section className="recent-section" id="recent"><div className="section-head compact-head"><div><div className="eyebrow">JUST HAPPENED</div><h2>Recent activity</h2></div><span className="muted">Latest 5 updates</span></div>{latest.length ? <div className="activity-list">{latest.map(event => <div className="activity-row" key={event.id}><span className={`activity-symbol ${event.delta >= 0 ? 'plus' : 'minus'}`}>{event.delta >= 0 ? '＋' : '−'}</span><div><strong>{event.productName}</strong><small>{event.source === 'scanner' ? 'Scanner' : event.source === 'setup' ? 'Initial stock' : 'Inventory update'}{event.location && ` · ${event.location}`} · {shortDate(event.at)}</small></div><b className={event.delta >= 0 ? 'delta-positive' : 'delta-negative'}>{event.delta > 0 ? '+' : ''}{event.delta}</b></div>)}</div> : <div className="activity-empty">Stock changes will show up here.</div>}</section>
+        {data.inventoryReset && <details className="inventory-admin">
+          <summary>Admin</summary>
+          <button type="button" className="button button-light" onClick={() => {
+            setDialog({ type: 'delete-inventory', reset: data.inventoryReset });
+          }}>{data.inventoryReset.active ? 'Finish clearing inventory' : 'Delete all inventory'}</button>
+        </details>}
         <footer>Made for the everyday rhythm of a home kitchen <span>✳</span></footer>
       </div>
     </main>
     {dialog?.type === 'product' && <ProductDialog key={dialog.barcode} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => setDialog(null)} onSave={saveProduct}/>}
     {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} expiration={settingExpiration} error={error}/>}
-    {!dialog && settingExpiration && expirationRequests.length > 0 && <ExpirationDialog key={expirationRequests[0].id} request={expirationRequests[0]} onResolve={resolveExpiration} onAdd={addExpirationProduct} />}
+    {dialog?.type === 'delete-inventory' && <DeleteInventoryDialog reset={dialog.reset} onDelete={deleteInventory} onClose={() => {
+      setDialog(null);
+      refresh().catch(err => setError(err.message));
+    }}/>}
+    {!dialog && !data.inventoryResetInProgress && settingExpiration && expirationRequests.length > 0 && <ExpirationDialog key={expirationRequests[0].id} request={expirationRequests[0]} onResolve={resolveExpiration} onAdd={addExpirationProduct} />}
     {scannerPopup && <div className="scanner-popup" role="status" aria-live="polite">
       <span className={`scanner-popup-icon ${scannerPopup.action === 'Added' ? 'plus' : 'minus'}`} aria-hidden="true">{scannerPopup.action === 'Added' ? '＋' : '−'}</span>
       <div><small>SCANNER · {scannerPopup.action.toUpperCase()}</small><strong>{scannerPopup.name}</strong><p>{scannerPopup.action} {scannerPopup.quantity > 1 ? `${scannerPopup.quantity} units` : '1 unit'} {scannerPopup.action === 'Added' ? 'to' : 'from'} {scannerPopup.location}</p></div>
