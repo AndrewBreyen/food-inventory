@@ -6,6 +6,7 @@ import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { Hub, sessionStorage } from 'aws-amplify/utils';
 import './styles.css';
 import { scanLocations, stockLocations, totalStock } from './locations.js';
+import { testScanBarcode } from './scan-commands.js';
 
 let cloudAuth = false;
 let apiBaseUrl = '';
@@ -296,9 +297,10 @@ function PagesSignInGate({ children }) {
   </main>;
 }
 
-function CameraDialog({ onClose, onScan, location, error }) {
+function CameraDialog({ onClose, onScan, location, audit, error }) {
   const video = useRef(null);
   const [message, setMessage] = useState('Starting camera…');
+  const continuous = Boolean(location || audit);
   useEffect(() => {
     let stream;
     let active = true;
@@ -314,7 +316,7 @@ function CameraDialog({ onClose, onScan, location, error }) {
         video.current.srcObject = stream;
         await video.current.play();
         if (!active) return;
-        setMessage(location ? 'Move the barcode out of view between items.' : 'Point the camera at a barcode');
+        setMessage(continuous ? 'Move the barcode out of view between items.' : 'Point the camera at a barcode');
         async function detect() {
           if (!active) return;
           try {
@@ -326,7 +328,7 @@ function CameraDialog({ onClose, onScan, location, error }) {
                 missedFrames = 0;
                 if (code !== previousCode) {
                   previousCode = code;
-                  if (!location) active = false;
+                  if (!continuous) active = false;
                   onScan(code);
                 }
               } else if (++missedFrames >= 3) {
@@ -340,10 +342,10 @@ function CameraDialog({ onClose, onScan, location, error }) {
       } catch { setMessage('Camera access was unavailable. Check browser permission or use the scan field.'); }
     })();
     return () => { active = false; window.clearTimeout(timer); stream?.getTracks().forEach(track => track.stop()); };
-  }, [location, onScan]);
+  }, [continuous, onScan]);
   return <div className="scrim" onMouseDown={e => e.target === e.currentTarget && onClose()}>
     <section className="dialog camera-dialog" role="dialog" aria-modal="true" aria-labelledby="camera-title">
-      <div className="dialog-top"><h2 id="camera-title">{location ? `Scan to ${location}` : 'Scan a barcode'}</h2><button className="close-btn" onClick={onClose} aria-label="Close camera">×</button></div>
+      <div className="dialog-top"><h2 id="camera-title">{audit ? 'Audit barcodes' : location ? `Scan to ${location}` : 'Scan a barcode'}</h2><button className="close-btn" onClick={onClose} aria-label="Close camera">×</button></div>
       <video ref={video} muted playsInline />
       <div className="scan-frame" />
       <p className="camera-message">{message}</p>
@@ -371,13 +373,16 @@ function App({ signedInEmail, onSignOut }) {
   const scanQueue = useRef(Promise.resolve());
   const scannerRequestId = useRef(0);
   const scannerWrite = useRef(false);
+  const readAuditReport = useRef(false);
   const refresh = React.useCallback(async () => setData(await api('/api/state')), []);
   const refreshScanner = React.useCallback(async () => {
     if (scannerWrite.current) return;
     const requestId = ++scannerRequestId.current;
-    const settings = await api('/api/state?scanner=1');
-    if (requestId === scannerRequestId.current && (settings.mode === 'add' || settings.mode === 'remove')) {
+    const { auditMisses, ...settings } = await api(readAuditReport.current ? '/api/state?scanner=1&audit=1' : '/api/state?scanner=1');
+    if (requestId === scannerRequestId.current && ['add', 'remove', 'audit'].includes(settings.mode)) {
+      readAuditReport.current = settings.mode === 'audit';
       setScannerSettings(settings);
+      if (auditMisses) setData(current => ({ ...current, auditMisses }));
     }
   }, []);
   useEffect(() => { refresh().catch(() => setError('Could not connect to the inventory server. Start the app server and try again.')); }, []);
@@ -409,18 +414,33 @@ function App({ signedInEmail, onSignOut }) {
   const total = data.products.reduce((sum, p) => sum + Number(p.quantity || 0), 0);
   const low = data.products.filter(p => p.quantity > 0 && p.quantity <= 2).length;
   const action = scannerSettings?.mode || 'add';
+  const auditing = action === 'audit';
   const rememberedLocation = scannerSettings?.location;
   const activeDestination = action === 'add' ? rememberedLocation : undefined;
   const scannerBusy = !scannerSettings || savingScanner;
   const scanDisabled = scannerBusy || (action === 'add' && !activeDestination);
+  const submitDisabled = scannerBusy || (scanDisabled && barcode.replace(/\s/g, '') !== testScanBarcode);
+  const auditMisses = data.auditMisses || [];
+  const scanLabel = { add: 'Add item', remove: 'Remove item', audit: 'Check barcode' }[action];
+  const scannerLabel = { add: activeDestination ? `Add to ${activeDestination}` : 'Choose a destination', remove: 'Remove', audit: 'Audit' }[action];
   const scan = React.useCallback((code, mode, location) => {
     const clean = String(code || '').replace(/\s/g, '');
     if (!clean) return;
     scanQueue.current = scanQueue.current.then(async () => {
       try {
         const result = await api('/api/scans', { method: 'POST', body: JSON.stringify({ barcode: clean, action: mode, location: location || undefined, source: 'app' }) });
+        if (result.status === 'test_scan') {
+          setToast(result.message);
+          return;
+        }
+        if (result.status === 'audit_matched') {
+          setToast(`${result.productName} found in inventory`);
+          return;
+        }
         await refresh();
-        if (result.status === 'needs_product') {
+        if (result.status === 'audit_unmatched') {
+          setToast(`${result.barcode} is missing from inventory`);
+        } else if (result.status === 'needs_product') {
           if (!location) setDialog({
             type: 'product', barcode: clean, pendingCount: result.pending.count, pendingDelta: result.pending.delta,
             pendingStock: result.pending.stockByLocation, details: result.pending.productDetails, lookUpOnOpen: !cloudAuth,
@@ -440,7 +460,7 @@ function App({ signedInEmail, onSignOut }) {
   }, [refresh]);
   function submitScan(event) {
     event.preventDefault();
-    if (scanDisabled) return;
+    if (submitDisabled) return;
     scan(barcode, action, activeDestination);
     setBarcode('');
     scanInput.current?.focus();
@@ -462,6 +482,7 @@ function App({ signedInEmail, onSignOut }) {
         body: JSON.stringify({ action: 'set_scanner_mode', mode, location }),
       });
       if (saved.status !== 'mode_changed') throw new Error('The server did not confirm the change.');
+      if (action === 'audit' || saved.mode === 'audit') readAuditReport.current = true;
       setScannerSettings({ mode: saved.mode, location: saved.location });
     } catch (e) {
       setError(`Could not set Eyoyo mode. ${e.message}`);
@@ -480,9 +501,9 @@ function App({ signedInEmail, onSignOut }) {
     catch (e) { setError(e.message); }
   }
   const cameraScan = React.useCallback(code => {
-    if (!activeDestination) setDialog(null);
+    if (!activeDestination && !auditing) setDialog(null);
     if (!scanDisabled) scan(code, action, activeDestination);
-  }, [action, activeDestination, scan, scanDisabled]);
+  }, [action, activeDestination, auditing, scan, scanDisabled]);
   const latest = data.events.slice(0, 5);
   const hasFilters = query || locationFilter || category !== 'All foods';
   return <div className="app-shell">
@@ -499,13 +520,14 @@ function App({ signedInEmail, onSignOut }) {
                   ? 'Scan a barcode or enter it below to update stock.'
                   : savingScanner ? 'Setting Eyoyo mode…'
                     : !scannerSettings ? 'Checking Eyoyo mode…'
-                      : `Eyoyo · ${action === 'remove' ? 'Remove' : activeDestination ? `Add to ${activeDestination}` : 'Choose a destination'}`}</p>
+                      : `Eyoyo · ${scannerLabel}`}</p>
               </div>
             </div>
             <div className="scan-actions">
               <div className="segmented" role="group" aria-label="Scan action">
                 <button className={action === 'add' ? 'selected' : ''} aria-pressed={action === 'add'} disabled={scannerBusy} onClick={() => chooseScanMode('add')}>＋ Add</button>
                 <button className={action === 'remove' ? 'selected remove-selected' : ''} aria-pressed={action === 'remove'} disabled={scannerBusy} onClick={() => chooseScanMode('remove')}>− Remove</button>
+                <button className={auditing ? 'selected' : ''} aria-pressed={auditing} disabled={scannerBusy} onClick={() => chooseScanMode('audit')}>Audit</button>
               </div>
               <button className="button button-camera" disabled={scanDisabled} onClick={() => setDialog({ type: 'camera' })}><span aria-hidden="true">▣</span> Camera</button>
             </div>
@@ -519,15 +541,29 @@ function App({ signedInEmail, onSignOut }) {
           <form className="scan-form" onSubmit={submitScan}>
             <span className="input-scan-icon" aria-hidden="true">⌕</span>
             <input ref={scanInput} value={barcode} onChange={e => setBarcode(e.target.value)} placeholder="Scan barcode or type it here…" aria-label="Barcode" />
-            <button type="submit" className="button button-dark" disabled={scanDisabled}>{action === 'add' ? 'Add item' : 'Remove item'} <span aria-hidden="true">↗</span></button>
+            <button type="submit" className="button button-dark" disabled={submitDisabled}>{scanLabel} <span aria-hidden="true">↗</span></button>
           </form>
           <div className="scan-hint"><span className="kbd" aria-hidden="true">↵</span>{savingScanner
             ? 'Wait for the Eyoyo mode to update before scanning.'
             : action === 'add'
               ? activeDestination ? `Keep scanning to add items to ${activeDestination}.` : 'Choose Fridge, Freezer, or Cabinets before scanning.'
-              : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
+              : auditing ? 'Scans check the inventory. Missing barcodes are listed below.'
+                : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
         </section>
         {error && <div className="error-banner">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
+        {(auditing || auditMisses.length > 0) && <section className="pending-box audit-report" aria-labelledby="audit-heading">
+          <h3 id="audit-heading">Missing from inventory</h3>
+          {auditMisses.length > 0 ? <>
+            <p>Barcodes that were missing when audited.</p>
+            <ul aria-live="polite">
+              {auditMisses.map(({ barcode, count, lastSeenAt }) => <li key={barcode}>
+                <code>{barcode}</code>
+                <span>{count} scan{count === 1 ? '' : 's'}</span>
+                <time dateTime={lastSeenAt}>{shortDate(lastSeenAt)}</time>
+              </li>)}
+            </ul>
+          </> : <p>No missing barcodes reported.</p>}
+        </section>}
         <div className="stats-grid"><div className="stat-card"><div className="stat-top"><span>ITEMS IN STOCK</span><span className="stat-icon green">▤</span></div><strong>{total}</strong><small>across {data.products.length} foods</small></div><div className="stat-card"><div className="stat-top"><span>FOODS TRACKED</span><span className="stat-icon yellow">◉</span></div><strong>{data.products.length}</strong><small>unique products</small></div><div className="stat-card"><div className="stat-top"><span>RUNNING LOW</span><span className="stat-icon peach">⌄</span></div><strong>{low}</strong><small>{low ? '2 or fewer in stock' : 'you’re all stocked up'}</small></div><div className="stat-card tip-card"><div className="tip-star">✳</div><div><strong>Small steps add up.</strong><p>Scan groceries as they come in, and your inventory stays in sync.</p></div></div></div>
         <section className="inventory-section">
           <div className="section-head"><div><div className="eyebrow">THE SHELVES</div><h2>Your foods <span className="count-pill">{new Set(filtered.map(product => product.id)).size}</span></h2></div><button className="button button-primary" onClick={() => setDialog({ type: 'product', barcode: '' })}><span>＋</span> Add food</button></div>
@@ -565,7 +601,7 @@ function App({ signedInEmail, onSignOut }) {
       </div>
     </main>
     {dialog?.type === 'product' && <ProductDialog key={dialog.barcode} initialBarcode={dialog.barcode} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} onClose={() => setDialog(null)} onSave={saveProduct}/>}
-    {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} error={error}/>}
+    {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} error={error}/>}
     {toast && <div className="toast" role="status"><span aria-hidden="true">✓</span>{toast}</div>}
   </div>;
 }

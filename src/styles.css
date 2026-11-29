@@ -62,6 +62,45 @@
   font-size: 12px;
 }
 
+.audit-report {
+  margin-top: 14px;
+}
+
+.audit-report h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.audit-report ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  max-height: 240px;
+  overflow: auto;
+}
+
+.audit-report li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 5px 13px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #fff;
+  color: #655848;
+  font-size: 12px;
+}
+
+.audit-report code {
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+
+.audit-report time {
+  margin-left: auto;
+}
+
 @media (max-width: 680px) {
   .scan-header .scan-actions { width: 100%; }
   .scan-destination button { min-height: 40px; }

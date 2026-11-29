@@ -5,6 +5,7 @@ const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
 const { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
 const { canLookUpBarcode, lookUpBarcode } = require('./open-food-facts.cjs');
 const { initialStock, locationName, pendingChange, scanLocation, scanLocations, stockChange } = require('../src/locations.js');
+const { testScanBarcode, testScanResult } = require('../src/scan-commands.js');
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const table = process.env.TABLE_NAME;
@@ -16,6 +17,7 @@ const scannerModeKey = { pk: home, sk: 'SETTINGS#SCANNER' };
 const scannerModeLabels = new Map([
   ['PANTRY-MODE-ADD', { mode: 'add' }],
   ['PANTRY-MODE-REMOVE', { mode: 'remove' }],
+  ['PANTRY-MODE-AUDIT', { mode: 'audit' }],
   ...scanLocations.map(location => [`PANTRY-MODE-${location.toUpperCase()}`, { mode: 'add', location }]),
 ]);
 
@@ -87,7 +89,8 @@ const getItem = async key => (await db.send(new GetCommand({ TableName: table, K
 
 async function currentScannerMode() {
   const setting = await getItem(scannerModeKey);
-  return { mode: setting?.mode === 'remove' ? 'remove' : 'add', location: scanLocation(setting?.location) };
+  const mode = setting?.mode;
+  return { mode: mode === 'remove' || mode === 'audit' ? mode : 'add', location: scanLocation(setting?.location) };
 }
 
 function canRetryTransaction(error) {
@@ -150,6 +153,37 @@ function initialEvents(product, source, now) {
   return Object.entries(product.stockByLocation)
     .filter(([, quantity]) => quantity > 0)
     .map(([location, quantity]) => stockEvent(product, location, quantity, source, now));
+}
+
+const auditKey = barcode => ({ pk: home, sk: `AUDIT#${barcode}` });
+
+async function auditMisses() {
+  const misses = await rows('AUDIT#');
+  return misses.map(({ barcode, count, lastSeenAt }) => ({ barcode, count, lastSeenAt }))
+    .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
+}
+
+async function auditScan(productKey, product, barcode, now, receipt) {
+  const absent = { ConditionCheck: { TableName: table, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
+  const reportMiss = { Update: {
+    TableName: table, Key: auditKey(barcode),
+    UpdateExpression: 'SET barcode = :barcode, lastSeenAt = :now ADD #count :one',
+    ExpressionAttributeNames: { '#count': 'count' },
+    ExpressionAttributeValues: { ':barcode': barcode, ':now': now, ':one': 1 },
+  } };
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (product) {
+      const matched = { status: 'audit_matched', barcode, productName: product.name };
+      return receipt ? commitScan(receipt, matched) : json(200, matched);
+    }
+    try {
+      return await commitScan(receipt, { status: 'audit_unmatched', barcode }, absent, reportMiss);
+    } catch (error) {
+      if (!canRetryTransaction(error)) throw error;
+      product = await getItem(productKey);
+    }
+  }
+  return json(409, { error: 'Inventory changed while checking this barcode. Scan it again.' });
 }
 
 async function applyPendingScan(productKey, barcode, amount, source, now, receipt, location) {
@@ -290,12 +324,21 @@ exports.handler = async event => {
     }
     if (method === 'GET' && path === '/api/health') return json(200, { ok: true });
     if (method === 'GET' && path === '/api/state') {
-      if (event.queryStringParameters?.scanner === '1') return json(200, await currentScannerMode());
-      const [products, events, pendingScans, scanner] = await Promise.all([rows('PRODUCT#'), rows('EVENT#'), rows('PENDING#'), currentScannerMode()]);
+      if (event.queryStringParameters?.scanner === '1') {
+        const scanner = await currentScannerMode();
+        if (scanner.mode === 'audit' || event.queryStringParameters.audit === '1') {
+          return json(200, { ...scanner, auditMisses: await auditMisses() });
+        }
+        return json(200, scanner);
+      }
+      const [products, events, pendingScans, scanner, misses] = await Promise.all([
+        rows('PRODUCT#'), rows('EVENT#'), rows('PENDING#'), currentScannerMode(), auditMisses(),
+      ]);
       return json(200, {
         products: products.map(productRow).sort((a,b) => b.createdAt.localeCompare(a.createdAt)),
         events: events.map(eventRow).sort((a,b) => b.at.localeCompare(a.at)),
         pendingScans: pendingScans.map(pendingRow).sort((a,b) => b.lastSeenAt.localeCompare(a.lastSeenAt)),
+        auditMisses: misses,
         scannerMode: scanner.mode, scannerLocation: scanner.location,
       });
     }
@@ -340,7 +383,7 @@ exports.handler = async event => {
       if (!scannerRequest && input.action === 'set_scanner_mode') {
         const { mode } = input;
         const location = scanLocation(input.location);
-        if (mode !== 'add' && mode !== 'remove') return json(400, { error: 'Choose Add or Remove.' });
+        if (mode !== 'add' && mode !== 'remove' && mode !== 'audit') return json(400, { error: 'Choose Add, Remove, or Audit.' });
         if (input.location != null && (!location || mode !== 'add')) {
           return json(400, { error: 'Choose Fridge, Freezer, or Cabinets for Add mode.' });
         }
@@ -353,6 +396,9 @@ exports.handler = async event => {
       if (!barcode) return json(400, { error: 'Barcode is required.' });
       if (scannerRequest && Buffer.byteLength(barcode) > 1000) return json(400, { error: 'Barcode is too long.' });
       const receipt = scannerRequest ? scanReceipt(input.eventId) : null;
+      if (barcode === testScanBarcode) {
+        return receipt ? await commitScan(receipt, testScanResult) : json(200, testScanResult);
+      }
       const label = scannerModeLabels.get(barcode);
       if (label) {
         if (!scannerRequest) return json(400, { error: 'Use the Eyoyo to scan a mode label.' });
@@ -364,6 +410,7 @@ exports.handler = async event => {
       ]);
       const now = new Date().toISOString();
       const source = scannerRequest ? 'scanner' : input.source || 'scanner';
+      if (scanner.mode === 'audit') return await auditScan(productKey, product, barcode, now, receipt);
       const removing = scanner.mode === 'remove';
       const location = removing ? undefined : scanner.location;
       if (scannerRequest && !removing && !location) {

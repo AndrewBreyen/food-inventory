@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } = require('@aws-sdk/lib-dynamodb');
 const { handler } = require('../server/aws-handler.cjs');
 
-test('Eyoyo Add resumes the last Quick Scan destination after Remove', async t => {
+test('Eyoyo Audit and Test report results, then Add resumes the previous destination', async t => {
   const token = 'a'.repeat(64);
   const previousDigest = process.env.SCANNER_TOKEN_SHA256;
   process.env.SCANNER_TOKEN_SHA256 = createHash('sha256').update(token).digest('hex');
@@ -16,9 +16,11 @@ test('Eyoyo Add resumes the last Quick Scan destination after Remove', async t =
   const product = { id: '000100', barcode: '000100', name: 'Soup', location: 'Pantry', quantity: 2, sk: 'PRODUCT#000100' };
   let settings;
   let stockUpdate;
+  let auditUpdate;
   t.mock.method(DynamoDBDocumentClient.prototype, 'send', async command => {
     if (command instanceof GetCommand) {
-      return { Item: command.input.Key.sk === 'SETTINGS#SCANNER' ? settings : product };
+      const { sk } = command.input.Key;
+      return { Item: sk === 'SETTINGS#SCANNER' ? settings : sk === product.sk ? product : undefined };
     }
     assert(command instanceof TransactWriteCommand);
     for (const { Update: update } of command.input.TransactItems) {
@@ -27,8 +29,10 @@ test('Eyoyo Add resumes the last Quick Scan destination after Remove', async t =
         const values = update.ExpressionAttributeValues;
         settings = { ...settings, mode: values[':mode'] };
         if (Object.hasOwn(values, ':location')) settings.location = values[':location'];
-      } else {
+      } else if (update.Key.sk === product.sk) {
         stockUpdate = update.ExpressionAttributeValues[':stock'];
+      } else {
+        auditUpdate = update.Key.sk;
       }
     }
     return {};
@@ -56,6 +60,20 @@ test('Eyoyo Add resumes the last Quick Scan destination after Remove', async t =
   const remove = await scan('PANTRY-MODE-REMOVE');
   assert.equal(remove.statusCode, 200);
   assert.deepEqual(JSON.parse(remove.body), { status: 'mode_changed', mode: 'remove', location: 'Fridge' });
+  assert.deepEqual(JSON.parse((await scan('PANTRY-MODE-AUDIT')).body), {
+    status: 'mode_changed', mode: 'audit', location: 'Fridge',
+  });
+  assert.deepEqual(JSON.parse((await scan(product.barcode)).body), {
+    status: 'audit_matched', barcode: product.barcode, productName: 'Soup',
+  });
+  assert.deepEqual(JSON.parse((await scan('000200')).body), {
+    status: 'audit_unmatched', barcode: '000200',
+  });
+  assert.equal(auditUpdate, 'AUDIT#000200');
+  assert.deepEqual(JSON.parse((await scan('PANTRY-TEST-SCAN')).body), { status: 'test_scan', message: 'Scan successful' });
+  assert.equal(auditUpdate, 'AUDIT#000200');
+  assert.equal(stockUpdate, undefined);
+
   const resume = await scan('PANTRY-MODE-ADD');
   assert.equal(resume.statusCode, 200);
   assert.deepEqual(JSON.parse(resume.body), { status: 'mode_changed', mode: 'add', location: 'Fridge' });

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import foodFacts from './open-food-facts.cjs';
 import { initialStock, locationName, pendingChange, scanLocation, stockChange } from '../src/locations.js';
+import { testScanBarcode, testScanResult } from '../src/scan-commands.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dataDir = join(root, 'data');
@@ -15,12 +16,12 @@ const port = Number(process.env.PORT || 4179);
 const host = process.env.HOST || '127.0.0.1';
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
-const emptyState = () => ({ products: [], events: [], pendingScans: [] });
+const emptyState = () => ({ products: [], events: [], pendingScans: [], auditMisses: [] });
 await mkdir(dataDir, { recursive: true });
 if (!existsSync(dataFile)) await writeFile(dataFile, JSON.stringify(emptyState(), null, 2));
 
 async function loadState() {
-  try { return JSON.parse(await readFile(dataFile, 'utf8')); }
+  try { return { ...emptyState(), ...JSON.parse(await readFile(dataFile, 'utf8')) }; }
   catch { return emptyState(); }
 }
 let writeQueue = Promise.resolve();
@@ -111,6 +112,19 @@ const server = createServer(async (req, res) => {
       const input = await body(req);
       const barcode = normalizeCode(input.barcode);
       if (!barcode) return json(res, 400, { error: 'Barcode is required.' });
+      if (barcode === testScanBarcode) return json(res, 200, testScanResult);
+      if (input.action === 'audit') {
+        const result = await updateState(state => {
+          const product = state.products.find(item => item.barcode === barcode);
+          if (product) return { status: 'audit_matched', barcode, productName: product.name };
+
+          const previous = state.auditMisses.find(item => item.barcode === barcode);
+          const miss = { barcode, count: (previous?.count || 0) + 1, lastSeenAt: new Date().toISOString() };
+          state.auditMisses = [miss, ...state.auditMisses.filter(item => item.barcode !== barcode)];
+          return { status: 'audit_unmatched', barcode };
+        });
+        return json(res, 200, result);
+      }
       const removing = input.action === 'remove';
       const location = removing ? undefined : scanLocation(input.location);
       if (!removing && input.location != null && !location) return json(res, 400, { error: 'Choose Fridge, Freezer, or Cabinets.' });
