@@ -7,7 +7,7 @@ import { Hub, sessionStorage } from 'aws-amplify/utils';
 import './styles.css';
 import { scanLocations, stockLocations, totalStock } from './locations.js';
 import { auditFeedLimit, auditScanLifetimeMs, legacyAuditId, scanModes, testScanBarcode } from './scan-commands.js';
-import { expirationQueueOrder, formatExpirationEntry, parseExpirationEntry } from './expiration.js';
+import { expirationQueueOrder, formatExpirationEntry, formatExpirationInput, parseExpirationEntry } from './expiration.js';
 
 let cloudAuth = false;
 let apiBaseUrl = '';
@@ -35,9 +35,24 @@ function Brand({ mobile = false }) {
 }
 
 function ExpirationDateField({ value, onChange, autoFocus }) {
+  function update(event) {
+    const input = event.currentTarget;
+    const typed = input.value;
+    const formatted = formatExpirationInput(typed);
+    const cursor = input.selectionStart;
+    onChange(formatted);
+    if (formatted === typed || cursor === null || cursor === typed.length) return;
+
+    const digitsBefore = typed.slice(0, cursor).replace(/\D/g, '').length;
+    const digitPositions = Array.from(formatted.matchAll(/\d/g), digit => digit.index + 1);
+    const position = digitsBefore ? digitPositions[digitsBefore - 1] ?? formatted.length : 0;
+    requestAnimationFrame(() => {
+      if (document.activeElement === input && input.value === formatted) input.setSelectionRange(position, position);
+    });
+  }
   return <label>Expiration date
     <input type="text" inputMode="numeric" autoComplete="off" required autoFocus={autoFocus} placeholder="MM/DD/YY"
-      value={value} onChange={event => onChange(event.target.value)} />
+      value={value} onChange={update} />
     <small className="lookup-note">MM/DD/YY or six digits</small>
   </label>;
 }

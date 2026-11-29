@@ -22,6 +22,18 @@ export function formatExpirationEntry(value) {
   return `${month}/${day}/${year.startsWith('20') ? year.slice(2) : year}`;
 }
 
+export function formatExpirationInput(value) {
+  const date = parseExpirationEntry(value);
+  if (date) return formatExpirationEntry(date);
+  if (!/^[\d/]*$/.test(value)) return value;
+
+  const sections = value.split('/');
+  if ((sections.length > 1 && sections[0].length === 1) || (sections.length === 3 && sections[1].length === 1)) return value;
+  const digits = value.replaceAll('/', '');
+  if (digits.length > 8) return value;
+  return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)].filter(Boolean).join('/');
+}
+
 export function makeExpirationRequest(id, barcode, product, requestedAt) {
   return {
     id, barcode, requestedAt,
