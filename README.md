@@ -77,7 +77,7 @@ AWS usage can incur charges. DynamoDB uses provisioned capacity within the servi
 
 Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint already accepts a barcode and add/remove action, but hosted requests require Cognito authorization.
 
-For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets**. In the hosted app, this sets the same destination for the Eyoyo, barcode field, and camera. Wait for the Eyoyo status to show the new destination before scanning. The destination stays selected until changed in the app or by an Eyoyo mode label. **Saved location** uses the product's default location. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
+For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets**. In the hosted app, this sets the same destination for the Eyoyo, barcode field, and camera. Wait for the Eyoyo status to show the new destination before scanning. **Remove** remembers the last destination, and **Add** resumes it. Choose a destination before your first add. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
 
 The hosted API also accepts one-item adds from Home Assistant at
 `POST /api/integrations/home-assistant/scans`. Set the stack's
@@ -95,14 +95,14 @@ The hosted scanner looks up the barcode in [Open Food Facts](https://world.openf
 
 ### Eyoyo mode labels
 
-The Eyoyo starts in **Add to saved location** mode. Set its mode from **Quick scan** in the hosted app or scan one of these Code 128 labels before a batch. The setting survives restarts of the scanner and Home Assistant. Forward the scanner events in order by using queued mode in the Home Assistant automation.
+Choose a destination from **Quick scan** or scan a destination code before your first batch. These commands can be encoded as QR codes or Code 128 labels. The last destination survives Remove mode and restarts of the scanner and Home Assistant. Forward the scanner events in order by using queued mode in the Home Assistant automation.
 
-| Code 128 label | What the next product scans do |
+| Scanner command | What the next product scans do |
 | --- | --- |
 | `PANTRY-MODE-FRIDGE` | Add to Fridge |
 | `PANTRY-MODE-FREEZER` | Add to Freezer |
 | `PANTRY-MODE-CABINETS` | Add to Cabinets |
-| `PANTRY-MODE-ADD` | Add to each product's saved location |
+| `PANTRY-MODE-ADD` | Resume adding to the last selected destination |
 | `PANTRY-MODE-REMOVE` | Remove one unit |
 
 Remove mode also cancels one unit from a matching pending barcode and clears the entry when the last unit is removed. To remove from a specific location, use the corresponding row in the inventory.

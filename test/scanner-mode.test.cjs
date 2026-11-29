@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } = require('@aws-sdk/lib-dynamodb');
 const { handler } = require('../server/aws-handler.cjs');
 
-test('a destination selected in Quick Scan applies to the next Eyoyo scan', async t => {
+test('Eyoyo Add resumes the last Quick Scan destination after Remove', async t => {
   const token = 'a'.repeat(64);
   const previousDigest = process.env.SCANNER_TOKEN_SHA256;
   process.env.SCANNER_TOKEN_SHA256 = createHash('sha256').update(token).digest('hex');
@@ -24,7 +24,9 @@ test('a destination selected in Quick Scan applies to the next Eyoyo scan', asyn
     for (const { Update: update } of command.input.TransactItems) {
       if (!update) continue;
       if (update.Key.sk === 'SETTINGS#SCANNER') {
-        settings = { mode: update.ExpressionAttributeValues[':mode'], location: update.ExpressionAttributeValues[':location'] };
+        const values = update.ExpressionAttributeValues;
+        settings = { ...settings, mode: values[':mode'] };
+        if (Object.hasOwn(values, ':location')) settings.location = values[':location'];
       } else {
         stockUpdate = update.ExpressionAttributeValues[':stock'];
       }
@@ -38,15 +40,28 @@ test('a destination selected in Quick Scan applies to the next Eyoyo scan', asyn
     body: JSON.stringify(body),
     requestContext: { http: { method: 'POST' } },
   });
+  let nextEventId = 0;
+  const scan = barcode => post('/api/integrations/home-assistant/scans', {
+    barcode,
+    eventId: String(++nextEventId).padStart(26, '0'),
+  }, { authorization: `Bearer ${token}` });
+
+  assert.equal(JSON.parse((await scan(product.barcode)).body).status, 'needs_location');
+  assert.equal(stockUpdate, undefined);
+
   const change = await post('/api/scans', { action: 'set_scanner_mode', mode: 'add', location: 'Fridge' });
   assert.equal(change.statusCode, 200);
   assert.deepEqual(JSON.parse(change.body), { status: 'mode_changed', mode: 'add', location: 'Fridge' });
 
-  const scan = await post('/api/integrations/home-assistant/scans', {
-    barcode: product.barcode,
-    eventId: '01M8G1EF6TPQT2351TT9YEWDA1',
-  }, { authorization: `Bearer ${token}` });
-  assert.equal(scan.statusCode, 200);
-  assert.equal(JSON.parse(scan.body).event.location, 'Fridge');
+  const remove = await scan('PANTRY-MODE-REMOVE');
+  assert.equal(remove.statusCode, 200);
+  assert.deepEqual(JSON.parse(remove.body), { status: 'mode_changed', mode: 'remove', location: 'Fridge' });
+  const resume = await scan('PANTRY-MODE-ADD');
+  assert.equal(resume.statusCode, 200);
+  assert.deepEqual(JSON.parse(resume.body), { status: 'mode_changed', mode: 'add', location: 'Fridge' });
+
+  const item = await scan(product.barcode);
+  assert.equal(item.statusCode, 200);
+  assert.equal(JSON.parse(item.body).event.location, 'Fridge');
   assert.deepEqual(stockUpdate, { Cabinets: 2, Fridge: 1 });
 });

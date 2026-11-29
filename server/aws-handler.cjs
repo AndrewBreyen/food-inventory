@@ -87,8 +87,7 @@ const getItem = async key => (await db.send(new GetCommand({ TableName: table, K
 
 async function currentScannerMode() {
   const setting = await getItem(scannerModeKey);
-  if (setting?.mode === 'remove') return { mode: 'remove' };
-  return { mode: 'add', location: scanLocation(setting?.location) };
+  return { mode: setting?.mode === 'remove' ? 'remove' : 'add', location: scanLocation(setting?.location) };
 }
 
 function canRetryTransaction(error) {
@@ -105,16 +104,20 @@ async function commitScan(receipt, result, ...operations) {
     if (isDuplicateScan(error, receipt)) return json(200, { status: 'duplicate' });
     throw error;
   }
-  return json(200, result);
+  return json(200, typeof result === 'function' ? await result() : result);
 }
 
 function setScannerMode({ mode, location }, receipt) {
-  return commitScan(receipt, { status: 'mode_changed', mode, location }, { Update: {
+  const update = {
     TableName: table, Key: scannerModeKey,
-    UpdateExpression: location ? 'SET #mode = :mode, #location = :location' : 'SET #mode = :mode REMOVE #location',
-    ExpressionAttributeNames: { '#mode': 'mode', '#location': 'location' },
+    UpdateExpression: location ? 'SET #mode = :mode, #location = :location' : 'SET #mode = :mode',
+    ExpressionAttributeNames: location ? { '#mode': 'mode', '#location': 'location' } : { '#mode': 'mode' },
     ExpressionAttributeValues: location ? { ':mode': mode, ':location': location } : { ':mode': mode },
-  } });
+  };
+  return commitScan(receipt, async () => ({
+    status: 'mode_changed',
+    ...(location ? { mode, location } : await currentScannerMode()),
+  }), { Update: update });
 }
 
 function pendingCondition(key, pending) {
@@ -363,6 +366,9 @@ exports.handler = async event => {
       const source = scannerRequest ? 'scanner' : input.source || 'scanner';
       const removing = scanner.mode === 'remove';
       const location = removing ? undefined : scanner.location;
+      if (scannerRequest && !removing && !location) {
+        return await commitScan(receipt, { status: 'needs_location', message: 'Choose Fridge, Freezer, or Cabinets before scanning items.' });
+      }
       if (!scannerRequest && !removing && input.location != null && !location) return json(400, { error: 'Choose Fridge, Freezer, or Cabinets.' });
       const amount = scannerRequest ? 1 : Math.max(1, Number(input.quantity || 1));
       if (!Number.isFinite(amount)) return json(400, { error: 'Enter a valid scan quantity.' });

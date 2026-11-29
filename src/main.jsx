@@ -409,8 +409,10 @@ function App({ signedInEmail, onSignOut }) {
   const total = data.products.reduce((sum, p) => sum + Number(p.quantity || 0), 0);
   const low = data.products.filter(p => p.quantity > 0 && p.quantity <= 2).length;
   const action = scannerSettings?.mode || 'add';
-  const activeDestination = action === 'add' ? scannerSettings?.location || '' : '';
+  const rememberedLocation = scannerSettings?.location;
+  const activeDestination = action === 'add' ? rememberedLocation : undefined;
   const scannerBusy = !scannerSettings || savingScanner;
+  const scanDisabled = scannerBusy || (action === 'add' && !activeDestination);
   const scan = React.useCallback((code, mode, location) => {
     const clean = String(code || '').replace(/\s/g, '');
     if (!clean) return;
@@ -438,7 +440,7 @@ function App({ signedInEmail, onSignOut }) {
   }, [refresh]);
   function submitScan(event) {
     event.preventDefault();
-    if (scannerBusy) return;
+    if (scanDisabled) return;
     scan(barcode, action, activeDestination);
     setBarcode('');
     scanInput.current?.focus();
@@ -446,7 +448,7 @@ function App({ signedInEmail, onSignOut }) {
   async function chooseScanMode(mode, location) {
     if (!scannerSettings || scannerWrite.current) return;
     if (!cloudAuth) {
-      setScannerSettings({ mode, location });
+      setScannerSettings({ mode, location: location || rememberedLocation });
       scanInput.current?.focus();
       return;
     }
@@ -479,8 +481,8 @@ function App({ signedInEmail, onSignOut }) {
   }
   const cameraScan = React.useCallback(code => {
     if (!activeDestination) setDialog(null);
-    scan(code, action, activeDestination);
-  }, [action, activeDestination, scan]);
+    if (!scanDisabled) scan(code, action, activeDestination);
+  }, [action, activeDestination, scan, scanDisabled]);
   const latest = data.events.slice(0, 5);
   const hasFilters = query || locationFilter || category !== 'All foods';
   return <div className="app-shell">
@@ -497,33 +499,33 @@ function App({ signedInEmail, onSignOut }) {
                   ? 'Scan a barcode or enter it below to update stock.'
                   : savingScanner ? 'Setting Eyoyo mode…'
                     : !scannerSettings ? 'Checking Eyoyo mode…'
-                      : `Eyoyo · ${action === 'remove' ? 'Remove' : activeDestination ? `Add to ${activeDestination}` : 'Add to saved location'}`}</p>
+                      : `Eyoyo · ${action === 'remove' ? 'Remove' : activeDestination ? `Add to ${activeDestination}` : 'Choose a destination'}`}</p>
               </div>
             </div>
             <div className="scan-actions">
               <div className="segmented" role="group" aria-label="Scan action">
-                <button className={action === 'add' ? 'selected' : ''} aria-pressed={action === 'add'} disabled={scannerBusy} onClick={() => chooseScanMode('add', activeDestination || undefined)}>＋ Add</button>
+                <button className={action === 'add' ? 'selected' : ''} aria-pressed={action === 'add'} disabled={scannerBusy} onClick={() => chooseScanMode('add')}>＋ Add</button>
                 <button className={action === 'remove' ? 'selected remove-selected' : ''} aria-pressed={action === 'remove'} disabled={scannerBusy} onClick={() => chooseScanMode('remove')}>− Remove</button>
               </div>
-              <button className="button button-camera" disabled={scannerBusy} onClick={() => setDialog({ type: 'camera' })}><span aria-hidden="true">▣</span> Camera</button>
+              <button className="button button-camera" disabled={scanDisabled} onClick={() => setDialog({ type: 'camera' })}><span aria-hidden="true">▣</span> Camera</button>
             </div>
           </div>
           {action === 'add' && <div className="scan-destination" role="group" aria-label="Add scans to">
             <span>Add to</span>
             <div>
-              <button type="button" aria-pressed={!activeDestination} disabled={scannerBusy} onClick={() => chooseScanMode('add')}>Saved location</button>
               {scanLocations.map(location => <button type="button" key={location} aria-pressed={activeDestination === location} disabled={scannerBusy} onClick={() => chooseScanMode('add', location)}>{location}</button>)}
             </div>
           </div>}
           <form className="scan-form" onSubmit={submitScan}>
             <span className="input-scan-icon" aria-hidden="true">⌕</span>
             <input ref={scanInput} value={barcode} onChange={e => setBarcode(e.target.value)} placeholder="Scan barcode or type it here…" aria-label="Barcode" />
-            <button type="submit" className="button button-dark" disabled={scannerBusy}>{action === 'add' ? 'Add item' : 'Remove item'} <span aria-hidden="true">↗</span></button>
+            <button type="submit" className="button button-dark" disabled={scanDisabled}>{action === 'add' ? 'Add item' : 'Remove item'} <span aria-hidden="true">↗</span></button>
           </form>
           <div className="scan-hint"><span className="kbd" aria-hidden="true">↵</span>{savingScanner
             ? 'Wait for the Eyoyo mode to update before scanning.'
-            : activeDestination ? `Keep scanning to add items to ${activeDestination}.`
-              : 'A connected USB or Bluetooth scanner types here and presses Enter.'}</div>
+            : action === 'add'
+              ? activeDestination ? `Keep scanning to add items to ${activeDestination}.` : 'Choose Fridge, Freezer, or Cabinets before scanning.'
+              : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
         </section>
         {error && <div className="error-banner">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
         <div className="stats-grid"><div className="stat-card"><div className="stat-top"><span>ITEMS IN STOCK</span><span className="stat-icon green">▤</span></div><strong>{total}</strong><small>across {data.products.length} foods</small></div><div className="stat-card"><div className="stat-top"><span>FOODS TRACKED</span><span className="stat-icon yellow">◉</span></div><strong>{data.products.length}</strong><small>unique products</small></div><div className="stat-card"><div className="stat-top"><span>RUNNING LOW</span><span className="stat-icon peach">⌄</span></div><strong>{low}</strong><small>{low ? '2 or fewer in stock' : 'you’re all stocked up'}</small></div><div className="stat-card tip-card"><div className="tip-star">✳</div><div><strong>Small steps add up.</strong><p>Scan groceries as they come in, and your inventory stays in sync.</p></div></div></div>
