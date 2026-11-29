@@ -23,8 +23,15 @@ test('only an admin can clear inventory, and interrupted resets can finish witho
     if (command instanceof GetCommand) return { Item: entries.get(command.input.Key.sk) };
     if (command instanceof UpdateCommand) {
       const values = command.input.ExpressionAttributeValues;
+      if (command.input.UpdateExpression.includes('stopped =')) {
+        const current = entries.get(resetKey);
+        assert(current.leaseUntil <= values[':now']);
+        const item = { ...current, active: false, stopped: true };
+        entries.set(resetKey, item);
+        return { Attributes: item };
+      }
       assert.equal(command.input.ConditionExpression, 'attribute_not_exists(pk)');
-      const item = { pk, sk: resetKey, id: values[':id'], active: true, step: 0, prefixIndex: 0 };
+      const item = { pk, sk: resetKey, id: values[':id'], active: true, step: 0, prefixIndex: 0, leaseUntil: values[':leaseUntil'] };
       entries.set(resetKey, item);
       return { Attributes: item };
     }
@@ -42,8 +49,12 @@ test('only an admin can clear inventory, and interrupted resets can finish witho
     assert.equal(current.id, values[':id']);
     assert.equal(current.step, values[':step']);
     assert.equal(current.active, true);
+    assert(current.leaseUntil > values[':now']);
     assert.match(progress.Update.ConditionExpression, /step = :step/);
-    entries.set(resetKey, { ...current, active: values[':active'], step: values[':next'], prefixIndex: values[':prefix'] });
+    entries.set(resetKey, {
+      ...current, active: values[':active'], step: values[':next'], prefixIndex: values[':prefix'],
+      leaseUntil: values[':leaseUntil'], scannerLocation: values[':location'],
+    });
     for (const { Delete, Update } of changes) {
       if (Delete) entries.delete(Delete.Key.sk);
       if (Update) {
@@ -69,7 +80,7 @@ test('only an admin can clear inventory, and interrupted resets can finish witho
   assert.equal((await post(request, ['family', 'not-inventory-admins'])).statusCode, 403);
   assert.equal((await post({ ...request, confirmation: 'delete all' }, admin)).statusCode, 400);
   assert.equal(calls.mock.callCount(), 0);
-  assert.equal(JSON.parse((await post(request, admin)).body).status, 'deleting');
+  assert.deepEqual(JSON.parse((await post(request, admin)).body), { status: 'deleting', phase: 'products', deleted: 8 });
   assert.equal([...entries.keys()].filter(key => key.startsWith('PRODUCT#')).length, 2);
   assert.equal((await post({ action: 'set_scanner_mode', mode: 'remove' }, admin)).statusCode, 409);
 
@@ -90,5 +101,14 @@ test('only an admin can clear inventory, and interrupted resets can finish witho
   assert.equal(entries.get(scannerKey).mode, 'add');
   entries.set('PRODUCT#new-scan', { pk, sk: 'PRODUCT#new-scan' });
   assert.deepEqual(JSON.parse((await post(request, admin)).body), result);
+  assert(entries.has('PRODUCT#new-scan'));
+
+  const abandonedId = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
+  entries.set(resetKey, { pk, sk: resetKey, id: abandonedId, active: true, leaseUntil: Date.now() - 1000 });
+  const abandoned = { ...request, id: abandonedId, previousId: request.id };
+  assert.equal((await post(abandoned, admin)).statusCode, 409);
+  assert.equal(JSON.parse((await post({ barcode: 'PANTRY-TEST-SCAN', action: 'add' }, admin)).body).status, 'test_scan');
+  assert.equal(entries.get(resetKey).stopped, true);
+  assert.equal((await post(abandoned, admin)).statusCode, 409);
   assert(entries.has('PRODUCT#new-scan'));
 });

@@ -69,7 +69,7 @@ Create the first user in the Cognito console; self-registration is disabled. Use
 
 The GitHub Actions workflow builds and publishes Pages from `main`. Use `npm run build:pages` to build locally into `dist-pages/`. The `/food-inventory/` asset path is set in the Vite configuration. The AWS and local builds continue to use `npm run build` and `dist/`.
 
-Members of the Cognito `inventory-admins` group can open **Admin → Delete all inventory** at the bottom of the app. Typing `DELETE ALL` clears products, stock history, audit results, and pending scans, then returns the scanner to Add at its last destination. If the reset is interrupted, reopen Admin to finish it. Sign out and back in after receiving group membership.
+Members of the Cognito `inventory-admins` group can open **Admin → Delete all inventory** at the bottom of the app. Typing `DELETE ALL` clears products, stock history, audit results, and pending scans from DynamoDB, then returns to inventory with the scanner in Add at its last destination. Clearing stops after one minute without progress so scanning can resume. Reopen Admin to start a new reset if needed. Sign out and back in after receiving group membership.
 
 `public-pages/runtime-config.json` contains public connection settings. The Pages Cognito client is in the same user pool as the AWS site and uses the authorization code flow with PKCE. Its sign-in and sign-out URLs match the Pages URL exactly. The inventory API accepts tokens from both clients. Set `GitHubPagesUserPoolClientId` to the Pages client ID when deploying the infrastructure for both sites.
 

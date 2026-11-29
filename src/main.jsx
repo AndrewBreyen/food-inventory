@@ -6,7 +6,7 @@ import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { Hub, sessionStorage } from 'aws-amplify/utils';
 import './styles.css';
 import { scanLocations, stockLocations, totalStock } from './locations.js';
-import { auditFeedLimit, auditScanLifetimeMs, deleteAllConfirmation, legacyAuditId, scanModes, testScanBarcode } from './scan-commands.js';
+import { auditFeedLimit, auditScanLifetimeMs, deleteAllConfirmation, inventoryResetBatchSize, legacyAuditId, scanModes, testScanBarcode } from './scan-commands.js';
 import { expirationQueueOrder, formatExpirationEntry, formatExpirationInput, parseExpirationEntry } from './expiration.js';
 
 let cloudAuth = false;
@@ -17,10 +17,13 @@ const api = async (path, options = {}) => {
   const session = cloudAuth ? await fetchAuthSession() : null;
   const token = session?.tokens?.idToken?.toString();
   const response = await fetch(`${apiBaseUrl}${path}`, { ...options, headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) } });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Something went wrong.');
-  return data;
+  if (response.ok) return response.json();
+  const data = await response.json().catch(() => null);
+  const error = new Error(data?.error || 'Something went wrong.');
+  error.status = response.status;
+  throw error;
 };
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const shortDate = value => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value));
 const auditDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 const expirationDateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -479,11 +482,12 @@ function ExpirationDialog({ request, onResolve, onAdd }) {
   </div>;
 }
 
-function DeleteInventoryDialog({ reset, onClose, onDelete }) {
+function DeleteInventoryDialog({ reset, onClose, onDelete, onComplete }) {
   const dialog = useRef(null);
   const [id] = useState(() => reset.active ? reset.id : crypto.randomUUID());
   const [confirmation, setConfirmation] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [progress, setProgress] = useState('Clearing inventory…');
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -497,7 +501,12 @@ function DeleteInventoryDialog({ reset, onClose, onDelete }) {
     if (deleting || confirmation !== deleteAllConfirmation) return;
     setDeleting(true);
     setError('');
-    try { await onDelete({ confirmation, id, previousId: reset.id }); }
+    setProgress('Clearing inventory…');
+    try {
+      await onDelete({ confirmation, id, previousId: reset.id }, setProgress);
+      dialog.current?.close();
+      onComplete();
+    }
     catch (error) { setError(error.message); setDeleting(false); }
   }
 
@@ -511,7 +520,7 @@ function DeleteInventoryDialog({ reset, onClose, onDelete }) {
       <label>Type <strong>{deleteAllConfirmation}</strong> to confirm
         <input value={confirmation} onChange={event => setConfirmation(event.target.value)} autoFocus autoComplete="off" disabled={deleting}/>
       </label>
-      {deleting && <p role="status">Clearing inventory…</p>}
+      {deleting && <p role="status">{progress}</p>}
       {error && <p className="error-banner" role="alert">{error}</p>}
       <div className="dialog-actions">
         <button type="button" className="button button-light" disabled={deleting} onClick={onClose}>Cancel</button>
@@ -597,6 +606,11 @@ function App({ signedInEmail, onSignOut }) {
     }
   }, [applyAudit]);
   useEffect(() => { refresh().catch(() => setError('Could not connect to the inventory server. Start the app server and try again.')); }, []);
+  useEffect(() => {
+    if (!data.inventoryResetInProgress) return;
+    const timer = window.setInterval(() => refresh().catch(() => {}), 5000);
+    return () => window.clearInterval(timer);
+  }, [data.inventoryResetInProgress, refresh]);
   useEffect(() => {
     if (!cloudAuth) return;
     const sync = () => {
@@ -831,19 +845,43 @@ function App({ signedInEmail, onSignOut }) {
     try { await api('/api/stock', { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) }); await refresh(); announce(`${delta > 0 ? 'Added' : 'Removed'} ${product.name} ${delta > 0 ? 'to' : 'from'} ${product.location}`); }
     catch (e) { setError(e.message); }
   }
-  async function deleteInventory(request) {
+  async function deleteInventory(request, showProgress) {
     await scanQueue.current;
-    let singleItem = false;
+    let batchSize = inventoryResetBatchSize;
+    let successfulBatches = 0;
+    let removed = 0;
+    let retries = 0;
     let cleared;
     while (!cleared) {
-      const result = await api('/api/scans', {
-        method: 'POST', body: JSON.stringify({ ...request, action: 'delete_all_inventory', singleItem }),
-      });
+      let result;
+      try {
+        result = await api('/api/scans', {
+          method: 'POST', body: JSON.stringify({ ...request, action: 'delete_all_inventory', batchSize }),
+        });
+        retries = 0;
+      } catch (error) {
+        const transient = error instanceof TypeError || error.status === 429 || error.status >= 500;
+        if (!cloudAuth || !transient || retries === 4) throw error;
+        showProgress('Reconnecting to confirm the reset…');
+        await wait(750 * 2 ** retries++);
+        continue;
+      }
       if (result.status === 'inventory_deleted') {
         cleared = result;
       } else if (result.status === 'deleting') {
-        singleItem ||= Boolean(result.singleItem);
-        if (result.retryAfterMs) await new Promise(resolve => setTimeout(resolve, result.retryAfterMs));
+        if (result.batchSize) {
+          batchSize = result.batchSize;
+          successfulBatches = 0;
+        }
+        if (result.deleted) {
+          removed += result.deleted;
+          showProgress(`Clearing ${result.phase}… ${removed} records removed.`);
+          if (batchSize < inventoryResetBatchSize && ++successfulBatches >= 4) {
+            batchSize += 1;
+            successfulBatches = 0;
+          }
+        }
+        if (result.retryAfterMs) await wait(result.retryAfterMs);
       } else {
         throw new Error('The server did not confirm that inventory was cleared.');
       }
@@ -861,7 +899,6 @@ function App({ signedInEmail, onSignOut }) {
     setBarcode('');
     setError('');
     setScannerPopup(null);
-    setDialog(null);
     announce('Inventory cleared. Scanner is ready in Add mode.');
   }
   async function saveProduct(form) {
@@ -1036,10 +1073,10 @@ function App({ signedInEmail, onSignOut }) {
     </main>
     {dialog?.type === 'product' && <ProductDialog key={dialog.barcode} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => setDialog(null)} onSave={saveProduct}/>}
     {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} expiration={settingExpiration} error={error}/>}
-    {dialog?.type === 'delete-inventory' && <DeleteInventoryDialog reset={dialog.reset} onDelete={deleteInventory} onClose={() => {
-      setDialog(null);
-      refresh().catch(err => setError(err.message));
-    }}/>}
+    {dialog?.type === 'delete-inventory' && <DeleteInventoryDialog reset={dialog.reset} onDelete={deleteInventory}
+      onClose={() => { setDialog(null); refresh().catch(err => setError(err.message)); }}
+      onComplete={() => { setDialog(null); requestAnimationFrame(() => window.scrollTo(0, 0)); }}
+    />}
     {!dialog && !data.inventoryResetInProgress && settingExpiration && expirationRequests.length > 0 && <ExpirationDialog key={expirationRequests[0].id} request={expirationRequests[0]} onResolve={resolveExpiration} onAdd={addExpirationProduct} />}
     {scannerPopup && <div className="scanner-popup" role="status" aria-live="polite">
       <span className={`scanner-popup-icon ${scannerPopup.action === 'Added' ? 'plus' : 'minus'}`} aria-hidden="true">{scannerPopup.action === 'Added' ? '＋' : '−'}</span>

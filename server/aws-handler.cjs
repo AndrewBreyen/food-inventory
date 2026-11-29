@@ -7,7 +7,7 @@ const { canLookUpBarcode, lookUpBarcode } = require('./open-food-facts.cjs');
 const { initialStock, locationName, pendingChange, scanLocation, scanLocations, stockChange } = require('../src/locations.js');
 const { auditFeedLimit, auditScanLifetimeMs, auditScanResult, legacyAuditId, scanModes, testScanBarcode, testScanResult } = require('../src/scan-commands.js');
 const { expirationQueueOrder, makeExpirationRequest, validExpirationDate } = require('../src/expiration.js');
-const { inventoryReset, isInventoryAdmin } = require('./inventory-reset.cjs');
+const { inventoryReset, isInventoryAdmin, resetInProgress } = require('./inventory-reset.cjs');
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const table = process.env.TABLE_NAME;
@@ -414,7 +414,11 @@ exports.handler = async event => {
     const input = event.body ? JSON.parse(event.body) : {};
     if (method === 'POST' && path === '/api/scans' && input.action === 'delete_all_inventory') {
       if (!isInventoryAdmin(event)) return json(403, { error: 'An inventory admin must confirm this action.' });
-      return await reset.advance(input, json);
+      try { return await reset.advance(input, json); }
+      catch (error) {
+        console.error('Inventory reset failed', { name: error.name, message: error.message });
+        return json(503, { error: 'Inventory clearing could not continue. Try again or reopen Admin.' });
+      }
     }
     if (method === 'GET' && path.startsWith('/api/products/lookup/')) {
       const barcode = path.slice('/api/products/lookup/'.length);
@@ -454,8 +458,9 @@ exports.handler = async event => {
         return json(200, scanner);
       }
       const resetState = await reset.read();
-      const admin = isInventoryAdmin(event) ? { inventoryReset: { id: resetState?.id ?? null, active: Boolean(resetState?.active) } } : {};
-      if (resetState?.active) {
+      const resetActive = resetInProgress(resetState);
+      const admin = isInventoryAdmin(event) ? { inventoryReset: { id: resetState?.id ?? null, active: resetActive } } : {};
+      if (resetActive) {
         return json(200, { products: [], pendingScans: [], events: [], inventoryResetInProgress: true, ...admin });
       }
       const [products, events, pendingScans, scanner] = await Promise.all([
@@ -471,7 +476,7 @@ exports.handler = async event => {
       });
     }
     const writesInventory = method === 'POST' && (scannerRequest || ['/api/products', '/api/scans', '/api/stock'].includes(path));
-    const resetState = writesInventory ? await reset.read() : null;
+    const resetState = writesInventory ? await reset.beforeWrite() : null;
     if (resetState?.active) return json(409, { error: 'Inventory is being cleared. Wait for the reset to finish before trying again.' });
     const write = writesInventory && reset.writer(resetState);
     if (method === 'POST' && path === '/api/products') {
