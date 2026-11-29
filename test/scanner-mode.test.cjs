@@ -113,4 +113,31 @@ test('stopping Audit clears the Eyoyo feed and resumes the previous destination'
   assert.equal(item.statusCode, 200);
   assert.equal(JSON.parse(item.body).event.location, 'Fridge');
   assert.deepEqual(stockUpdate, { Cabinets: 2, Fridge: 1 });
+
+  const scannerEvent = {
+    pk: 'HOME#primary',
+    sk: 'EVENT#2026-11-28T12:00:00.000Z#scanner-event',
+    kind: 'event',
+    id: 'scanner-event',
+    productName: 'Soup',
+    location: 'Fridge',
+    delta: 1,
+    source: 'scanner',
+    at: '2026-11-28T12:00:00.000Z',
+  };
+  auditEntries.push(scannerEvent);
+  const scannerFeed = await handler({
+    rawPath: '/api/state',
+    queryStringParameters: { scannerEvents: '1' },
+    requestContext: { http: { method: 'GET' } },
+  });
+  assert.equal(scannerFeed.statusCode, 200);
+  assert.deepEqual(JSON.parse(scannerFeed.body).events, [{
+    id: 'scanner-event',
+    productName: 'Soup',
+    location: 'Fridge',
+    delta: 1,
+    source: 'scanner',
+    at: '2026-11-28T12:00:00.000Z',
+  }]);
 });

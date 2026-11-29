@@ -112,6 +112,7 @@ Choose a destination from **Quick scan** or scan a destination code before your 
 | `PANTRY-MODE-EXPIRATION` | Queue each scanned product for its expiration date picker |
 
 Remove mode also cancels one unit from a matching pending barcode and clears the entry when the last unit is removed. To remove from a specific location, use the corresponding row in the inventory.
+When an Eyoyo scan adds or removes a known product, the open app shows a popup with the product, quantity, and location. The popup dismisses automatically after five seconds.
 
 ### Test scan announcement
 

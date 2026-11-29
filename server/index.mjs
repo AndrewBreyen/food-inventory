@@ -73,6 +73,9 @@ const server = createServer(async (req, res) => {
         const cutoff = Date.now() - auditScanLifetimeMs;
         return json(res, 200, { auditId: state.auditId, auditScans: state.auditScans.filter(scan => Date.parse(scan.at) > cutoff) });
       }
+      if (url.searchParams.get('scannerEvents') === '1') {
+        return json(res, 200, { events: state.events.filter(event => event.source === 'scanner').slice(0, 50) });
+      }
       return json(res, 200, state);
     }
     if (req.method === 'GET' && url.pathname.startsWith('/api/products/lookup/')) {

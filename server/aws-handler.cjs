@@ -428,6 +428,17 @@ exports.handler = async event => {
         const { auditId } = await currentScannerMode(false);
         return json(200, { auditId, auditScans: await recentAuditScans(auditId) });
       }
+      if (event.queryStringParameters?.scannerEvents === '1') {
+        const { Items = [] } = await db.send(new QueryCommand({
+          TableName: table,
+          KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+          ExpressionAttributeValues: { ':pk': home, ':prefix': 'EVENT#' },
+          ConsistentRead: true,
+          ScanIndexForward: false,
+          Limit: 50,
+        }));
+        return json(200, { events: Items.map(eventRow).filter(item => item.source === 'scanner') });
+      }
       if (event.queryStringParameters?.scanner === '1') {
         const scanner = await currentScannerMode();
         if (scanner.mode === 'audit' || event.queryStringParameters.audit === '1') {

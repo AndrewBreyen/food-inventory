@@ -453,6 +453,8 @@ function App({ signedInEmail, onSignOut }) {
   const [barcode, setBarcode] = useState('');
   const [dialog, setDialog] = useState(null);
   const [toast, setToast] = useState('');
+  const [toastKey, setToastKey] = useState(0);
+  const [scannerPopup, setScannerPopup] = useState(null);
   const [audit, setAudit] = useState({ auditId: legacyAuditId, auditScans: [], auditMisses: [] });
   const [auditFeedError, setAuditFeedError] = useState(false);
   const [expirationRequests, setExpirationRequests] = useState([]);
@@ -464,6 +466,8 @@ function App({ signedInEmail, onSignOut }) {
   const readAuditReport = useRef(false);
   const expirationQueueRevision = useRef(0);
   const auditIdRef = useRef(legacyAuditId);
+  const scannerEventIds = useRef(new Set());
+  const scannerEventsReady = useRef(false);
   const applyAudit = React.useCallback((snapshot, expectedAuditId) => {
     if (expectedAuditId !== auditIdRef.current) return;
     const auditId = snapshot.auditId || expectedAuditId;
@@ -520,7 +524,54 @@ function App({ signedInEmail, onSignOut }) {
       document.removeEventListener('visibilitychange', sync);
     };
   }, [refreshScanner]);
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2600); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => {
+    if (!cloudAuth) return;
+    let active = true;
+    let timer;
+    async function pollScannerEvents() {
+      if (!document.hidden) {
+        try {
+          const { events } = await api('/api/state?scannerEvents=1');
+          if (active && Array.isArray(events)) {
+            if (!scannerEventsReady.current) {
+              scannerEventIds.current = new Set(events.map(event => event.id));
+              scannerEventsReady.current = true;
+            } else {
+              const unseen = events.filter(event => !scannerEventIds.current.has(event.id));
+              scannerEventIds.current = new Set(events.map(event => event.id));
+              const latest = unseen.find(event => Number(event.delta) !== 0);
+              if (latest) {
+                const quantity = Math.abs(Number(latest.delta));
+                setScannerPopup({
+                  id: latest.id,
+                  action: latest.delta > 0 ? 'Added' : 'Removed',
+                  name: latest.productName,
+                  quantity,
+                  location: latest.location,
+                });
+                refresh().catch(failure => setError(`Could not refresh inventory after scanner update. ${failure.message}`));
+              }
+            }
+          }
+        } catch (failure) {
+          if (active) setError(`Could not check scanner activity. ${failure.message}`);
+        }
+      }
+      if (active) timer = window.setTimeout(pollScannerEvents, 1800);
+    }
+    pollScannerEvents();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [refresh]);
+  const announce = message => {
+    setToast(message);
+    setToastKey(current => current + 1);
+  };
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(''), 2600); return () => clearTimeout(t); }, [toast, toastKey]);
+  useEffect(() => {
+    if (!scannerPopup) return;
+    const timer = setTimeout(() => setScannerPopup(null), 5000);
+    return () => clearTimeout(timer);
+  }, [scannerPopup]);
   const stockRows = useMemo(() => data.products.flatMap(product => Object.entries(stockLocations(product)).map(
     ([location, quantity]) => ({ ...product, location, quantity }),
   )), [data.products]);
@@ -606,31 +657,40 @@ function App({ signedInEmail, onSignOut }) {
           return;
         }
         if (result.status === 'test_scan') {
-          setToast(result.message);
+          announce(result.message);
           return;
         }
         if (result.auditScan) applyAudit({ auditScans: [result.auditScan] }, auditId);
         if (result.status === 'audit_matched') {
-          setToast(`${result.productName} found in inventory`);
+          announce(`${result.productName} found in inventory`);
           return;
         }
         await refresh();
         if (result.status === 'audit_unmatched') {
-          setToast(`${result.barcode} is missing from inventory`);
+          announce(`${result.barcode} is missing from inventory`);
         } else if (result.status === 'needs_product') {
           if (!location) setDialog({
             type: 'product', barcode: clean, pendingCount: result.pending.count, pendingDelta: result.pending.delta,
             pendingStock: result.pending.stockByLocation, details: result.pending.productDetails, lookUpOnOpen: !cloudAuth,
           });
-          setToast(location ? `Barcode queued for ${location}` : 'New barcode saved for product setup');
+          announce(location ? `Barcode queued for ${location}` : `Barcode ${clean} saved for product setup`);
         } else if (result.status === 'pending_removed') {
-          setToast('One pending scan removed');
+          announce(`Barcode ${clean} removed from pending scans`);
         } else if (result.status === 'nothing_to_remove' || result.event?.delta === 0) {
-          setToast('Nothing to remove for this barcode');
+          announce(`Nothing to remove for barcode ${clean}`);
         } else {
           const storedIn = result.event?.location || location;
-          const change = mode === 'remove' ? 'removed from' : 'added to';
-          setToast(storedIn ? `${result.product.name} ${change} ${storedIn}` : `${result.product.name} added`);
+          const remaining = Number(result.product?.quantity);
+          const quantityText = Number.isFinite(remaining) ? ` · ${remaining} in stock` : '';
+          if (mode === 'remove') {
+            announce(storedIn
+              ? `Removed ${result.product.name} from ${storedIn}${quantityText}`
+              : `Removed ${result.product.name}${quantityText}`);
+          } else {
+            announce(storedIn
+              ? `Added ${result.product.name} to ${storedIn}${quantityText}`
+              : `Added ${result.product.name}${quantityText}`);
+          }
         }
       } catch (e) {
         if (!auditId || auditId === auditIdRef.current) setError(`Scan ${clean}: ${e.message}`);
@@ -670,7 +730,7 @@ function App({ signedInEmail, onSignOut }) {
       applyAudit(saved, expectedAuditId);
       if (action === 'audit' || saved.mode === 'audit') readAuditReport.current = true;
       setScannerSettings({ mode: saved.mode, location: cloudAuth ? saved.location : rememberedLocation });
-      if (stopping) setToast('Audit stopped. Results cleared.');
+      if (stopping) announce('Audit stopped. Results cleared.');
     } catch (e) {
       setError(`${stopping ? 'Could not stop the audit.' : 'Could not set Eyoyo mode.'} ${e.message}`);
     } finally {
@@ -680,14 +740,14 @@ function App({ signedInEmail, onSignOut }) {
     }
   }
   async function changeStock(product, delta) {
-    try { await api('/api/stock', { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) }); await refresh(); setToast(`${product.name} ${delta > 0 ? 'added to' : 'removed from'} ${product.location}`); }
+    try { await api('/api/stock', { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) }); await refresh(); announce(`${delta > 0 ? 'Added' : 'Removed'} ${product.name} ${delta > 0 ? 'to' : 'from'} ${product.location}`); }
     catch (e) { setError(e.message); }
   }
   async function saveProduct(form) {
     await api('/api/products', { method: 'POST', body: JSON.stringify(form) });
     if (form.expirationRequestId) forgetExpirationRequest(form.expirationRequestId);
     setDialog(null);
-    setToast(`${form.name} saved`);
+    announce(`${form.name} saved`);
     await refresh().catch(err => setError(err.message));
   }
   function addExpirationProduct(request) {
@@ -716,7 +776,7 @@ function App({ signedInEmail, onSignOut }) {
       setData(current => ({ ...current, products: current.products.map(
         product => product.barcode === request.barcode ? { ...product, expirationDate } : product,
       ) }));
-      setToast(`Expiration date saved for ${request.productName}`);
+      announce(`Expiration date saved for ${request.productName}`);
     }
     requestAnimationFrame(() => {
       if (!document.getElementById('expiration-heading')) scanInput.current?.focus();
@@ -850,7 +910,12 @@ function App({ signedInEmail, onSignOut }) {
     {dialog?.type === 'product' && <ProductDialog key={dialog.barcode} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => setDialog(null)} onSave={saveProduct}/>}
     {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} expiration={settingExpiration} error={error}/>}
     {!dialog && settingExpiration && expirationRequests.length > 0 && <ExpirationDialog key={expirationRequests[0].id} request={expirationRequests[0]} onResolve={resolveExpiration} onAdd={addExpirationProduct} />}
-    {toast && <div className="toast" role="status"><span aria-hidden="true">✓</span>{toast}</div>}
+    {scannerPopup && <div className="scanner-popup" role="status" aria-live="polite">
+      <span className={`scanner-popup-icon ${scannerPopup.action === 'Added' ? 'plus' : 'minus'}`} aria-hidden="true">{scannerPopup.action === 'Added' ? '＋' : '−'}</span>
+      <div><small>SCANNER · {scannerPopup.action.toUpperCase()}</small><strong>{scannerPopup.name}</strong><p>{scannerPopup.action} {scannerPopup.quantity > 1 ? `${scannerPopup.quantity} units` : '1 unit'} {scannerPopup.action === 'Added' ? 'to' : 'from'} {scannerPopup.location}</p></div>
+      <button type="button" onClick={() => setScannerPopup(null)} aria-label="Dismiss scanner notification">×</button>
+    </div>}
+    {toast && <div className="toast" role="status" key={toastKey}><span aria-hidden="true">✓</span><span className="toast-message">{toast}</span><button type="button" onClick={() => setToast('')} aria-label="Dismiss notification">×</button></div>}
   </div>;
 }
 
