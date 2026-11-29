@@ -38,7 +38,7 @@ function Brand({ mobile = false }) {
   </div>;
 }
 
-function ExpirationDateField({ value, onChange, autoFocus }) {
+function ExpirationDateField({ value, onChange, autoFocus, required = true }) {
   function update(event) {
     const input = event.currentTarget;
     const typed = input.value;
@@ -55,7 +55,7 @@ function ExpirationDateField({ value, onChange, autoFocus }) {
     });
   }
   return <label>Expiration date
-    <input type="text" inputMode="numeric" autoComplete="off" required autoFocus={autoFocus} placeholder="MM/DD/YY"
+    <input type="text" inputMode="numeric" autoComplete="off" required={required} autoFocus={autoFocus} placeholder="MM/DD/YY"
       value={value} onChange={update} />
     <small className="lookup-note">MM/DD/YY or six digits</small>
   </label>;
@@ -116,8 +116,10 @@ function ProductDialog({ onClose, onSave, initialBarcode = '', initialLocation =
     const details = { ...form };
     if (form.barcode === initialBarcode && pendingCount > 0) details.pendingDelta = pendingDelta ?? pendingCount;
     if (expirationRequest) {
-      details.expirationDate = parseExpirationEntry(date);
-      if (!details.expirationDate) return setSaveError('Enter a valid expiration date in MM/DD/YY format.');
+      if (date.trim() || !expirationRequest.afterAdd) {
+        details.expirationDate = parseExpirationEntry(date);
+        if (!details.expirationDate) return setSaveError('Enter a valid expiration date in MM/DD/YY format.');
+      }
       details.expirationRequestId = expirationRequest.id;
     }
     setSaving(true);
@@ -140,7 +142,7 @@ function ProductDialog({ onClose, onSave, initialBarcode = '', initialLocation =
       {(assigned === 0 || assigned < startingQuantity) && <label>{assigned ? 'Store unassigned scans in' : 'Stored in'}<input value={form.location} required={Boolean(expirationRequest)} list={expirationRequest ? 'expiration-storage' : undefined} onChange={e => set('location', e.target.value)} /></label>}
       {expirationRequest && <>
         <datalist id="expiration-storage">{scanLocations.map(location => <option value={location} key={location} />)}</datalist>
-        <ExpirationDateField value={date} onChange={setDate} />
+        <ExpirationDateField value={date} onChange={setDate} required={!expirationRequest.afterAdd} />
       </>}
       {saveError && <p className="error-banner" role="alert">{saveError}</p>}
       <div className="dialog-actions"><button type="button" className="button button-light" disabled={saving} onClick={onClose}>Cancel</button><button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save food'}</button></div>
@@ -352,7 +354,7 @@ function PagesSignInGate({ children }) {
 function CameraDialog({ onClose, onScan, location, audit, expiration, error }) {
   const video = useRef(null);
   const [message, setMessage] = useState('Starting camera…');
-  const continuous = Boolean(location || audit);
+  const continuous = Boolean(audit);
   useEffect(() => {
     let stream;
     let controls;
@@ -446,7 +448,7 @@ function CameraDialog({ onClose, onScan, location, audit, expiration, error }) {
   </div>;
 }
 
-function ExpirationDialog({ request, onResolve, onAdd }) {
+function ExpirationDialog({ request, onResolve, onAdd, onLater }) {
   const [date, setDate] = useState(() => formatExpirationEntry(request.expirationDate));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -474,6 +476,7 @@ function ExpirationDialog({ request, onResolve, onAdd }) {
         {found && <ExpirationDateField value={date} onChange={setDate} autoFocus />}
         {error && <p className="error-banner" role="alert">{error}</p>}
         <div className="dialog-actions">
+          <button type="button" className="button button-light" disabled={saving} onClick={onLater}>Later</button>
           <button type="button" className="button button-light" disabled={saving} onClick={() => resolve()}>{found ? 'Skip' : 'Dismiss'}</button>
           {found && <button type="submit" className="button button-primary" disabled={saving}>{saving ? 'Saving…' : 'Save date'}</button>}
           {!found && <button type="button" className="button button-primary" autoFocus disabled={saving} onClick={() => onAdd(request)}>Add product</button>}
@@ -553,6 +556,7 @@ function App({ signedInEmail, onSignOut }) {
   const [audit, setAudit] = useState({ auditId: legacyAuditId, auditScans: [], auditMisses: [] });
   const [auditFeedError, setAuditFeedError] = useState(false);
   const [expirationRequests, setExpirationRequests] = useState([]);
+  const [deferredExpirationIds, setDeferredExpirationIds] = useState(new Set());
   const [expirationQueueError, setExpirationQueueError] = useState(false);
   const scanInput = useRef(null);
   const scanQueue = useRef(Promise.resolve());
@@ -561,6 +565,7 @@ function App({ signedInEmail, onSignOut }) {
   const scannerWrite = useRef(false);
   const readAuditReport = useRef(false);
   const expirationQueueRevision = useRef(0);
+  const resolvedExpirationIds = useRef(new Set());
   const auditIdRef = useRef(legacyAuditId);
   const scannerEventIds = useRef(new Set());
   const scannerEventsReady = useRef(false);
@@ -616,7 +621,14 @@ function App({ signedInEmail, onSignOut }) {
       applyAudit({ auditId: settings.auditId, auditMisses }, expectedAuditId);
     }
   }, [applyAudit]);
-  useEffect(() => { refresh().catch(() => setError('Could not connect to the inventory server. Start the app server and try again.')); }, []);
+  useEffect(() => {
+    refresh().catch(async error => {
+      setError(cloudAuth ? `Could not load inventory. ${error.message}` : 'Could not connect to the inventory server. Start the app server and try again.');
+      if (!cloudAuth) return;
+      const admin = await api('/api/state?inventoryAdmin=1').catch(() => null);
+      if (admin?.inventoryReset) setData(current => ({ ...current, inventoryReset: current.inventoryReset || admin.inventoryReset }));
+    });
+  }, [refresh]);
   useEffect(() => {
     if (!data.inventoryResetInProgress) return;
     const timer = window.setInterval(() => refresh().catch(() => {}), 5000);
@@ -704,6 +716,7 @@ function App({ signedInEmail, onSignOut }) {
   const action = scannerSettings?.mode || 'add';
   const auditing = action === 'audit';
   const settingExpiration = action === 'expiration';
+  const showExpirationQueue = action === 'add' || settingExpiration;
   const { auditScans, auditMisses } = audit;
   useEffect(() => {
     if (!auditing) return;
@@ -729,9 +742,10 @@ function App({ signedInEmail, onSignOut }) {
     return () => { active = false; window.clearTimeout(timer); };
   }, [auditing, applyAudit]);
   useEffect(() => {
-    if (!settingExpiration) return;
+    if (!showExpirationQueue) return;
     let active = true;
     let timer;
+    let nextPoll = 3000;
     async function poll() {
       if (!document.hidden) {
         const revision = expirationQueueRevision.current;
@@ -739,18 +753,20 @@ function App({ signedInEmail, onSignOut }) {
           const { expirationRequests } = await api('/api/state?expirationQueue=1');
           if (!Array.isArray(expirationRequests)) throw new Error('Expiration queue is unavailable.');
           if (active && revision === expirationQueueRevision.current) {
-            setExpirationRequests(expirationRequests);
+            setExpirationRequests(expirationRequests.filter(request => !resolvedExpirationIds.current.has(request.id)));
             setExpirationQueueError(false);
           }
-        } catch {
+          nextPoll = 3000;
+        } catch (error) {
+          if (canRetryRequest(error)) nextPoll = Math.min(nextPoll * 2, 15_000);
           if (active) setExpirationQueueError(true);
         }
       }
-      if (active && cloudAuth) timer = window.setTimeout(poll, 1250);
+      if (active && cloudAuth) timer = window.setTimeout(poll, nextPoll);
     }
     poll();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [settingExpiration]);
+  }, [showExpirationQueue]);
   const rememberedLocation = scannerSettings?.location;
   const activeDestination = action === 'add' ? rememberedLocation : undefined;
   const scannerBusy = !scannerSettings || savingScanner || data.inventoryResetInProgress;
@@ -767,13 +783,12 @@ function App({ signedInEmail, onSignOut }) {
       try {
         const result = await api('/api/scans', { method: 'POST', body: JSON.stringify({ barcode: clean, action: mode, location: location || undefined, source: 'app', auditId }) });
         if (auditId && auditId !== auditIdRef.current) return;
-        if (result.status === 'expiration_requested') {
-          if (result.request) {
-            expirationQueueRevision.current += 1;
-            setExpirationRequests(current => [...current.filter(item => item.id !== result.request.id), result.request].sort(expirationQueueOrder));
-          }
-          return;
+        const prompt = result.expirationRequest || result.request;
+        if (prompt && !resolvedExpirationIds.current.has(prompt.id)) {
+          expirationQueueRevision.current += 1;
+          setExpirationRequests(current => [...current.filter(item => item.id !== prompt.id), prompt].sort(expirationQueueOrder));
         }
+        if (result.status === 'expiration_requested') return;
         if (result.status === 'test_scan') {
           announce(result.message);
           return;
@@ -787,7 +802,7 @@ function App({ signedInEmail, onSignOut }) {
         if (result.status === 'audit_unmatched') {
           announce(`${result.barcode} is missing from inventory`);
         } else if (result.status === 'needs_product') {
-          if (!location) setDialog({
+          if (!location && !prompt) setDialog({
             type: 'product', barcode: clean, pendingCount: result.pending.count, pendingDelta: result.pending.delta,
             pendingStock: result.pending.stockByLocation, details: result.pending.productDetails, lookUpOnOpen: !cloudAuth,
           });
@@ -908,6 +923,7 @@ function App({ signedInEmail, onSignOut }) {
     applyAudit({ auditId: cleared.auditId, auditMisses: [], auditScans: [] }, auditIdRef.current);
     setScannerSettings({ mode: 'add', location: cloudAuth ? cleared.location : rememberedLocation });
     setExpirationRequests([]);
+    setDeferredExpirationIds(new Set());
     setExpirationQueueError(false);
     setAuditFeedError(false);
     setData({ products: [], events: [], pendingScans: [], inventoryReset: { id: cloudAuth ? request.id : null, active: false } });
@@ -934,6 +950,9 @@ function App({ signedInEmail, onSignOut }) {
   }
   function forgetExpirationRequest(id) {
     expirationQueueRevision.current += 1;
+    const recent = resolvedExpirationIds.current;
+    recent.add(id);
+    if (recent.size > 200) recent.delete(recent.values().next().value);
     setExpirationRequests(current => current.filter(item => item.id !== id));
   }
   async function resolveExpiration(request, expirationDate) {
@@ -956,10 +975,16 @@ function App({ signedInEmail, onSignOut }) {
     });
   }
   const cameraScan = React.useCallback(code => {
-    if (!activeDestination && !auditing) setDialog(null);
+    if (!auditing) setDialog(null);
     if (!scanDisabled) scan(code, action, activeDestination);
   }, [action, activeDestination, auditing, scan, scanDisabled]);
   const latest = data.events.slice(0, 5);
+  const modeExpirationRequests = showExpirationQueue ? expirationRequests.filter(request => settingExpiration || request.afterAdd) : [];
+  let expirationPrompt = modeExpirationRequests.find(request => !deferredExpirationIds.has(request.id));
+  if (expirationPrompt && !expirationPrompt.productName) {
+    const product = data.products.find(product => product.barcode === expirationPrompt.barcode);
+    if (product) expirationPrompt = { ...expirationPrompt, productName: product.name, expirationDate: product.expirationDate };
+  }
   const hasFilters = query || locationFilter || category !== 'All foods';
   return <div className="app-shell">
     <aside className="sidebar"><Brand/><div className="side-label">YOUR HOME</div><button className="nav-item active"><span>▦</span> Inventory <b>{data.products.length}</b></button><button className="nav-item" onClick={() => document.getElementById('recent')?.scrollIntoView({ behavior: 'smooth' })}><span>◷</span> Recent activity</button><div className="sidebar-bottom"><div className="server-status"><span className="status-dot"/><div><strong>Inventory saved</strong><small>{cloudAuth ? 'Shared household' : 'On this Mac'}</small></div></div>{signedInEmail && <button className="signout-button" onClick={onSignOut}>Sign out · {signedInEmail}</button>}<div className="sidebar-note">A little more organized,<br/>one scan at a time.</div></div></aside>
@@ -999,6 +1024,8 @@ function App({ signedInEmail, onSignOut }) {
             <input ref={scanInput} value={barcode} onChange={e => setBarcode(e.target.value)} placeholder="Scan barcode or type it here…" aria-label="Barcode" />
             <button type="submit" className="button button-dark" disabled={submitDisabled}>{scanLabel} <span aria-hidden="true">↗</span></button>
           </form>
+          {modeExpirationRequests.some(request => deferredExpirationIds.has(request.id)) &&
+            <button type="button" className="button button-light" onClick={() => setDeferredExpirationIds(new Set())}>Review expiration dates</button>}
           <div className="scan-hint"><span className="kbd" aria-hidden="true">↵</span>{savingScanner
             ? 'Wait for the Eyoyo mode to update before scanning.'
             : action === 'add'
@@ -1077,12 +1104,12 @@ function App({ signedInEmail, onSignOut }) {
             </div>}
         </section>
         <section className="recent-section" id="recent"><div className="section-head compact-head"><div><div className="eyebrow">JUST HAPPENED</div><h2>Recent activity</h2></div><span className="muted">Latest 5 updates</span></div>{latest.length ? <div className="activity-list">{latest.map(event => <div className="activity-row" key={event.id}><span className={`activity-symbol ${event.delta >= 0 ? 'plus' : 'minus'}`}>{event.delta >= 0 ? '＋' : '−'}</span><div><strong>{event.productName}</strong><small>{event.source === 'scanner' ? 'Scanner' : event.source === 'setup' ? 'Initial stock' : 'Inventory update'}{event.location && ` · ${event.location}`} · {shortDate(event.at)}</small></div><b className={event.delta >= 0 ? 'delta-positive' : 'delta-negative'}>{event.delta > 0 ? '+' : ''}{event.delta}</b></div>)}</div> : <div className="activity-empty">Stock changes will show up here.</div>}</section>
-        {data.inventoryReset && <details className="inventory-admin">
-          <summary>Admin</summary>
+        {data.inventoryReset && <section className="inventory-admin" aria-labelledby="inventory-admin-heading">
+          <h2 id="inventory-admin-heading">Admin</h2>
           <button type="button" className="button button-light" onClick={() => {
             setDialog({ type: 'delete-inventory', reset: data.inventoryReset });
           }}>{data.inventoryReset.active ? 'Finish clearing inventory' : 'Delete all inventory'}</button>
-        </details>}
+        </section>}
         <footer>Made for the everyday rhythm of a home kitchen <span>✳</span></footer>
       </div>
     </main>
@@ -1092,7 +1119,9 @@ function App({ signedInEmail, onSignOut }) {
       onClose={() => { setDialog(null); refresh().catch(err => setError(err.message)); }}
       onComplete={() => { setDialog(null); requestAnimationFrame(() => window.scrollTo(0, 0)); }}
     />}
-    {!dialog && !data.inventoryResetInProgress && settingExpiration && expirationRequests.length > 0 && <ExpirationDialog key={expirationRequests[0].id} request={expirationRequests[0]} onResolve={resolveExpiration} onAdd={addExpirationProduct} />}
+    {!dialog && !data.inventoryResetInProgress && expirationPrompt && <ExpirationDialog key={expirationPrompt.id} request={expirationPrompt}
+      onResolve={resolveExpiration} onAdd={addExpirationProduct} onLater={() => setDeferredExpirationIds(new Set(expirationRequests.map(request => request.id)))}
+    />}
     {scannerPopup && <div className="scanner-popup" role="status" aria-live="polite">
       <span className={`scanner-popup-icon ${scannerPopup.action === 'Added' ? 'plus' : 'minus'}`} aria-hidden="true">{scannerPopup.action === 'Added' ? '＋' : '−'}</span>
       <div><small>SCANNER · {scannerPopup.action.toUpperCase()}</small><strong>{scannerPopup.name}</strong><p>{scannerPopup.action} {scannerPopup.quantity > 1 ? `${scannerPopup.quantity} units` : '1 unit'} {scannerPopup.action === 'Added' ? 'to' : 'from'} {scannerPopup.location}</p></div>

@@ -178,24 +178,26 @@ function deleteExpirationRequest(barcode, requestId) {
   } };
 }
 
-async function queueExpirationRequest(write, product, barcode, at, receipt) {
-  const key = expirationKey(barcode);
-  const request = makeExpirationRequest(randomUUID(), barcode, product, at);
-  const update = { Update: {
-    TableName: table, Key: key,
-    UpdateExpression: 'SET id = if_not_exists(id, :id), barcode = :barcode, requestedAt = if_not_exists(requestedAt, :at), productName = :productName, expirationDate = :date',
+function expirationPrompt(product, barcode, at, afterAdd = false) {
+  const request = makeExpirationRequest(randomUUID(), barcode, product, at, afterAdd);
+  return { Update: {
+    TableName: table, Key: expirationKey(barcode),
+    UpdateExpression: `SET id = if_not_exists(id, :id), barcode = :barcode, requestedAt = if_not_exists(requestedAt, :at), productName = :productName, expirationDate = :date, afterAdd = ${afterAdd ? ':afterAdd' : 'if_not_exists(afterAdd, :afterAdd)'}`,
     ExpressionAttributeValues: {
       ':id': request.id, ':barcode': barcode, ':at': at,
-      ':productName': request.productName, ':date': request.expirationDate,
+      ':productName': request.productName, ':date': request.expirationDate, ':afterAdd': afterAdd,
     },
   } };
-  return commitScan(write, receipt, async () => {
-    const queued = receipt ? null : await getItem(key);
-    return { status: 'expiration_requested', request: queued ? pendingRow(queued) : null };
-  }, update);
 }
 
-async function resolveExpirationRequest(write, input) {
+async function queueExpirationRequest(write, product, barcode, at, receipt) {
+  return commitScan(write, receipt, async () => {
+    const queued = receipt ? null : await getItem(expirationKey(barcode));
+    return { status: 'expiration_requested', request: queued ? pendingRow(queued) : null };
+  }, expirationPrompt(product, barcode, at));
+}
+
+async function resolveExpirationRequest(write, input, savedProduct) {
   const barcode = clean(input.barcode);
   const { requestId, expirationDate } = input;
   const saving = input.action === 'save_expiration';
@@ -212,6 +214,10 @@ async function resolveExpirationRequest(write, input) {
     ExpressionAttributeValues: { ':date': expirationDate },
   } });
   try {
+    if (savedProduct) {
+      await write(operations);
+      return json(201, { product: { ...productRow(savedProduct), ...(saving && { expirationDate }) } });
+    }
     return await commitScan(write, null, { status: saving ? 'expiration_saved' : 'expiration_skipped' }, ...operations);
   } catch (error) {
     if (canRetryTransaction(error)) {
@@ -331,6 +337,12 @@ async function applyPendingScan(write, productKey, barcode, amount, source, now,
     }
 
     const operations = [productAbsent, change];
+    const promptForDate = !removing && Buffer.byteLength(barcode) <= 1000;
+    if (promptForDate) operations.push(expirationPrompt(null, barcode, now, true));
+    if (removing && pending && next.delta === 0 && Buffer.byteLength(barcode) <= 1000) {
+      const prompt = await getItem(expirationKey(barcode));
+      if (prompt?.afterAdd) operations.push(deleteExpirationRequest(barcode, prompt.id));
+    }
     if (receipt) operations.unshift(receipt);
     try {
       await write(operations);
@@ -338,7 +350,7 @@ async function applyPendingScan(write, productKey, barcode, amount, source, now,
       if (isDuplicateScan(error, receipt)) return json(200, { status: 'duplicate' });
       if (!canRetryTransaction(error)) throw error;
       const product = await getItem(productKey);
-      if (product) return applyStock(write, product, amount, source, now, receipt, location);
+      if (product) return applyStock(write, product, amount, source, now, receipt, location, promptForDate);
       continue;
     }
     if (removing) {
@@ -397,6 +409,12 @@ async function resolvePendingProduct(write, pending, source) {
         deletePending(key, pending),
         ...events.map(writeEvent),
       ];
+      const prompt = await getItem(expirationKey(barcode));
+      if (prompt) operations.push({ Update: {
+        TableName: table, Key: expirationKey(barcode),
+        UpdateExpression: 'SET productName = :name', ConditionExpression: 'id = :id',
+        ExpressionAttributeValues: { ':name': product.name, ':id': prompt.id },
+      } });
       try {
         await write(operations);
         return { product, event: events.length === 1 ? events[0] : undefined, status: 'recorded' };
@@ -445,8 +463,13 @@ exports.handler = async event => {
     }
     if (method === 'GET' && path === '/api/health') return json(200, { ok: true });
     if (method === 'GET' && path === '/api/state') {
+      if (event.queryStringParameters?.inventoryAdmin === '1') {
+        if (!isInventoryAdmin(event)) return json(200, {});
+        const state = await reset.read();
+        return json(200, { inventoryReset: { id: state?.id ?? null, active: resetInProgress(state) } });
+      }
       if (event.queryStringParameters?.expirationQueue === '1') {
-        const requests = await rows('EXPIRATION#');
+        const requests = await rows('EXPIRATION#', false);
         return json(200, { expirationRequests: requests.map(pendingRow).sort(expirationQueueOrder) });
       }
       if (event.queryStringParameters?.auditFeed === '1') {
@@ -497,20 +520,26 @@ exports.handler = async event => {
       if (fromExpiration && (!barcode || Buffer.byteLength(barcode) > 1000 || typeof expirationRequestId !== 'string' || !expirationRequestId)) {
         return json(400, { error: 'An expiration scan is required.' });
       }
-      if (fromExpiration && !validExpirationDate(expirationDate)) return json(400, { error: 'Enter a valid expiration date.' });
+      if (expirationDate !== undefined && !validExpirationDate(expirationDate)) return json(400, { error: 'Enter a valid expiration date.' });
       const requestedQuantity = Math.max(0, Number(input.quantity || 0));
       if (!Number.isFinite(requestedQuantity)) return json(400, { error: 'Enter a valid quantity.' });
       const now = new Date().toISOString();
       const id = barcode || randomUUID();
       const key = { pk: home, sk: `PRODUCT#${id}` };
       const pendingKey = { pk: home, sk: `PENDING#${barcode}` };
-      const [old, pending] = barcode ? await Promise.all([getItem(key), getItem(pendingKey)]) : [];
+      const [old, pending, prompt] = barcode ? await Promise.all([
+        getItem(key), getItem(pendingKey), fromExpiration ? getItem(expirationKey(barcode)) : null,
+      ]) : [];
+      if (fromExpiration && prompt?.id !== expirationRequestId) return json(409, { error: 'This expiration prompt has already been handled.' });
+      if (fromExpiration && !prompt.afterAdd && !expirationDate) return json(400, { error: 'Enter a valid expiration date.' });
       const details = {
         name: input.name.trim(), brand: (input.brand || '').trim(), category: input.category || old?.category || 'Other',
         location: input.location || old?.location || 'Pantry', unit: input.unit || old?.unit || 'item', updatedAt: now,
       };
       if (old) {
-        if (fromExpiration) return json(409, { error: 'This product is already in inventory. Cancel and scan it again to set its date.' });
+        if (fromExpiration) return resolveExpirationRequest(write, {
+          action: expirationDate ? 'save_expiration' : 'skip_expiration', barcode, requestId: expirationRequestId, expirationDate,
+        }, old);
         const fields = Object.entries(details);
         const result = await db.send(new UpdateCommand({
           TableName: table, Key: key,
@@ -526,7 +555,7 @@ exports.handler = async event => {
         ? Math.max(requestedQuantity, pending?.delta ?? pending?.count ?? 0) : requestedQuantity;
       const product = {
         id, barcode, ...details, ...initialStock(pending, details.location, startingQuantity, input.pendingDelta), createdAt: now,
-        ...(fromExpiration && { expirationDate }),
+        ...(fromExpiration && expirationDate && { expirationDate }),
       };
       const operations = [{ Put: { TableName: table, Item: { ...key, kind: 'product', ...product }, ConditionExpression: 'attribute_not_exists(pk)' } }];
       if (barcode) operations.push(deletePending(pendingKey, pending));
@@ -595,7 +624,7 @@ exports.handler = async event => {
       if (!Number.isFinite(amount)) return json(400, { error: 'Enter a valid scan quantity.' });
       const change = removing ? -amount : amount;
       if (!product) return await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location);
-      return await applyStock(write, product, change, source, now, receipt, location);
+      return await applyStock(write, product, change, source, now, receipt, location, !removing && Buffer.byteLength(barcode) <= 1000);
     }
     if (method === 'POST' && path === '/api/stock') {
       const products = await rows('PRODUCT#');
@@ -616,7 +645,7 @@ exports.handler = async event => {
   }
 };
 
-async function applyStock(write, item, requestedDelta, source, now, receipt, requestedLocation) {
+async function applyStock(write, item, requestedDelta, source, now, receipt, requestedLocation, promptForDate = false) {
   const key = { pk: home, sk: item.sk };
   for (let attempt = 0; attempt < 5 && item; attempt++) {
     const { delta, location, quantity, stockByLocation } = stockChange(item, requestedDelta, requestedLocation);
@@ -636,8 +665,10 @@ async function applyStock(write, item, requestedDelta, source, now, receipt, req
         ...(item.location === undefined ? {} : { ':savedLocation': item.location }),
       },
     } };
+    const operations = [update, writeEvent(event)];
+    if (promptForDate && delta > 0) operations.push(expirationPrompt(product, event.barcode, now, true));
     try {
-      return await commitScan(write, receipt, { product, event, status: 'recorded' }, update, writeEvent(event));
+      return await commitScan(write, receipt, { product, event, status: 'recorded' }, ...operations);
     } catch (error) {
       if (!canRetryTransaction(error)) throw error;
       item = await getItem(key);

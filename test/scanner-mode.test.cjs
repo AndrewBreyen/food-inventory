@@ -18,6 +18,7 @@ test('stopping Audit clears the Eyoyo feed and resumes the previous destination'
   let stockUpdate;
   let auditUpdate;
   const auditEntries = [];
+  const expirationPrompts = [];
   t.mock.method(DynamoDBDocumentClient.prototype, 'send', async command => {
     if (command instanceof GetCommand) {
       const { sk } = command.input.Key;
@@ -45,6 +46,8 @@ test('stopping Audit clears the Eyoyo feed and resumes the previous destination'
         if (Object.hasOwn(values, ':location')) settings.location = values[':location'];
       } else if (update.Key.sk === product.sk) {
         stockUpdate = update.ExpressionAttributeValues[':stock'];
+      } else if (update.Key.sk === `EXPIRATION#${product.barcode}`) {
+        expirationPrompts.push(update.ExpressionAttributeValues);
       } else {
         auditUpdate = update.Key.sk;
       }
@@ -91,6 +94,7 @@ test('stopping Audit clears the Eyoyo feed and resumes the previous destination'
   assert.deepEqual(JSON.parse((await scan('PANTRY-TEST-SCAN')).body), { status: 'test_scan', message: 'Scan successful' });
   assert.equal(auditUpdate, 'AUDIT#000200');
   assert.equal(stockUpdate, undefined);
+  assert.deepEqual(expirationPrompts, []);
   const readFeed = () => handler({
     rawPath: '/api/state',
     queryStringParameters: { auditFeed: '1' },
@@ -113,6 +117,9 @@ test('stopping Audit clears the Eyoyo feed and resumes the previous destination'
   assert.equal(item.statusCode, 200);
   assert.equal(JSON.parse(item.body).event.location, 'Fridge');
   assert.deepEqual(stockUpdate, { Cabinets: 2, Fridge: 1 });
+  assert.equal(expirationPrompts.length, 1);
+  assert.equal(expirationPrompts[0][':productName'], 'Soup');
+  assert.equal(expirationPrompts[0][':afterAdd'], true);
 
   const scannerEvent = {
     pk: 'HOME#primary',

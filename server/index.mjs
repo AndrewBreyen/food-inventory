@@ -60,6 +60,14 @@ function localAdmin(req) {
     (!origin || origin === `http://${requestHost}` || origin === `https://${requestHost}`);
 }
 
+function queueExpiration(state, barcode, product, afterAdd = false) {
+  const existing = state.expirationRequests.find(item => item.barcode === barcode);
+  const request = makeExpirationRequest(existing?.id || randomUUID(), barcode, product,
+    existing?.requestedAt || new Date().toISOString(), afterAdd || existing?.afterAdd);
+  state.expirationRequests = [...state.expirationRequests.filter(item => item.barcode !== barcode), request];
+  return request;
+}
+
 function applyStock(state, product, requestedDelta, source, requestedLocation) {
   const { delta, location, quantity, stockByLocation } = stockChange(product, requestedDelta, requestedLocation);
   product.quantity = quantity;
@@ -106,13 +114,20 @@ const server = createServer(async (req, res) => {
       if (fromExpiration && (!barcode || typeof expirationRequestId !== 'string' || !expirationRequestId)) {
         return json(res, 400, { error: 'An expiration scan is required.' });
       }
-      if (fromExpiration && !validExpirationDate(expirationDate)) return json(res, 400, { error: 'Enter a valid expiration date.' });
+      if (fromExpiration && expirationDate !== undefined && !validExpirationDate(expirationDate)) return json(res, 400, { error: 'Enter a valid expiration date.' });
       const requestedQuantity = Math.max(0, Number(input.quantity || 0));
       if (!Number.isFinite(requestedQuantity)) return json(res, 400, { error: 'Enter a valid quantity.' });
       const product = await updateState(state => {
         const existing = barcode && state.products.find(item => item.barcode === barcode);
-        if (fromExpiration && (existing || !state.expirationRequests.some(item => item.barcode === barcode && item.id === expirationRequestId))) {
-          return null;
+        if (fromExpiration) {
+          const request = state.expirationRequests.find(item => item.barcode === barcode && item.id === expirationRequestId);
+          if (!request) return null;
+          if (!request.afterAdd && !expirationDate) return { error: 'Enter a valid expiration date.' };
+          state.expirationRequests = state.expirationRequests.filter(item => item.id !== request.id);
+          if (existing) {
+            if (expirationDate) existing.expirationDate = expirationDate;
+            return existing;
+          }
         }
         if (existing) {
           existing.name = input.name.trim();
@@ -132,17 +147,17 @@ const server = createServer(async (req, res) => {
           name: input.name.trim(), brand: (input.brand || '').trim(),
           category: input.category || 'Other', unit: input.unit || 'item', ...stock,
           createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
-          ...(fromExpiration && { expirationDate }),
+          ...(fromExpiration && expirationDate && { expirationDate }),
         };
         state.products.unshift(created);
         for (const [location, delta] of Object.entries(created.stockByLocation)) {
           if (delta > 0) state.events.unshift({ id: randomUUID(), productId: created.id, barcode, productName: created.name, delta, location, source: 'setup', at: created.createdAt });
         }
         state.pendingScans = state.pendingScans.filter(scan => scan.barcode !== barcode);
-        if (fromExpiration) state.expirationRequests = state.expirationRequests.filter(scan => scan.id !== expirationRequestId);
         return created;
       });
-      return product ? json(res, 201, { product }) : json(res, 409, { error: 'The scan was already handled or the product is in inventory. Scan it again if needed.' });
+      if (product?.error) return json(res, 400, product);
+      return product ? json(res, 201, { product }) : json(res, 409, { error: 'This expiration prompt has already been handled.' });
     }
 
     if (url.pathname === '/api/scans' && req.method === 'POST') {
@@ -190,10 +205,7 @@ const server = createServer(async (req, res) => {
       if (input.action === 'expiration') {
         const request = await updateState(state => {
           const product = state.products.find(item => item.barcode === barcode);
-          const existing = state.expirationRequests.find(item => item.barcode === barcode);
-          const queued = makeExpirationRequest(existing?.id || randomUUID(), barcode, product, existing?.requestedAt || new Date().toISOString());
-          state.expirationRequests = [...state.expirationRequests.filter(item => item.barcode !== barcode), queued];
-          return queued;
+          return queueExpiration(state, barcode, product);
         });
         return json(res, 200, { status: 'expiration_requested', request });
       }
@@ -228,6 +240,7 @@ const server = createServer(async (req, res) => {
             const remaining = next.delta;
             if (remaining === 0) {
               state.pendingScans = state.pendingScans.filter(scan => scan.id !== pending.id);
+              state.expirationRequests = state.expirationRequests.filter(request => request.barcode !== barcode || !request.afterAdd);
             } else {
               Object.assign(pending, next, { lastSeenAt: new Date().toISOString() });
             }
@@ -238,9 +251,11 @@ const server = createServer(async (req, res) => {
             state.pendingScans.unshift(pending);
           }
           Object.assign(pending, pendingChange(pending, 1, location), { lastSeenAt: new Date().toISOString() });
-          return { status: 'needs_product', pending };
+          return { status: 'needs_product', pending, expirationRequest: queueExpiration(state, barcode, null, true) };
         }
-        return applyStock(state, product, removing ? -amount : amount, input.source || 'scanner', location);
+        const saved = applyStock(state, product, removing ? -amount : amount, input.source || 'scanner', location);
+        if (!removing && saved.event.delta > 0) saved.expirationRequest = queueExpiration(state, barcode, product, true);
+        return saved;
       });
       return json(res, 200, result);
     }

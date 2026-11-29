@@ -34,11 +34,12 @@ export function formatExpirationInput(value) {
   return [digits.slice(0, 2), digits.slice(2, 4), digits.slice(4)].filter(Boolean).join('/');
 }
 
-export function makeExpirationRequest(id, barcode, product, requestedAt) {
+export function makeExpirationRequest(id, barcode, product, requestedAt, afterAdd = false) {
   return {
     id, barcode, requestedAt,
     productName: product?.name ?? null,
     expirationDate: product?.expirationDate ?? null,
+    ...(afterAdd && { afterAdd: true }),
   };
 }
 
