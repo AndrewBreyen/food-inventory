@@ -77,14 +77,28 @@ function isDuplicateScan(error, receipt) {
     && error.CancellationReasons?.[0]?.Code === 'ConditionalCheckFailed';
 }
 
-async function rows(prefix) {
+async function rows(prefix, consistentRead = true) {
   const Items = [];
   let ExclusiveStartKey;
   do {
-    const page = await db.send(new QueryCommand({ TableName: table, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)', ExpressionAttributeValues: { ':pk': home, ':prefix': prefix }, ConsistentRead: true, ExclusiveStartKey }));
+    const page = await db.send(new QueryCommand({ TableName: table, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)', ExpressionAttributeValues: { ':pk': home, ':prefix': prefix }, ConsistentRead: consistentRead, ExclusiveStartKey }));
     Items.push(...(page.Items || []));
     ExclusiveStartKey = page.LastEvaluatedKey;
   } while (ExclusiveStartKey);
+  return Items;
+}
+
+async function recentEvents(limit, since) {
+  const cursor = Date.parse(since);
+  const start = Number.isFinite(cursor) ? new Date(Math.max(0, Math.min(cursor, Date.now()) - 20_000)).toISOString() : null;
+  const { Items = [] } = await db.send(new QueryCommand({
+    TableName: table,
+    KeyConditionExpression: start ? 'pk = :pk AND sk BETWEEN :start AND :end' : 'pk = :pk AND begins_with(sk, :prefix)',
+    ExpressionAttributeValues: start ? { ':pk': home, ':start': `EVENT#${start}#`, ':end': 'EVENT$' } : { ':pk': home, ':prefix': 'EVENT#' },
+    ConsistentRead: false,
+    ScanIndexForward: false,
+    Limit: limit,
+  }));
   return Items;
 }
 const productRow = item => { const { pk, sk, kind, revision, ...product } = item; return product; };
@@ -440,18 +454,13 @@ exports.handler = async event => {
         return json(200, { auditId, auditScans: await recentAuditScans(auditId) });
       }
       if (event.queryStringParameters?.scannerEvents === '1') {
-        const { Items = [] } = await db.send(new QueryCommand({
-          TableName: table,
-          KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
-          ExpressionAttributeValues: { ':pk': home, ':prefix': 'EVENT#' },
-          ConsistentRead: true,
-          ScanIndexForward: false,
-          Limit: 50,
-        }));
-        return json(200, { events: Items.map(eventRow).filter(item => item.source === 'scanner') });
+        // Overlap polls because a scan's timestamp is assigned before its write reaches DynamoDB.
+        const nextSince = new Date().toISOString();
+        const events = await recentEvents(50, event.queryStringParameters.since);
+        return json(200, { events: events.map(eventRow).filter(item => item.source === 'scanner'), nextSince });
       }
       if (event.queryStringParameters?.scanner === '1') {
-        const scanner = await currentScannerMode();
+        const scanner = await currentScannerMode(false);
         if (scanner.mode === 'audit' || event.queryStringParameters.audit === '1') {
           return json(200, { ...scanner, auditMisses: await auditMisses(scanner.auditId) });
         }
@@ -464,7 +473,8 @@ exports.handler = async event => {
         return json(200, { products: [], pendingScans: [], events: [], inventoryResetInProgress: true, ...admin });
       }
       const [products, events, pendingScans, scanner] = await Promise.all([
-        rows('PRODUCT#'), rows('EVENT#'), rows('PENDING#'), currentScannerMode(),
+        rows('PRODUCT#'), event.queryStringParameters?.recentActivity === '1' ? recentEvents(5) : rows('EVENT#', false),
+        rows('PENDING#'), currentScannerMode(false),
       ]);
       return json(200, {
         products: products.map(productRow).sort((a,b) => b.createdAt.localeCompare(a.createdAt)),
@@ -598,6 +608,10 @@ exports.handler = async event => {
     return json(404, { error: 'Not found.' });
   } catch (error) {
     console.error('Inventory request failed', { name: error.name, message: error.message });
+    if (['ProvisionedThroughputExceededException', 'ThrottlingException', 'RequestLimitExceeded'].includes(error.name) ||
+        error.CancellationReasons?.some(reason => ['ProvisionedThroughputExceeded', 'ThrottlingError'].includes(reason.Code))) {
+      return json(503, { error: 'Inventory is busy. Try again in a moment.' });
+    }
     return json(400, { error: 'Request failed. Please try again.' });
   }
 };

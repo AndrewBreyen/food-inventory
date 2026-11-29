@@ -141,3 +141,41 @@ test('stopping Audit clears the Eyoyo feed and resumes the previous destination'
     at: '2026-11-28T12:00:00.000Z',
   }]);
 });
+
+test('scanner polling reads a recent window and exposes throttling as retryable', async t => {
+  const cursor = '2026-11-28T12:00:30.000Z';
+  const scannerEvent = { id: 's1', source: 'scanner', at: cursor };
+  const queries = [];
+  let throttle = false;
+  t.mock.method(DynamoDBDocumentClient.prototype, 'send', async command => {
+    if (command instanceof GetCommand) return {};
+    assert(command instanceof QueryCommand);
+    queries.push(command.input);
+    if (throttle) throw Object.assign(new Error('Read capacity exceeded'), { name: 'ProvisionedThroughputExceededException' });
+    const values = command.input.ExpressionAttributeValues;
+    return { Items: values[':start'] || values[':prefix'] === 'EVENT#' ? [scannerEvent, { ...scannerEvent, source: 'app' }] : [] };
+  });
+  const get = queryStringParameters => handler({
+    rawPath: '/api/state', queryStringParameters, requestContext: { http: { method: 'GET' } },
+  });
+
+  const feed = await get({ scannerEvents: '1', since: cursor });
+  assert.equal(feed.statusCode, 200);
+  const payload = JSON.parse(feed.body);
+  assert.deepEqual(payload.events, [scannerEvent]);
+  assert(Number.isFinite(Date.parse(payload.nextSince)));
+  assert.equal(queries[0].ExpressionAttributeValues[':start'], 'EVENT#2026-11-28T12:00:10.000Z#');
+  assert.equal(queries[0].ExpressionAttributeValues[':end'], 'EVENT$');
+  assert.equal(queries[0].ConsistentRead, false);
+
+  assert.equal((await get({ recentActivity: '1' })).statusCode, 200);
+  const history = queries.find(query => query.ExpressionAttributeValues[':prefix'] === 'EVENT#');
+  assert.equal(history.Limit, 5);
+  assert.equal(history.ScanIndexForward, false);
+  assert.equal(history.ConsistentRead, false);
+  assert.equal(queries.find(query => query.ExpressionAttributeValues[':prefix'] === 'PRODUCT#').ConsistentRead, true);
+
+  throttle = true;
+  t.mock.method(console, 'error', () => {});
+  assert.equal((await get({ scannerEvents: '1', since: cursor })).statusCode, 503);
+});

@@ -24,6 +24,7 @@ const api = async (path, options = {}) => {
   throw error;
 };
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const canRetryRequest = error => error instanceof TypeError || error.status === 429 || error.status >= 500;
 const shortDate = value => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value));
 const auditDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 const expirationDateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
@@ -589,10 +590,20 @@ function App({ signedInEmail, onSignOut }) {
   const refresh = React.useCallback(async () => {
     const requestId = ++stateRequestId.current;
     const expectedAuditId = auditIdRef.current;
-    const state = await api('/api/state');
-    if (requestId !== stateRequestId.current) return;
-    setData(state);
-    applyAudit(state, expectedAuditId);
+    for (let attempt = 0; requestId === stateRequestId.current; attempt++) {
+      try {
+        const state = await api('/api/state?recentActivity=1');
+        if (requestId === stateRequestId.current) {
+          setData(state);
+          applyAudit(state, expectedAuditId);
+        }
+        return;
+      } catch (error) {
+        if (requestId !== stateRequestId.current) return;
+        if (!canRetryRequest(error) || attempt === 2) throw error;
+        await wait(750 * 2 ** attempt);
+      }
+    }
   }, [applyAudit]);
   const refreshScanner = React.useCallback(async () => {
     if (scannerWrite.current) return;
@@ -630,36 +641,41 @@ function App({ signedInEmail, onSignOut }) {
     if (!cloudAuth) return;
     let active = true;
     let timer;
+    let since;
+    const pollInterval = 2500;
+    let nextPoll = pollInterval;
     async function pollScannerEvents() {
       if (!document.hidden) {
         try {
-          const { events } = await api('/api/state?scannerEvents=1');
+          const path = since ? `/api/state?scannerEvents=1&since=${encodeURIComponent(since)}` : '/api/state?scannerEvents=1';
+          const { events, nextSince } = await api(path);
           if (active && Array.isArray(events)) {
-            if (!scannerEventsReady.current) {
-              scannerEventIds.current = new Set(events.map(event => event.id));
-              scannerEventsReady.current = true;
-            } else {
-              const unseen = events.filter(event => !scannerEventIds.current.has(event.id));
-              scannerEventIds.current = new Set(events.map(event => event.id));
-              const latest = unseen.find(event => Number(event.delta) !== 0);
-              if (latest) {
-                const quantity = Math.abs(Number(latest.delta));
-                setScannerPopup({
-                  id: latest.id,
-                  action: latest.delta > 0 ? 'Added' : 'Removed',
-                  name: latest.productName,
-                  quantity,
-                  location: latest.location,
-                });
-                refresh().catch(failure => setError(`Could not refresh inventory after scanner update. ${failure.message}`));
-              }
+            since = nextSince || since;
+            nextPoll = pollInterval;
+            const seen = scannerEventIds.current;
+            const latest = scannerEventsReady.current && events.find(event => !seen.has(event.id) && Number(event.delta) !== 0);
+            for (const event of [...events].reverse()) seen.add(event.id);
+            scannerEventIds.current = seen.size > 200 ? new Set([...seen].slice(-200)) : seen;
+            scannerEventsReady.current = true;
+            setError(current => current.startsWith('Could not check scanner activity.') ? '' : current);
+            if (latest) {
+              const quantity = Math.abs(Number(latest.delta));
+              setScannerPopup({
+                id: latest.id,
+                action: latest.delta > 0 ? 'Added' : 'Removed',
+                name: latest.productName,
+                quantity,
+                location: latest.location,
+              });
+              refresh().catch(failure => setError(`Could not refresh inventory after scanner update. ${failure.message}`));
             }
           }
         } catch (failure) {
-          if (active) setError(`Could not check scanner activity. ${failure.message}`);
+          if (canRetryRequest(failure)) nextPoll = Math.min(nextPoll * 2, 15_000);
+          else if (active) setError(`Could not check scanner activity. ${failure.message}`);
         }
       }
-      if (active) timer = window.setTimeout(pollScannerEvents, 1800);
+      if (active) timer = window.setTimeout(pollScannerEvents, nextPoll);
     }
     pollScannerEvents();
     return () => { active = false; window.clearTimeout(timer); };
@@ -860,8 +876,7 @@ function App({ signedInEmail, onSignOut }) {
         });
         retries = 0;
       } catch (error) {
-        const transient = error instanceof TypeError || error.status === 429 || error.status >= 500;
-        if (!cloudAuth || !transient || retries === 4) throw error;
+        if (!cloudAuth || !canRetryRequest(error) || retries === 4) throw error;
         showProgress('Reconnecting to confirm the reset…');
         await wait(750 * 2 ** retries++);
         continue;
