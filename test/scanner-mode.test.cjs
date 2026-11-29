@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { test } = require('node:test');
-const { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } = require('@aws-sdk/lib-dynamodb');
+const { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand } = require('@aws-sdk/lib-dynamodb');
 const { handler } = require('../server/aws-handler.cjs');
 
 test('Eyoyo Audit and Test report results, then Add resumes the previous destination', async t => {
@@ -17,13 +17,20 @@ test('Eyoyo Audit and Test report results, then Add resumes the previous destina
   let settings;
   let stockUpdate;
   let auditUpdate;
+  const auditEntries = [];
   t.mock.method(DynamoDBDocumentClient.prototype, 'send', async command => {
     if (command instanceof GetCommand) {
       const { sk } = command.input.Key;
       return { Item: sk === 'SETTINGS#SCANNER' ? settings : sk === product.sk ? product : undefined };
     }
+    if (command instanceof QueryCommand) {
+      assert.equal(command.input.ExpressionAttributeValues[':prefix'], 'AUDITSCAN#');
+      assert.equal(command.input.ScanIndexForward, false);
+      return { Items: [...auditEntries].reverse() };
+    }
     assert(command instanceof TransactWriteCommand);
-    for (const { Update: update } of command.input.TransactItems) {
+    for (const { Update: update, Put: put } of command.input.TransactItems) {
+      if (put?.Item.sk.startsWith('AUDITSCAN#')) auditEntries.push(put.Item);
       if (!update) continue;
       if (update.Key.sk === 'SETTINGS#SCANNER') {
         const values = update.ExpressionAttributeValues;
@@ -63,16 +70,27 @@ test('Eyoyo Audit and Test report results, then Add resumes the previous destina
   assert.deepEqual(JSON.parse((await scan('PANTRY-MODE-AUDIT')).body), {
     status: 'mode_changed', mode: 'audit', location: 'Fridge',
   });
-  assert.deepEqual(JSON.parse((await scan(product.barcode)).body), {
+  const { auditScan: found, ...matched } = JSON.parse((await scan(product.barcode)).body);
+  assert.deepEqual(matched, {
     status: 'audit_matched', barcode: product.barcode, productName: 'Soup',
   });
-  assert.deepEqual(JSON.parse((await scan('000200')).body), {
+  const { auditScan: missing, ...unmatched } = JSON.parse((await scan('000200')).body);
+  assert.deepEqual(unmatched, {
     status: 'audit_unmatched', barcode: '000200',
   });
+  assert.equal(found.matched, true);
+  assert.equal(missing.matched, false);
   assert.equal(auditUpdate, 'AUDIT#000200');
   assert.deepEqual(JSON.parse((await scan('PANTRY-TEST-SCAN')).body), { status: 'test_scan', message: 'Scan successful' });
   assert.equal(auditUpdate, 'AUDIT#000200');
   assert.equal(stockUpdate, undefined);
+  const feed = await handler({
+    rawPath: '/api/state',
+    queryStringParameters: { auditFeed: '1' },
+    requestContext: { http: { method: 'GET' } },
+  });
+  assert.equal(feed.statusCode, 200);
+  assert.deepEqual(JSON.parse(feed.body).auditScans, [missing, found]);
 
   const resume = await scan('PANTRY-MODE-ADD');
   assert.equal(resume.statusCode, 200);

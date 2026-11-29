@@ -5,7 +5,7 @@ const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
 const { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
 const { canLookUpBarcode, lookUpBarcode } = require('./open-food-facts.cjs');
 const { initialStock, locationName, pendingChange, scanLocation, scanLocations, stockChange } = require('../src/locations.js');
-const { testScanBarcode, testScanResult } = require('../src/scan-commands.js');
+const { auditFeedLimit, auditScanLifetimeMs, auditScanResult, testScanBarcode, testScanResult } = require('../src/scan-commands.js');
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const table = process.env.TABLE_NAME;
@@ -163,7 +163,21 @@ async function auditMisses() {
     .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
 }
 
+async function recentAuditScans() {
+  const { Items = [] } = await db.send(new QueryCommand({
+    TableName: table,
+    KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+    ExpressionAttributeValues: { ':pk': home, ':prefix': 'AUDITSCAN#' },
+    ScanIndexForward: false,
+    Limit: auditFeedLimit,
+  }));
+  const now = Math.floor(Date.now() / 1000);
+  return Items.filter(item => item.expiresAt > now).map(({ pk, sk, expiresAt, ...scan }) => scan);
+}
+
 async function auditScan(productKey, product, barcode, now, receipt) {
+  const id = randomUUID();
+  const expiresAt = Math.floor((Date.parse(now) + auditScanLifetimeMs) / 1000);
   const absent = { ConditionCheck: { TableName: table, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
   const reportMiss = { Update: {
     TableName: table, Key: auditKey(barcode),
@@ -172,12 +186,11 @@ async function auditScan(productKey, product, barcode, now, receipt) {
     ExpressionAttributeValues: { ':barcode': barcode, ':now': now, ':one': 1 },
   } };
   for (let attempt = 0; attempt < 5; attempt++) {
-    if (product) {
-      const matched = { status: 'audit_matched', barcode, productName: product.name };
-      return receipt ? commitScan(receipt, matched) : json(200, matched);
-    }
+    const result = auditScanResult(id, now, barcode, product);
+    const entry = { Put: { TableName: table, Item: { pk: home, sk: `AUDITSCAN#${now}#${id}`, expiresAt, ...result.auditScan } } };
     try {
-      return await commitScan(receipt, { status: 'audit_unmatched', barcode }, absent, reportMiss);
+      if (product) return await commitScan(receipt, result, entry);
+      return await commitScan(receipt, result, absent, reportMiss, entry);
     } catch (error) {
       if (!canRetryTransaction(error)) throw error;
       product = await getItem(productKey);
@@ -324,6 +337,7 @@ exports.handler = async event => {
     }
     if (method === 'GET' && path === '/api/health') return json(200, { ok: true });
     if (method === 'GET' && path === '/api/state') {
+      if (event.queryStringParameters?.auditFeed === '1') return json(200, { auditScans: await recentAuditScans() });
       if (event.queryStringParameters?.scanner === '1') {
         const scanner = await currentScannerMode();
         if (scanner.mode === 'audit' || event.queryStringParameters.audit === '1') {

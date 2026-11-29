@@ -66,6 +66,71 @@
   margin-top: 14px;
 }
 
+.audit-feed {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid #e7ebe4;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.audit-feed-header, .audit-feed li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.audit-feed-header {
+  justify-content: space-between;
+}
+
+.audit-feed h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.audit-feed-header span, .audit-feed p, .audit-feed time {
+  color: #68756c;
+  font-size: 11px;
+}
+
+.audit-feed ol {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  max-height: 270px;
+  overflow: auto;
+}
+
+.audit-feed li {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: #f5f7f3;
+  font-size: 12px;
+}
+
+.audit-feed-product {
+  display: flex;
+  flex: 1 1 140px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.audit-found, .audit-missing {
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.audit-found { background: #e2eee3; color: #2e6443; }
+.audit-missing { background: #f8ebd1; color: #785516; }
+
 .audit-report h3 {
   margin: 0;
   font-size: 14px;

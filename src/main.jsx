@@ -6,7 +6,7 @@ import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { Hub, sessionStorage } from 'aws-amplify/utils';
 import './styles.css';
 import { scanLocations, stockLocations, totalStock } from './locations.js';
-import { testScanBarcode } from './scan-commands.js';
+import { auditFeedLimit, auditScanLifetimeMs, testScanBarcode } from './scan-commands.js';
 
 let cloudAuth = false;
 let apiBaseUrl = '';
@@ -21,6 +21,7 @@ const api = async (path, options = {}) => {
   return data;
 };
 const shortDate = value => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value));
+const auditDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 
 const productLookupPath = barcode => `/api/products/lookup/${encodeURIComponent(barcode)}`;
 
@@ -369,6 +370,8 @@ function App({ signedInEmail, onSignOut }) {
   const [barcode, setBarcode] = useState('');
   const [dialog, setDialog] = useState(null);
   const [toast, setToast] = useState('');
+  const [auditScans, setAuditScans] = useState([]);
+  const [auditFeedError, setAuditFeedError] = useState(false);
   const scanInput = useRef(null);
   const scanQueue = useRef(Promise.resolve());
   const scannerRequestId = useRef(0);
@@ -392,7 +395,7 @@ function App({ signedInEmail, onSignOut }) {
       if (!document.hidden) refreshScanner().catch(() => {});
     };
     sync();
-    const interval = window.setInterval(sync, 8000);
+    const interval = window.setInterval(sync, 4000);
     window.addEventListener('focus', sync);
     document.addEventListener('visibilitychange', sync);
     return () => {
@@ -415,6 +418,39 @@ function App({ signedInEmail, onSignOut }) {
   const low = data.products.filter(p => p.quantity > 0 && p.quantity <= 2).length;
   const action = scannerSettings?.mode || 'add';
   const auditing = action === 'audit';
+  const showAuditScans = React.useCallback(scans => {
+    setAuditScans(current => {
+      const cutoff = Date.now() - auditScanLifetimeMs;
+      const recent = current.filter(scan => Date.parse(scan.at) > cutoff);
+      const seen = new Set(recent.map(scan => scan.id));
+      const added = scans.filter(scan => !seen.has(scan.id));
+      if (!added.length && recent.length === current.length) return current;
+      return [...added, ...recent]
+        .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+        .slice(0, auditFeedLimit);
+    });
+  }, []);
+  useEffect(() => {
+    if (!auditing) return;
+    let active = true;
+    let timer;
+    async function poll() {
+      if (!document.hidden) {
+        try {
+          const { auditScans } = await api('/api/state?auditFeed=1');
+          if (active && auditScans) {
+            showAuditScans(auditScans);
+            setAuditFeedError(false);
+          }
+        } catch {
+          if (active) setAuditFeedError(true);
+        }
+      }
+      if (active && cloudAuth) timer = window.setTimeout(poll, 1250);
+    }
+    poll();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [auditing, showAuditScans]);
   const rememberedLocation = scannerSettings?.location;
   const activeDestination = action === 'add' ? rememberedLocation : undefined;
   const scannerBusy = !scannerSettings || savingScanner;
@@ -433,6 +469,7 @@ function App({ signedInEmail, onSignOut }) {
           setToast(result.message);
           return;
         }
+        if (result.auditScan) showAuditScans([result.auditScan]);
         if (result.status === 'audit_matched') {
           setToast(`${result.productName} found in inventory`);
           return;
@@ -457,7 +494,7 @@ function App({ signedInEmail, onSignOut }) {
         }
       } catch (e) { setError(`Scan ${clean}: ${e.message}`); }
     });
-  }, [refresh]);
+  }, [refresh, showAuditScans]);
   function submitScan(event) {
     event.preventDefault();
     if (submitDisabled) return;
@@ -547,10 +584,28 @@ function App({ signedInEmail, onSignOut }) {
             ? 'Wait for the Eyoyo mode to update before scanning.'
             : action === 'add'
               ? activeDestination ? `Keep scanning to add items to ${activeDestination}.` : 'Choose Fridge, Freezer, or Cabinets before scanning.'
-              : auditing ? 'Scans check the inventory. Missing barcodes are listed below.'
+              : auditing ? 'Each scan appears below with its inventory match.'
                 : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
         </section>
         {error && <div className="error-banner">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
+        {auditing && <section className="audit-feed" aria-labelledby="audit-feed-heading">
+          <div className="audit-feed-header">
+            <h3 id="audit-feed-heading">Recent audit scans</h3>
+            <span role="status">{auditFeedError
+              ? cloudAuth ? 'Could not refresh scans. Retrying…' : 'Could not load recent scans.'
+              : 'Updates automatically'}</span>
+          </div>
+          {auditScans.length ? <ol aria-live="polite">
+            {auditScans.map(scan => <li key={scan.id}>
+              <div className="audit-feed-product">
+                {scan.productName && <strong>{scan.productName}</strong>}
+                <code>{scan.barcode}</code>
+              </div>
+              <span className={scan.matched ? 'audit-found' : 'audit-missing'}>{scan.matched ? 'Found' : 'Missing'}</span>
+              <time dateTime={scan.at}>{auditDate.format(new Date(scan.at))}</time>
+            </li>)}
+          </ol> : <p>Waiting for a scan.</p>}
+        </section>}
         {(auditing || auditMisses.length > 0) && <section className="pending-box audit-report" aria-labelledby="audit-heading">
           <h3 id="audit-heading">Missing from inventory</h3>
           {auditMisses.length > 0 ? <>
