@@ -108,6 +108,15 @@ async function commitScan(receipt, result, ...operations) {
   return json(200, result);
 }
 
+function setScannerMode({ mode, location }, receipt) {
+  return commitScan(receipt, { status: 'mode_changed', mode, location }, { Update: {
+    TableName: table, Key: scannerModeKey,
+    UpdateExpression: location ? 'SET #mode = :mode, #location = :location' : 'SET #mode = :mode REMOVE #location',
+    ExpressionAttributeNames: { '#mode': 'mode', '#location': 'location' },
+    ExpressionAttributeValues: location ? { ':mode': mode, ':location': location } : { ':mode': mode },
+  } });
+}
+
 function pendingCondition(key, pending) {
   const item = { TableName: table, Key: key };
   if (!pending) return { ...item, ConditionExpression: 'attribute_not_exists(pk)' };
@@ -278,6 +287,7 @@ exports.handler = async event => {
     }
     if (method === 'GET' && path === '/api/health') return json(200, { ok: true });
     if (method === 'GET' && path === '/api/state') {
+      if (event.queryStringParameters?.scanner === '1') return json(200, await currentScannerMode());
       const [products, events, pendingScans, scanner] = await Promise.all([rows('PRODUCT#'), rows('EVENT#'), rows('PENDING#'), currentScannerMode()]);
       return json(200, {
         products: products.map(productRow).sort((a,b) => b.createdAt.localeCompare(a.createdAt)),
@@ -324,6 +334,15 @@ exports.handler = async event => {
       return json(201, { product });
     }
     if (scannerRequest || (method === 'POST' && path === '/api/scans')) {
+      if (!scannerRequest && input.action === 'set_scanner_mode') {
+        const { mode } = input;
+        const location = scanLocation(input.location);
+        if (mode !== 'add' && mode !== 'remove') return json(400, { error: 'Choose Add or Remove.' });
+        if (input.location != null && (!location || mode !== 'add')) {
+          return json(400, { error: 'Choose Fridge, Freezer, or Cabinets for Add mode.' });
+        }
+        return await setScannerMode({ mode, location });
+      }
       if (scannerRequest && (typeof input.barcode !== 'string' || !/^[A-Z0-9]{26}$/.test(input.eventId || ''))) {
         return json(400, { error: 'A barcode string and Home Assistant event ID are required.' });
       }
@@ -334,12 +353,7 @@ exports.handler = async event => {
       const label = scannerModeLabels.get(barcode);
       if (label) {
         if (!scannerRequest) return json(400, { error: 'Use the Eyoyo to scan a mode label.' });
-        return await commitScan(receipt, { status: 'mode_changed', ...label }, { Update: {
-          TableName: table, Key: scannerModeKey,
-          UpdateExpression: label.location ? 'SET #mode = :mode, #location = :location' : 'SET #mode = :mode REMOVE #location',
-          ExpressionAttributeNames: { '#mode': 'mode', '#location': 'location' },
-          ExpressionAttributeValues: label.location ? { ':mode': label.mode, ':location': label.location } : { ':mode': label.mode },
-        } });
+        return await setScannerMode(label, receipt);
       }
       const productKey = { pk: home, sk: `PRODUCT#${barcode}` };
       const [product, scanner] = await Promise.all([

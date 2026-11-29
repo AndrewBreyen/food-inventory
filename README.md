@@ -77,7 +77,7 @@ AWS usage can incur charges. DynamoDB uses provisioned capacity within the servi
 
 Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint already accepts a barcode and add/remove action, but hosted requests require Cognito authorization.
 
-For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets**, then scan the batch with the barcode field or camera. The destination stays selected until changed. **Saved location** uses the product's default location. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
+For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets**. In the hosted app, this sets the same destination for the Eyoyo, barcode field, and camera. Wait for the Eyoyo status to show the new destination before scanning. The destination stays selected until changed in the app or by an Eyoyo mode label. **Saved location** uses the product's default location. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
 
 The hosted API also accepts one-item adds from Home Assistant at
 `POST /api/integrations/home-assistant/scans`. Set the stack's
@@ -95,7 +95,7 @@ The hosted scanner looks up the barcode in [Open Food Facts](https://world.openf
 
 ### Eyoyo mode labels
 
-The Eyoyo starts in **Add to saved location** mode. Scan one of these Code 128 labels before scanning a batch. The mode and destination stay selected until another label is scanned, including after restarting the scanner or Home Assistant. Forward the scanner events in order by using queued mode in the Home Assistant automation.
+The Eyoyo starts in **Add to saved location** mode. Set its mode from **Quick scan** in the hosted app or scan one of these Code 128 labels before a batch. The setting survives restarts of the scanner and Home Assistant. Forward the scanner events in order by using queued mode in the Home Assistant automation.
 
 | Code 128 label | What the next product scans do |
 | --- | --- |
