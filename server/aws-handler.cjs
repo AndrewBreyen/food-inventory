@@ -4,6 +4,7 @@ const { join } = require('node:path');
 const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
 const { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
 const { canLookUpBarcode, lookUpBarcode } = require('./open-food-facts.cjs');
+const { initialStock, locationName, pendingChange, scanLocation, scanLocations, stockChange } = require('../src/locations.js');
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const table = process.env.TABLE_NAME;
@@ -13,8 +14,9 @@ const clean = value => String(value || '').replace(/\s/g, '');
 const scannerPath = '/api/integrations/home-assistant/scans';
 const scannerModeKey = { pk: home, sk: 'SETTINGS#SCANNER' };
 const scannerModeLabels = new Map([
-  ['PANTRY-MODE-ADD', 'add'],
-  ['PANTRY-MODE-REMOVE', 'remove'],
+  ['PANTRY-MODE-ADD', { mode: 'add' }],
+  ['PANTRY-MODE-REMOVE', { mode: 'remove' }],
+  ...scanLocations.map(location => [`PANTRY-MODE-${location.toUpperCase()}`, { mode: 'add', location }]),
 ]);
 
 async function serveWebsite(path) {
@@ -72,20 +74,27 @@ async function rows(prefix) {
   const Items = [];
   let ExclusiveStartKey;
   do {
-    const page = await db.send(new QueryCommand({ TableName: table, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)', ExpressionAttributeValues: { ':pk': home, ':prefix': prefix }, ExclusiveStartKey }));
+    const page = await db.send(new QueryCommand({ TableName: table, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)', ExpressionAttributeValues: { ':pk': home, ':prefix': prefix }, ConsistentRead: true, ExclusiveStartKey }));
     Items.push(...(page.Items || []));
     ExclusiveStartKey = page.LastEvaluatedKey;
   } while (ExclusiveStartKey);
   return Items;
 }
-const productRow = item => { const { pk, sk, kind, ...product } = item; return product; };
+const productRow = item => { const { pk, sk, kind, revision, ...product } = item; return product; };
 const eventRow = item => { const { pk, sk, kind, ...event } = item; return event; };
-const pendingRow = item => { const { pk, sk, kind, ...pending } = item; return pending; };
+const pendingRow = item => { const { pk, sk, kind, revision, ...pending } = item; return pending; };
 const getItem = async key => (await db.send(new GetCommand({ TableName: table, Key: key, ConsistentRead: true }))).Item;
 
 async function currentScannerMode() {
   const setting = await getItem(scannerModeKey);
-  return setting?.mode === 'remove' ? 'remove' : 'add';
+  if (setting?.mode === 'remove') return { mode: 'remove' };
+  return { mode: 'add', location: scanLocation(setting?.location) };
+}
+
+function canRetryTransaction(error) {
+  return error.name === 'TransactionCanceledException' && error.CancellationReasons?.some(
+    reason => reason.Code === 'ConditionalCheckFailed' || reason.Code === 'TransactionConflict',
+  );
 }
 
 async function commitScan(receipt, result, ...operations) {
@@ -102,9 +111,12 @@ async function commitScan(receipt, result, ...operations) {
 function pendingCondition(key, pending) {
   const item = { TableName: table, Key: key };
   if (!pending) return { ...item, ConditionExpression: 'attribute_not_exists(pk)' };
+  if (pending.revision) {
+    return { ...item, ConditionExpression: 'revision = :previousRevision', ExpressionAttributeValues: { ':previousRevision': pending.revision } };
+  }
   return {
     ...item,
-    ConditionExpression: 'id = :id AND #count = :count AND lastSeenAt = :lastSeenAt',
+    ConditionExpression: 'attribute_not_exists(revision) AND id = :id AND #count = :count AND lastSeenAt = :lastSeenAt',
     ExpressionAttributeNames: { '#count': 'count' },
     ExpressionAttributeValues: { ':id': pending.id, ':count': pending.count, ':lastSeenAt': pending.lastSeenAt },
   };
@@ -114,43 +126,74 @@ function deletePending(key, pending) {
   return { Delete: pendingCondition(key, pending) };
 }
 
-async function removePendingScan(barcode, amount, source, now, receipt) {
-  const productKey = { pk: home, sk: `PRODUCT#${barcode}` };
+function stockEvent(product, location, delta, source, at) {
+  return { id: randomUUID(), productId: product.id, barcode: product.barcode, productName: product.name, location, delta, source, at };
+}
+
+function writeEvent(event) {
+  return { Put: { TableName: table, Item: { pk: home, sk: `EVENT#${event.at}#${event.id}`, kind: 'event', ...event } } };
+}
+
+function initialEvents(product, source, now) {
+  return Object.entries(product.stockByLocation)
+    .filter(([, quantity]) => quantity > 0)
+    .map(([location, quantity]) => stockEvent(product, location, quantity, source, now));
+}
+
+async function applyPendingScan(productKey, barcode, amount, source, now, receipt, location) {
   const key = { pk: home, sk: `PENDING#${barcode}` };
   const productAbsent = { ConditionCheck: { TableName: table, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
+  const removing = amount < 0;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     const pending = await getItem(key);
-    const remaining = Math.max(0, (pending?.delta ?? pending?.count ?? 0) - 1);
+    const next = pendingChange(pending, removing ? -1 : 1, location);
     const condition = pendingCondition(key, pending);
     let change = { ConditionCheck: condition };
-    if (pending && remaining === 0) {
-      change = { Delete: condition };
-    } else if (pending) {
+    if (!removing || next.delta > 0) {
       change = { Update: {
         ...condition,
-        UpdateExpression: 'SET #count = :newCount, delta = :remaining, lastSeenAt = :now',
+        UpdateExpression: 'SET id = if_not_exists(id, :newId), barcode = if_not_exists(barcode, :barcode), firstSeenAt = if_not_exists(firstSeenAt, :now), lastSeenAt = :now, #kind = :kind, #count = :newCount, delta = :remaining, stockByLocation = :stock, revision = :revision',
+        ExpressionAttributeNames: { ...condition.ExpressionAttributeNames, '#count': 'count', '#kind': 'kind' },
         ExpressionAttributeValues: {
           ...condition.ExpressionAttributeValues,
-          ':newCount': Math.max(remaining, pending.count - 1),
-          ':remaining': remaining,
+          ':newId': randomUUID(),
+          ':barcode': barcode,
+          ':newCount': next.count,
+          ':remaining': next.delta,
+          ':stock': next.stockByLocation,
+          ':revision': randomUUID(),
+          ':kind': 'pending',
           ':now': now,
         },
       } };
+    } else if (pending) {
+      change = { Delete: condition };
     }
 
-    const result = pending ? { status: 'pending_removed', remaining } : { status: 'nothing_to_remove' };
+    const operations = [productAbsent, change];
+    if (receipt) operations.unshift(receipt);
     try {
-      return await commitScan(receipt, result, productAbsent, change);
+      await db.send(new TransactWriteCommand({ TransactItems: operations }));
     } catch (error) {
-      if (error.name !== 'TransactionCanceledException' || !error.CancellationReasons?.some(
-        reason => reason.Code === 'ConditionalCheckFailed' || reason.Code === 'TransactionConflict',
-      )) throw error;
+      if (isDuplicateScan(error, receipt)) return json(200, { status: 'duplicate' });
+      if (!canRetryTransaction(error)) throw error;
       const product = await getItem(productKey);
-      if (product) return applyStock(product, -amount, source, now, receipt);
+      if (product) return applyStock(product, amount, source, now, receipt, location);
+      continue;
     }
+    if (removing) {
+      return json(200, pending ? { status: 'pending_removed', remaining: next.delta } : { status: 'nothing_to_remove' });
+    }
+    const saved = await getItem(key);
+    const resolved = saved && await resolvePendingProduct(saved, source);
+    if (resolved) return json(200, resolved);
+    const product = await getItem(productKey);
+    if (product) return json(200, { status: 'recorded', product: productRow(product) });
+    if (saved) return json(200, { status: 'needs_product', pending: pendingRow(saved) });
+    break;
   }
-  return json(409, { error: 'This pending scan changed during removal. Try the scan again.' });
+  return json(409, { error: 'This pending scan changed. Refresh and try again.' });
 }
 
 async function resolvePendingProduct(pending, source) {
@@ -184,24 +227,23 @@ async function resolvePendingProduct(pending, source) {
     for (let attempt = 0; pending?.id === id && attempt < 3; attempt++) {
       const details = pending.productDetails;
       const at = new Date().toISOString();
-      const quantity = Math.max(0, Number(pending.delta ?? pending.count));
+      const stock = initialStock(pending, 'Pantry', pending.delta ?? pending.count);
       const product = {
         id: barcode, barcode, name: details.name, brand: details.brand, category: details.category || 'Other',
-        location: 'Pantry', unit: 'item', quantity, createdAt: at, updatedAt: at, catalogCode: details.code,
+        ...stock, unit: 'item', createdAt: at, updatedAt: at, catalogCode: details.code,
       };
-      const event = { id: randomUUID(), productId: barcode, barcode, productName: product.name, delta: quantity, source, at };
+      const events = initialEvents(product, source, at);
       const operations = [
         { Put: { TableName: table, Item: { ...productKey, kind: 'product', ...product }, ConditionExpression: 'attribute_not_exists(pk)' } },
         deletePending(key, pending),
+        ...events.map(writeEvent),
       ];
-      if (quantity > 0) {
-        operations.push({ Put: { TableName: table, Item: { pk: home, sk: `EVENT#${at}#${event.id}`, kind: 'event', ...event } } });
-      }
       try {
         await db.send(new TransactWriteCommand({ TransactItems: operations }));
-        return { product, event: quantity > 0 ? event : undefined, status: 'recorded' };
+        return { product, event: events.length === 1 ? events[0] : undefined, status: 'recorded' };
       } catch (error) {
-        if (error.name !== 'TransactionCanceledException' || error.CancellationReasons?.[1]?.Code !== 'ConditionalCheckFailed') throw error;
+        if (!canRetryTransaction(error)) throw error;
+        if (error.CancellationReasons[0]?.Code === 'ConditionalCheckFailed') return;
         pending = await getItem(key);
       }
     }
@@ -236,12 +278,19 @@ exports.handler = async event => {
     }
     if (method === 'GET' && path === '/api/health') return json(200, { ok: true });
     if (method === 'GET' && path === '/api/state') {
-      const [products, events, pendingScans, scannerMode] = await Promise.all([rows('PRODUCT#'), rows('EVENT#'), rows('PENDING#'), currentScannerMode()]);
-      return json(200, { products: products.map(productRow).sort((a,b) => b.createdAt.localeCompare(a.createdAt)), events: events.map(eventRow).sort((a,b) => b.at.localeCompare(a.at)), pendingScans: pendingScans.map(pendingRow).sort((a,b) => b.lastSeenAt.localeCompare(a.lastSeenAt)), scannerMode });
+      const [products, events, pendingScans, scanner] = await Promise.all([rows('PRODUCT#'), rows('EVENT#'), rows('PENDING#'), currentScannerMode()]);
+      return json(200, {
+        products: products.map(productRow).sort((a,b) => b.createdAt.localeCompare(a.createdAt)),
+        events: events.map(eventRow).sort((a,b) => b.at.localeCompare(a.at)),
+        pendingScans: pendingScans.map(pendingRow).sort((a,b) => b.lastSeenAt.localeCompare(a.lastSeenAt)),
+        scannerMode: scanner.mode, scannerLocation: scanner.location,
+      });
     }
     if (method === 'POST' && path === '/api/products') {
       const barcode = clean(input.barcode);
       if (!input.name?.trim()) return json(400, { error: 'Product name is required.' });
+      const requestedQuantity = Math.max(0, Number(input.quantity || 0));
+      if (!Number.isFinite(requestedQuantity)) return json(400, { error: 'Enter a valid quantity.' });
       const now = new Date().toISOString();
       const id = barcode || randomUUID();
       const key = { pk: home, sk: `PRODUCT#${id}` };
@@ -263,16 +312,10 @@ exports.handler = async event => {
         }));
         return json(201, { product: productRow(result.Attributes) });
       }
-      const unseenDelta = Number.isFinite(input.pendingDelta)
-        ? (pending?.delta ?? pending?.count ?? 0) - input.pendingDelta
-        : 0;
-      const product = { id, barcode, ...details, quantity: Math.max(0, Number(input.quantity || 0) + unseenDelta), createdAt: now };
+      const product = { id, barcode, ...details, ...initialStock(pending, details.location, requestedQuantity, input.pendingDelta), createdAt: now };
       const operations = [{ Put: { TableName: table, Item: { ...key, kind: 'product', ...product }, ConditionExpression: 'attribute_not_exists(pk)' } }];
       if (barcode) operations.push(deletePending(pendingKey, pending));
-      if (product.quantity > 0) {
-        const eventId = randomUUID();
-        operations.push({ Put: { TableName: table, Item: { pk: home, sk: `EVENT#${now}#${eventId}`, kind: 'event', id: eventId, productId: id, barcode, productName: product.name, delta: product.quantity, source: 'setup', at: now } } });
-      }
+      operations.push(...initialEvents(product, 'setup', now).map(writeEvent));
       try { await db.send(new TransactWriteCommand({ TransactItems: operations })); }
       catch (error) {
         if (error.name === 'TransactionCanceledException') return json(409, { error: 'Inventory changed while saving. Refresh and try again.' });
@@ -288,62 +331,38 @@ exports.handler = async event => {
       if (!barcode) return json(400, { error: 'Barcode is required.' });
       if (scannerRequest && Buffer.byteLength(barcode) > 1000) return json(400, { error: 'Barcode is too long.' });
       const receipt = scannerRequest ? scanReceipt(input.eventId) : null;
-      const labelMode = scannerModeLabels.get(barcode);
-      if (labelMode) {
+      const label = scannerModeLabels.get(barcode);
+      if (label) {
         if (!scannerRequest) return json(400, { error: 'Use the Eyoyo to scan a mode label.' });
-        return await commitScan(receipt, { status: 'mode_changed', mode: labelMode }, { Update: {
+        return await commitScan(receipt, { status: 'mode_changed', ...label }, { Update: {
           TableName: table, Key: scannerModeKey,
-          UpdateExpression: 'SET #mode = :mode',
-          ExpressionAttributeNames: { '#mode': 'mode' },
-          ExpressionAttributeValues: { ':mode': labelMode },
+          UpdateExpression: label.location ? 'SET #mode = :mode, #location = :location' : 'SET #mode = :mode REMOVE #location',
+          ExpressionAttributeNames: { '#mode': 'mode', '#location': 'location' },
+          ExpressionAttributeValues: label.location ? { ':mode': label.mode, ':location': label.location } : { ':mode': label.mode },
         } });
       }
       const productKey = { pk: home, sk: `PRODUCT#${barcode}` };
-      const [initialProduct, mode] = await Promise.all([
-        getItem(productKey), scannerRequest ? currentScannerMode() : input.action,
+      const [product, scanner] = await Promise.all([
+        getItem(productKey), scannerRequest ? currentScannerMode() : { mode: input.action, location: scanLocation(input.location) },
       ]);
-      let product = initialProduct;
       const now = new Date().toISOString();
       const source = scannerRequest ? 'scanner' : input.source || 'scanner';
-      const removing = mode === 'remove';
+      const removing = scanner.mode === 'remove';
+      const location = removing ? undefined : scanner.location;
+      if (!scannerRequest && !removing && input.location != null && !location) return json(400, { error: 'Choose Fridge, Freezer, or Cabinets.' });
       const amount = scannerRequest ? 1 : Math.max(1, Number(input.quantity || 1));
-      if (removing && !product) {
-        return await removePendingScan(barcode, amount, source, now, receipt);
-      }
-      if (!product) {
-        const key = { pk: home, sk: `PENDING#${barcode}` };
-        const update = { TableName: table, Key: key, UpdateExpression: 'SET id = if_not_exists(id, :id), barcode = if_not_exists(barcode, :barcode), firstSeenAt = if_not_exists(firstSeenAt, :now), lastSeenAt = :now, #kind = :kind ADD #count :one, delta :one', ExpressionAttributeNames: { '#kind': 'kind', '#count': 'count' }, ExpressionAttributeValues: { ':id': randomUUID(), ':barcode': barcode, ':now': now, ':kind': 'pending', ':one': 1 } };
-        const operations = [
-          { ConditionCheck: { TableName: table, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } },
-          { Update: update },
-        ];
-        if (receipt) operations.unshift(receipt);
-        try {
-          await db.send(new TransactWriteCommand({ TransactItems: operations }));
-        } catch (error) {
-          if (isDuplicateScan(error, receipt)) return json(200, { status: 'duplicate' });
-          const productIndex = receipt ? 1 : 0;
-          if (error.name !== 'TransactionCanceledException' || error.CancellationReasons?.[productIndex]?.Code !== 'ConditionalCheckFailed') throw error;
-          product = await getItem(productKey);
-          if (!product) throw error;
-        }
-        if (!product) {
-          const pending = await getItem(key);
-          const resolved = pending && await resolvePendingProduct(pending, source);
-          if (resolved) return json(200, resolved);
-          const saved = await getItem(productKey);
-          if (saved) return json(200, { status: 'recorded', product: productRow(saved) });
-          if (!pending) return json(409, { error: 'This pending scan changed. Refresh and try again.' });
-          return json(200, { status: 'needs_product', pending: pendingRow(pending) });
-        }
-      }
-      return await applyStock(product, removing ? -amount : amount, source, now, receipt);
+      if (!Number.isFinite(amount)) return json(400, { error: 'Enter a valid scan quantity.' });
+      const change = removing ? -amount : amount;
+      if (!product) return await applyPendingScan(productKey, barcode, change, source, now, receipt, location);
+      return await applyStock(product, change, source, now, receipt, location);
     }
     if (method === 'POST' && path === '/api/stock') {
       const products = await rows('PRODUCT#');
       const product = products.find(item => item.id === input.productId);
       if (!product) return json(404, { error: 'Product not found.' });
-      return applyStock(product, Math.trunc(Number(input.delta)), 'app', new Date().toISOString());
+      const delta = Math.trunc(Number(input.delta));
+      if (!Number.isFinite(delta)) return json(400, { error: 'Enter a valid quantity.' });
+      return await applyStock(product, delta, 'app', new Date().toISOString(), null, locationName(input.location));
     }
     return json(404, { error: 'Not found.' });
   } catch (error) {
@@ -352,19 +371,32 @@ exports.handler = async event => {
   }
 };
 
-async function applyStock(item, requestedDelta, source, now, receipt = null) {
-  const quantity = Math.max(0, Number(item.quantity || 0) + requestedDelta);
-  const delta = quantity - Number(item.quantity || 0);
-  if (receipt && delta === 0) return commitScan(receipt, { status: 'nothing_to_remove' });
-  const product = { ...productRow(item), quantity, updatedAt: now };
-  const event = { id: randomUUID(), productId: product.id, barcode: product.barcode, productName: product.name, delta, source, at: now };
-  const operations = [{ Update: { TableName: table, Key: { pk: home, sk: item.sk }, UpdateExpression: 'SET quantity = :quantity, updatedAt = :updatedAt', ConditionExpression: 'quantity = :before', ExpressionAttributeValues: { ':quantity': quantity, ':updatedAt': now, ':before': Number(item.quantity || 0) } } }, { Put: { TableName: table, Item: { pk: home, sk: `EVENT#${now}#${event.id}`, kind: 'event', ...event } } }];
-  if (receipt) operations.unshift(receipt);
-  try { await db.send(new TransactWriteCommand({ TransactItems: operations })); }
-  catch (error) {
-    if (isDuplicateScan(error, receipt)) return json(200, { status: 'duplicate' });
-    if (error.name === 'TransactionCanceledException') return json(409, { error: 'Stock changed on another device. Refresh and try again.' });
-    throw error;
+async function applyStock(item, requestedDelta, source, now, receipt, requestedLocation) {
+  const key = { pk: home, sk: item.sk };
+  for (let attempt = 0; attempt < 5 && item; attempt++) {
+    const { delta, location, quantity, stockByLocation } = stockChange(item, requestedDelta, requestedLocation);
+    if (receipt && delta === 0) return commitScan(receipt, { status: 'nothing_to_remove' });
+    const product = { ...productRow(item), quantity, stockByLocation, updatedAt: now };
+    const event = stockEvent(product, location, delta, source, now);
+    const previousRevision = item.revision ? 'revision = :previousRevision' : 'attribute_not_exists(revision)';
+    const previousLocation = item.location === undefined ? 'attribute_not_exists(#location)' : '#location = :savedLocation';
+    const update = { Update: {
+      TableName: table, Key: key,
+      UpdateExpression: 'SET quantity = :quantity, stockByLocation = :stock, updatedAt = :updatedAt, revision = :revision',
+      ConditionExpression: `attribute_exists(pk) AND ${previousRevision} AND ${previousLocation}`,
+      ExpressionAttributeNames: { '#location': 'location' },
+      ExpressionAttributeValues: {
+        ':quantity': quantity, ':stock': stockByLocation, ':updatedAt': now, ':revision': randomUUID(),
+        ...(item.revision ? { ':previousRevision': item.revision } : {}),
+        ...(item.location === undefined ? {} : { ':savedLocation': item.location }),
+      },
+    } };
+    try {
+      return await commitScan(receipt, { product, event, status: 'recorded' }, update, writeEvent(event));
+    } catch (error) {
+      if (!canRetryTransaction(error)) throw error;
+      item = await getItem(key);
+    }
   }
-  return json(200, { product, event, status: 'recorded' });
+  return json(409, { error: 'Stock changed on another device. Refresh and try again.' });
 }

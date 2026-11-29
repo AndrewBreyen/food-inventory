@@ -77,6 +77,8 @@ AWS usage can incur charges. DynamoDB uses provisioned capacity within the servi
 
 Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint already accepts a barcode and add/remove action, but hosted requests require Cognito authorization.
 
+For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets**, then scan the batch with the barcode field or camera. The destination stays selected until changed. **Saved location** uses the product's default location. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
+
 The hosted API also accepts one-item adds from Home Assistant at
 `POST /api/integrations/home-assistant/scans`. Set the stack's
 `ScannerTokenSha256` to the lowercase SHA-256 digest of a 32-byte random
@@ -93,4 +95,14 @@ The hosted scanner looks up the barcode in [Open Food Facts](https://world.openf
 
 ### Eyoyo mode labels
 
-The Eyoyo starts in Add mode. Scan the Code 128 label `PANTRY-MODE-ADD` or `PANTRY-MODE-REMOVE` to switch what subsequent product scans do. The selected mode stays in effect until the other label is scanned, including after a scanner or Home Assistant restart. Scan the Add label when you finish removing items. Remove mode also cancels one unit from a matching pending barcode and clears the entry when the last unit is removed. If the barcode has no stock or pending units, Remove leaves the inventory as it is.
+The Eyoyo starts in **Add to saved location** mode. Scan one of these Code 128 labels before scanning a batch. The mode and destination stay selected until another label is scanned, including after restarting the scanner or Home Assistant. Forward the scanner events in order by using queued mode in the Home Assistant automation.
+
+| Code 128 label | What the next product scans do |
+| --- | --- |
+| `PANTRY-MODE-FRIDGE` | Add to Fridge |
+| `PANTRY-MODE-FREEZER` | Add to Freezer |
+| `PANTRY-MODE-CABINETS` | Add to Cabinets |
+| `PANTRY-MODE-ADD` | Add to each product's saved location |
+| `PANTRY-MODE-REMOVE` | Remove one unit |
+
+Remove mode also cancels one unit from a matching pending barcode and clears the entry when the last unit is removed. To remove from a specific location, use the corresponding row in the inventory.

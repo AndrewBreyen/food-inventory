@@ -4,3 +4,72 @@
 @media(max-width:680px){.sidebar{display:none}.main{margin:0}.topbar{height:58px;justify-content:space-between;padding:0 18px}.mobile-brand{display:flex;align-items:center;gap:7px;font:800 17px Manrope;letter-spacing:-.7px}.mobile-brand .brand-mark{width:25px;height:25px;border-radius:8px;font-size:14px}.date-label{display:none}.topbar-right{gap:0}.content{padding:27px 17px 20px}.welcome-row{margin-bottom:18px}.welcome-row h1{font-size:27px}.subtitle{font-size:12px;max-width:250px;line-height:1.5}.welcome-art{font-size:22px;padding:0}.welcome-art span:nth-child(2){font-size:31px}.scan-panel{padding:15px}.scan-copy h2{font-size:14px}.scan-copy p{font-size:10px}.scan-actions{position:static;margin:15px 0 0;justify-content:space-between}.scan-form{margin-top:11px}.button-dark{font-size:10px;padding:10px}.scan-hint{font-size:9px}.stats-grid{grid-template-columns:1fr 1fr;gap:9px;margin:16px 0 27px}.stat-card{min-height:102px;padding:12px}.stat-card>strong{font-size:23px}.stat-top>span:first-child{font-size:8px}.tip-card{grid-column:auto;display:none}.section-head h2{font-size:19px}.section-head>.button{padding:10px;font-size:10px}.toolbar{align-items:stretch}.filter-wrap{padding:0 7px;gap:4px}.filter-wrap span{display:none}.filter-wrap select{max-width:112px;font-size:10px}.search-wrap input{font-size:10px}.list-heading{display:none}.product-row{grid-template-columns:minmax(0,1fr) auto;row-gap:9px;padding:12px;min-height:0}.food-cell{grid-column:1}.location-cell{display:none}.quantity-cell{grid-column:1;grid-row:2;margin-left:49px}.row-actions{grid-column:2;grid-row:1/3;align-items:center}.food-emoji{width:38px;height:38px}.food-cell strong{font-size:11px}.food-cell small{max-width:210px}.low-badge{font-size:7px}.pending-box{padding:11px}.pending-list{display:grid}.pending-list button{justify-content:space-between}.compact-head h2{font-size:17px}.recent-section{margin-top:26px}.dialog{padding:20px}.camera-dialog video{height:230px}.scan-frame{top:47%;height:76px}}
 /* Cloud sign-in is only shown when Cognito settings are supplied at build time. */
 .auth-screen{min-height:100vh;display:grid;place-items:center;padding:24px;background:#f6f5f0}.auth-card{width:min(100%,420px);display:grid;gap:16px;padding:36px;background:#fff;border:1px solid #e8e5dc;border-radius:20px;box-shadow:0 16px 55px #242b1c12}.auth-card h1{margin:8px 0 0;font-size:32px}.auth-card>p{margin:0 0 8px;color:#77796f}.auth-card label{display:grid;gap:7px;font-weight:600}.auth-card input{width:100%;padding:12px;border:1px solid #deddd5;border-radius:9px;font:inherit}.auth-card .button{justify-content:center}.auth-loading{min-height:100vh;display:grid;place-items:center;color:#77796f}.signout-button{border:0;background:none;color:#77796f;text-align:left;padding:10px 0;cursor:pointer;font:inherit}
+
+.scan-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 18px;
+}
+
+.scan-header .scan-actions {
+  position: static;
+  margin: 0;
+}
+
+.scan-destination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 12px;
+  margin-top: 16px;
+  color: #59665d;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.scan-destination > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scan-destination button {
+  min-height: 34px;
+  padding: 5px 11px;
+  border: 1px solid #dce5da;
+  border-radius: 8px;
+  background: #fff;
+  color: #536357;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.scan-destination button[aria-pressed="true"] {
+  border-color: #79a085;
+  background: #eaf3eb;
+  color: #29573e;
+}
+
+.scan-destination + .scan-form {
+  margin-top: 11px;
+}
+
+.camera-error {
+  color: #9b4c3d;
+  text-align: center;
+  font-size: 12px;
+}
+
+@media (max-width: 680px) {
+  .scan-header .scan-actions { width: 100%; }
+  .scan-destination button { min-height: 40px; }
+  .toolbar { flex-wrap: wrap; }
+  .toolbar .search-wrap { flex: 1 0 100%; }
+  .toolbar .filter-wrap { flex: 1; }
+  .toolbar .filter-wrap select { width: 100%; max-width: none; }
+  .location-cell { display: block; grid-column: 1; grid-row: 2; margin-left: 49px; }
+  .quantity-cell { grid-row: 3; }
+  .row-actions { grid-row: 1 / 4; }
+}

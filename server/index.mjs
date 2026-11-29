@@ -5,6 +5,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import foodFacts from './open-food-facts.cjs';
+import { initialStock, locationName, pendingChange, scanLocation, stockChange } from '../src/locations.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dataDir = join(root, 'data');
@@ -47,6 +48,16 @@ async function body(req) {
 }
 function normalizeCode(code) { return String(code || '').replace(/\s/g, ''); }
 
+function applyStock(state, product, requestedDelta, source, requestedLocation) {
+  const { delta, location, quantity, stockByLocation } = stockChange(product, requestedDelta, requestedLocation);
+  product.quantity = quantity;
+  product.stockByLocation = stockByLocation;
+  product.updatedAt = new Date().toISOString();
+  const event = { id: randomUUID(), productId: product.id, barcode: product.barcode, productName: product.name, delta, location, source, at: product.updatedAt };
+  state.events.unshift(event);
+  return { product, event, status: 'recorded' };
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   try {
@@ -65,6 +76,8 @@ const server = createServer(async (req, res) => {
       const input = await body(req);
       const barcode = normalizeCode(input.barcode);
       if (!input.name?.trim()) return json(res, 400, { error: 'Product name is required.' });
+      const requestedQuantity = Math.max(0, Number(input.quantity || 0));
+      if (!Number.isFinite(requestedQuantity)) return json(res, 400, { error: 'Enter a valid quantity.' });
       const product = await updateState(state => {
         const existing = barcode && state.products.find(item => item.barcode === barcode);
         if (existing) {
@@ -76,15 +89,18 @@ const server = createServer(async (req, res) => {
           existing.updatedAt = new Date().toISOString();
           return existing;
         }
+        const pending = state.pendingScans.find(scan => scan.barcode === barcode);
+        const stock = initialStock(pending, input.location || 'Pantry', requestedQuantity, input.pendingDelta);
         const created = {
           id: randomUUID(), barcode,
           name: input.name.trim(), brand: (input.brand || '').trim(),
-          category: input.category || 'Other', location: input.location || 'Pantry',
-          unit: input.unit || 'item', quantity: Math.max(0, Number(input.quantity || 0)),
+          category: input.category || 'Other', unit: input.unit || 'item', ...stock,
           createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
         };
         state.products.unshift(created);
-        if (created.quantity > 0) state.events.unshift({ id: randomUUID(), productId: created.id, barcode, productName: created.name, delta: created.quantity, source: 'setup', at: created.createdAt });
+        for (const [location, delta] of Object.entries(created.stockByLocation)) {
+          if (delta > 0) state.events.unshift({ id: randomUUID(), productId: created.id, barcode, productName: created.name, delta, location, source: 'setup', at: created.createdAt });
+        }
         state.pendingScans = state.pendingScans.filter(scan => scan.barcode !== barcode);
         return created;
       });
@@ -95,19 +111,23 @@ const server = createServer(async (req, res) => {
       const input = await body(req);
       const barcode = normalizeCode(input.barcode);
       if (!barcode) return json(res, 400, { error: 'Barcode is required.' });
+      const removing = input.action === 'remove';
+      const location = removing ? undefined : scanLocation(input.location);
+      if (!removing && input.location != null && !location) return json(res, 400, { error: 'Choose Fridge, Freezer, or Cabinets.' });
+      const amount = Math.max(1, Number(input.quantity || 1));
+      if (!Number.isFinite(amount)) return json(res, 400, { error: 'Enter a valid scan quantity.' });
       const result = await updateState(state => {
         const product = state.products.find(item => item.barcode === barcode);
         if (!product) {
           let pending = state.pendingScans.find(scan => scan.barcode === barcode);
-          if (input.action === 'remove') {
+          if (removing) {
             if (!pending) return { status: 'nothing_to_remove' };
-            const remaining = Math.max(0, (pending.delta ?? pending.count) - 1);
+            const next = pendingChange(pending, -1);
+            const remaining = next.delta;
             if (remaining === 0) {
               state.pendingScans = state.pendingScans.filter(scan => scan.id !== pending.id);
             } else {
-              pending.count = Math.max(remaining, pending.count - 1);
-              pending.delta = remaining;
-              pending.lastSeenAt = new Date().toISOString();
+              Object.assign(pending, next, { lastSeenAt: new Date().toISOString() });
             }
             return { status: 'pending_removed', remaining };
           }
@@ -115,36 +135,23 @@ const server = createServer(async (req, res) => {
             pending = { id: randomUUID(), barcode, count: 0, delta: 0, firstSeenAt: new Date().toISOString(), lastSeenAt: new Date().toISOString() };
             state.pendingScans.unshift(pending);
           }
-          pending.delta = (pending.delta ?? pending.count) + 1;
-          pending.count += 1;
-          pending.lastSeenAt = new Date().toISOString();
+          Object.assign(pending, pendingChange(pending, 1, location), { lastSeenAt: new Date().toISOString() });
           return { status: 'needs_product', pending };
         }
-        const delta = input.action === 'remove' ? -Math.max(1, Number(input.quantity || 1)) : Math.max(1, Number(input.quantity || 1));
-        const before = product.quantity;
-        product.quantity = Math.max(0, before + delta);
-        const appliedDelta = product.quantity - before;
-        product.updatedAt = new Date().toISOString();
-        const event = { id: randomUUID(), productId: product.id, barcode, productName: product.name, delta: appliedDelta, source: input.source || 'scanner', at: product.updatedAt };
-        state.events.unshift(event);
-        return { status: 'recorded', product, event };
+        return applyStock(state, product, removing ? -amount : amount, input.source || 'scanner', location);
       });
       return json(res, 200, result);
     }
 
     if (url.pathname === '/api/stock' && req.method === 'POST') {
       const input = await body(req);
+      const requested = Math.trunc(Number(input.delta));
+      if (!Number.isFinite(requested)) return json(res, 400, { error: 'Enter a valid quantity.' });
       const result = await updateState(state => {
         const product = state.products.find(item => item.id === input.productId);
         if (!product) return null;
-        const requested = Math.trunc(Number(input.delta));
-        const before = product.quantity;
-        product.quantity = Math.max(0, before + requested);
-        const applied = product.quantity - before;
-        product.updatedAt = new Date().toISOString();
-        const event = { id: randomUUID(), productId: product.id, barcode: product.barcode, productName: product.name, delta: applied, source: 'app', at: product.updatedAt };
-        state.events.unshift(event);
-        return { product, event };
+        const { product: saved, event } = applyStock(state, product, requested, 'app', locationName(input.location));
+        return { product: saved, event };
       });
       if (!result) return json(res, 404, { error: 'Product not found.' });
       return json(res, 200, result);
