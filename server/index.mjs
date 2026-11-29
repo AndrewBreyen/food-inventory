@@ -87,11 +87,20 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/api/products' && req.method === 'POST') {
       const input = await body(req);
       const barcode = normalizeCode(input.barcode);
+      const { expirationRequestId, expirationDate } = input;
+      const fromExpiration = expirationRequestId !== undefined;
       if (!input.name?.trim()) return json(res, 400, { error: 'Product name is required.' });
+      if (fromExpiration && (!barcode || typeof expirationRequestId !== 'string' || !expirationRequestId)) {
+        return json(res, 400, { error: 'An expiration scan is required.' });
+      }
+      if (fromExpiration && !validExpirationDate(expirationDate)) return json(res, 400, { error: 'Enter a valid expiration date.' });
       const requestedQuantity = Math.max(0, Number(input.quantity || 0));
       if (!Number.isFinite(requestedQuantity)) return json(res, 400, { error: 'Enter a valid quantity.' });
       const product = await updateState(state => {
         const existing = barcode && state.products.find(item => item.barcode === barcode);
+        if (fromExpiration && (existing || !state.expirationRequests.some(item => item.barcode === barcode && item.id === expirationRequestId))) {
+          return null;
+        }
         if (existing) {
           existing.name = input.name.trim();
           existing.brand = (input.brand || '').trim();
@@ -102,21 +111,25 @@ const server = createServer(async (req, res) => {
           return existing;
         }
         const pending = state.pendingScans.find(scan => scan.barcode === barcode);
-        const stock = initialStock(pending, input.location || 'Pantry', requestedQuantity, input.pendingDelta);
+        const startingQuantity = fromExpiration && input.pendingDelta === undefined
+          ? Math.max(requestedQuantity, pending?.delta ?? pending?.count ?? 0) : requestedQuantity;
+        const stock = initialStock(pending, input.location || 'Pantry', startingQuantity, input.pendingDelta);
         const created = {
           id: randomUUID(), barcode,
           name: input.name.trim(), brand: (input.brand || '').trim(),
           category: input.category || 'Other', unit: input.unit || 'item', ...stock,
           createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+          ...(fromExpiration && { expirationDate }),
         };
         state.products.unshift(created);
         for (const [location, delta] of Object.entries(created.stockByLocation)) {
           if (delta > 0) state.events.unshift({ id: randomUUID(), productId: created.id, barcode, productName: created.name, delta, location, source: 'setup', at: created.createdAt });
         }
         state.pendingScans = state.pendingScans.filter(scan => scan.barcode !== barcode);
+        if (fromExpiration) state.expirationRequests = state.expirationRequests.filter(scan => scan.id !== expirationRequestId);
         return created;
       });
-      return json(res, 201, { product });
+      return product ? json(res, 201, { product }) : json(res, 409, { error: 'The scan was already handled or the product is in inventory. Scan it again if needed.' });
     }
 
     if (url.pathname === '/api/scans' && req.method === 'POST') {

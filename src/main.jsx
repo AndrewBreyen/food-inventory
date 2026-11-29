@@ -7,7 +7,7 @@ import { Hub, sessionStorage } from 'aws-amplify/utils';
 import './styles.css';
 import { scanLocations, stockLocations, totalStock } from './locations.js';
 import { auditFeedLimit, auditScanLifetimeMs, legacyAuditId, scanModes, testScanBarcode } from './scan-commands.js';
-import { expirationQueueOrder } from './expiration.js';
+import { expirationQueueOrder, formatExpirationEntry, parseExpirationEntry } from './expiration.js';
 
 let cloudAuth = false;
 let apiBaseUrl = '';
@@ -34,7 +34,15 @@ function Brand({ mobile = false }) {
   </div>;
 }
 
-function ProductDialog({ onClose, onSave, initialBarcode = '', pendingCount = 0, pendingDelta, pendingStock, initialDetails, lookUpOnOpen }) {
+function ExpirationDateField({ value, onChange, autoFocus }) {
+  return <label>Expiration date
+    <input type="text" inputMode="numeric" autoComplete="off" required autoFocus={autoFocus} placeholder="MM/DD/YY"
+      value={value} onChange={event => onChange(event.target.value)} />
+    <small className="lookup-note">MM/DD/YY or six digits</small>
+  </label>;
+}
+
+function ProductDialog({ onClose, onSave, initialBarcode = '', initialLocation = 'Pantry', pendingCount = 0, pendingDelta, pendingStock, initialDetails, lookUpOnOpen, expirationRequest }) {
   const startingQuantity = pendingDelta === undefined ? Math.max(1, pendingCount) : Math.max(0, pendingDelta);
   const assigned = totalStock(pendingStock || {});
   const [form, setForm] = useState({
@@ -42,12 +50,15 @@ function ProductDialog({ onClose, onSave, initialBarcode = '', pendingCount = 0,
     name: initialDetails?.name || '',
     brand: initialDetails?.brand || '',
     category: initialDetails?.category || 'Pantry',
-    location: 'Pantry',
+    location: initialLocation,
     quantity: startingQuantity,
     unit: 'item',
   });
   const [source, setSource] = useState(initialDetails);
   const [lookup, setLookup] = useState('');
+  const [date, setDate] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
   const set = (key, value) => setForm(old => ({ ...old, [key]: value }));
   useEffect(() => {
     if (!lookUpOnOpen || !initialBarcode || initialDetails) return;
@@ -79,14 +90,27 @@ function ProductDialog({ onClose, onSave, initialBarcode = '', pendingCount = 0,
       setLookup('');
     } catch { setLookup('Lookup unavailable. You can still enter the details manually.'); }
   }
-  return <div className="scrim" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-    <form className="dialog" onSubmit={e => {
-      e.preventDefault();
-      onSave(form.barcode === initialBarcode && pendingCount > 0 ? { ...form, pendingDelta: pendingDelta ?? pendingCount } : form);
-    }}>
-      <div className="dialog-top"><div><span className="eyebrow">YOUR INVENTORY</span><h2>Add a food</h2></div><button type="button" className="close-btn" onClick={onClose} aria-label="Close">×</button></div>
-      <p className="muted">Save it once, then every scan can update its quantity.</p>
-      <label>Barcode <div className="lookup-row"><input value={form.barcode} onChange={e => set('barcode', e.target.value)} placeholder="Scan or enter a barcode" /><button className="button button-light" type="button" onClick={findProduct}>Look up</button></div></label>
+  async function submit(event) {
+    event.preventDefault();
+    if (saving) return;
+    setSaveError('');
+    const details = { ...form };
+    if (form.barcode === initialBarcode && pendingCount > 0) details.pendingDelta = pendingDelta ?? pendingCount;
+    if (expirationRequest) {
+      details.expirationDate = parseExpirationEntry(date);
+      if (!details.expirationDate) return setSaveError('Enter a valid expiration date in MM/DD/YY format.');
+      details.expirationRequestId = expirationRequest.id;
+    }
+    setSaving(true);
+    try { await onSave(details); }
+    catch (err) { setSaveError(err.message); }
+    finally { setSaving(false); }
+  }
+  return <div className="scrim" onMouseDown={e => !saving && e.target === e.currentTarget && onClose()}>
+    <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="product-heading" onSubmit={submit}>
+      <div className="dialog-top"><div><span className="eyebrow">YOUR INVENTORY</span><h2 id="product-heading">Add a food</h2></div><button type="button" className="close-btn" onClick={onClose} disabled={saving} aria-label="Close">×</button></div>
+      <p className="muted">{expirationRequest ? 'Add the scanned product and its expiration date.' : 'Save it once, then every scan can update its quantity.'}</p>
+      <label>Barcode <div className="lookup-row"><input value={form.barcode} readOnly={Boolean(expirationRequest)} onChange={e => set('barcode', e.target.value)} placeholder="Scan or enter a barcode" /><button className="button button-light" type="button" onClick={findProduct}>Look up</button></div></label>
       {lookup && <div className="lookup-note">{lookup}</div>}
       {source && source.code.replace(/^0+/, '') === form.barcode.trim().replace(/^0+/, '') &&
         <div className="lookup-note">Details from <a href={`https://world.openfoodfacts.org/product/${source.code}`} target="_blank" rel="noreferrer">Open Food Facts</a>. Review before saving.</div>}
@@ -94,8 +118,13 @@ function ProductDialog({ onClose, onSave, initialBarcode = '', pendingCount = 0,
       <div className="form-grid"><label>Brand<input value={form.brand} onChange={e => set('brand', e.target.value)} placeholder="Optional" /></label><label>Category<select value={form.category} onChange={e => set('category', e.target.value)}>{categories.map(c => <option key={c}>{c}</option>)}</select></label></div>
       <div className="form-grid"><label>Starting amount<input type="number" min="0" step="1" value={form.quantity} readOnly={assigned > 0} onChange={e => set('quantity', e.target.value)} /></label><label>Unit<input value={form.unit} onChange={e => set('unit', e.target.value)} placeholder="item, bag, jar…" /></label></div>
       {assigned > 0 && <p className="lookup-note">Scanned to {stockSummary(pendingStock)}</p>}
-      {(assigned === 0 || assigned < startingQuantity) && <label>{assigned ? 'Store unassigned scans in' : 'Stored in'}<input value={form.location} onChange={e => set('location', e.target.value)} /></label>}
-      <div className="dialog-actions"><button type="button" className="button button-light" onClick={onClose}>Cancel</button><button className="button button-primary" type="submit">Save food</button></div>
+      {(assigned === 0 || assigned < startingQuantity) && <label>{assigned ? 'Store unassigned scans in' : 'Stored in'}<input value={form.location} required={Boolean(expirationRequest)} list={expirationRequest ? 'expiration-storage' : undefined} onChange={e => set('location', e.target.value)} /></label>}
+      {expirationRequest && <>
+        <datalist id="expiration-storage">{scanLocations.map(location => <option value={location} key={location} />)}</datalist>
+        <ExpirationDateField value={date} onChange={setDate} />
+      </>}
+      {saveError && <p className="error-banner" role="alert">{saveError}</p>}
+      <div className="dialog-actions"><button type="button" className="button button-light" disabled={saving} onClick={onClose}>Cancel</button><button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save food'}</button></div>
     </form>
   </div>;
 }
@@ -357,8 +386,8 @@ function CameraDialog({ onClose, onScan, location, audit, expiration, error }) {
   </div>;
 }
 
-function ExpirationDialog({ request, onResolve }) {
-  const [date, setDate] = useState(request.expirationDate || '');
+function ExpirationDialog({ request, onResolve, onAdd }) {
+  const [date, setDate] = useState(() => formatExpirationEntry(request.expirationDate));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   async function resolve(expirationDate) {
@@ -374,13 +403,20 @@ function ExpirationDialog({ request, onResolve }) {
     <section className="dialog" role="dialog" aria-modal="true" aria-labelledby="expiration-heading">
       <h2 id="expiration-heading">{found ? request.expirationDate ? 'Edit expiration date' : 'Add expiration date' : 'Product not in inventory'}</h2>
       {found ? <p className="expiration-product"><strong>{request.productName}</strong><code>{request.barcode}</code></p>
-        : <p className="expiration-product">Add barcode <code>{request.barcode}</code> to inventory before setting a date.</p>}
-      <form onSubmit={event => { event.preventDefault(); if (found) resolve(date); }}>
-        {found && <label>Expiration date<input type="date" required min="0001-01-01" max="9999-12-31" autoFocus value={date} onChange={event => setDate(event.target.value)} /></label>}
+        : <p className="expiration-product">Barcode <code>{request.barcode}</code> can be added with its expiration date.</p>}
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (!found) return;
+        const expirationDate = parseExpirationEntry(date);
+        if (!expirationDate) return setError('Enter a valid expiration date in MM/DD/YY format.');
+        resolve(expirationDate);
+      }}>
+        {found && <ExpirationDateField value={date} onChange={setDate} autoFocus />}
         {error && <p className="error-banner" role="alert">{error}</p>}
         <div className="dialog-actions">
           <button type="button" className="button button-light" disabled={saving} onClick={() => resolve()}>{found ? 'Skip' : 'Dismiss'}</button>
           {found && <button type="submit" className="button button-primary" disabled={saving}>{saving ? 'Saving…' : 'Save date'}</button>}
+          {!found && <button type="button" className="button button-primary" autoFocus disabled={saving} onClick={() => onAdd(request)}>Add product</button>}
         </div>
       </form>
     </section>
@@ -633,8 +669,24 @@ function App({ signedInEmail, onSignOut }) {
     catch (e) { setError(e.message); }
   }
   async function saveProduct(form) {
-    try { await api('/api/products', { method: 'POST', body: JSON.stringify(form) }); await refresh(); setDialog(null); setToast(`${form.name} saved`); }
-    catch (e) { setError(e.message); }
+    await api('/api/products', { method: 'POST', body: JSON.stringify(form) });
+    if (form.expirationRequestId) forgetExpirationRequest(form.expirationRequestId);
+    setDialog(null);
+    setToast(`${form.name} saved`);
+    await refresh().catch(err => setError(err.message));
+  }
+  function addExpirationProduct(request) {
+    const pending = data.pendingScans.find(item => item.barcode === request.barcode);
+    setDialog({
+      type: 'product', barcode: request.barcode, expirationRequest: request,
+      initialLocation: rememberedLocation || '', pendingCount: pending?.count, pendingDelta: pending?.delta,
+      pendingStock: pending?.stockByLocation, details: pending?.productDetails,
+      lookUpOnOpen: !pending?.lookupAfter || pending.lookupAfter <= Date.now(),
+    });
+  }
+  function forgetExpirationRequest(id) {
+    expirationQueueRevision.current += 1;
+    setExpirationRequests(current => current.filter(item => item.id !== id));
   }
   async function resolveExpiration(request, expirationDate) {
     await api('/api/scans', {
@@ -644,8 +696,7 @@ function App({ signedInEmail, onSignOut }) {
         barcode: request.barcode, requestId: request.id, expirationDate,
       }),
     });
-    expirationQueueRevision.current += 1;
-    setExpirationRequests(current => current.filter(item => item.id !== request.id));
+    forgetExpirationRequest(request.id);
     if (expirationDate) {
       setData(current => ({ ...current, products: current.products.map(
         product => product.barcode === request.barcode ? { ...product, expirationDate } : product,
@@ -781,9 +832,9 @@ function App({ signedInEmail, onSignOut }) {
         <footer>Made for the everyday rhythm of a home kitchen <span>✳</span></footer>
       </div>
     </main>
-    {dialog?.type === 'product' && <ProductDialog key={dialog.barcode} initialBarcode={dialog.barcode} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} onClose={() => setDialog(null)} onSave={saveProduct}/>}
+    {dialog?.type === 'product' && <ProductDialog key={dialog.barcode} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => setDialog(null)} onSave={saveProduct}/>}
     {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} expiration={settingExpiration} error={error}/>}
-    {!dialog && settingExpiration && expirationRequests.length > 0 && <ExpirationDialog key={expirationRequests[0].id} request={expirationRequests[0]} onResolve={resolveExpiration} />}
+    {!dialog && settingExpiration && expirationRequests.length > 0 && <ExpirationDialog key={expirationRequests[0].id} request={expirationRequests[0]} onResolve={resolveExpiration} onAdd={addExpirationProduct} />}
     {toast && <div className="toast" role="status"><span aria-hidden="true">✓</span>{toast}</div>}
   </div>;
 }
