@@ -233,3 +233,12 @@
   .row-actions { grid-row: 1 / 4; }
   .scanner-popup { top: 68px; right: 16px; }
 }
+
+.topbar {
+  height: calc(70px + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@media (max-width: 680px) {
+  .topbar { height: calc(58px + env(safe-area-inset-top, 0px)); }
+}
