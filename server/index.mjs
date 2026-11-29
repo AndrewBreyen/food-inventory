@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import foodFacts from './open-food-facts.cjs';
 import { initialStock, locationName, pendingChange, scanLocation, stockChange } from '../src/locations.js';
-import { auditFeedLimit, auditScanLifetimeMs, auditScanResult, testScanBarcode, testScanResult } from '../src/scan-commands.js';
+import { auditFeedLimit, auditScanLifetimeMs, auditScanResult, legacyAuditId, testScanBarcode, testScanResult } from '../src/scan-commands.js';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dataDir = join(root, 'data');
@@ -16,7 +16,7 @@ const port = Number(process.env.PORT || 4179);
 const host = process.env.HOST || '127.0.0.1';
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
-const emptyState = () => ({ products: [], events: [], pendingScans: [], auditMisses: [], auditScans: [] });
+const emptyState = () => ({ products: [], events: [], pendingScans: [], auditId: legacyAuditId, auditMisses: [], auditScans: [] });
 await mkdir(dataDir, { recursive: true });
 if (!existsSync(dataFile)) await writeFile(dataFile, JSON.stringify(emptyState(), null, 2));
 
@@ -67,7 +67,7 @@ const server = createServer(async (req, res) => {
       const state = await loadState();
       if (url.searchParams.get('auditFeed') === '1') {
         const cutoff = Date.now() - auditScanLifetimeMs;
-        return json(res, 200, { auditScans: state.auditScans.filter(scan => Date.parse(scan.at) > cutoff) });
+        return json(res, 200, { auditId: state.auditId, auditScans: state.auditScans.filter(scan => Date.parse(scan.at) > cutoff) });
       }
       return json(res, 200, state);
     }
@@ -117,11 +117,22 @@ const server = createServer(async (req, res) => {
 
     if (url.pathname === '/api/scans' && req.method === 'POST') {
       const input = await body(req);
+      if (input.action === 'stop_audit') {
+        const stopped = await updateState(state => {
+          if (input.auditId !== state.auditId) return null;
+          state.auditId = randomUUID();
+          state.auditMisses = [];
+          state.auditScans = [];
+          return { status: 'audit_stopped', mode: 'add', auditId: state.auditId, auditMisses: [], auditScans: [] };
+        });
+        return stopped ? json(res, 200, stopped) : json(res, 409, { error: 'This audit has already ended.' });
+      }
       const barcode = normalizeCode(input.barcode);
       if (!barcode) return json(res, 400, { error: 'Barcode is required.' });
       if (barcode === testScanBarcode) return json(res, 200, testScanResult);
       if (input.action === 'audit') {
         const result = await updateState(state => {
+          if (input.auditId != null && input.auditId !== state.auditId) return null;
           const product = state.products.find(item => item.barcode === barcode);
           const at = new Date().toISOString();
           const checked = auditScanResult(randomUUID(), at, barcode, product);
@@ -133,7 +144,7 @@ const server = createServer(async (req, res) => {
           }
           return checked;
         });
-        return json(res, 200, result);
+        return result ? json(res, 200, result) : json(res, 409, { error: 'This audit has already ended.' });
       }
       const removing = input.action === 'remove';
       const location = removing ? undefined : scanLocation(input.location);

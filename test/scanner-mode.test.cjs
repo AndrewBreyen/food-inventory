@@ -1,10 +1,10 @@
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const { test } = require('node:test');
-const { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand } = require('@aws-sdk/lib-dynamodb');
+const { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
 const { handler } = require('../server/aws-handler.cjs');
 
-test('Eyoyo Audit and Test report results, then Add resumes the previous destination', async t => {
+test('stopping Audit clears the Eyoyo feed and resumes the previous destination', async t => {
   const token = 'a'.repeat(64);
   const previousDigest = process.env.SCANNER_TOKEN_SHA256;
   process.env.SCANNER_TOKEN_SHA256 = createHash('sha256').update(token).digest('hex');
@@ -24,9 +24,16 @@ test('Eyoyo Audit and Test report results, then Add resumes the previous destina
       return { Item: sk === 'SETTINGS#SCANNER' ? settings : sk === product.sk ? product : undefined };
     }
     if (command instanceof QueryCommand) {
-      assert.equal(command.input.ExpressionAttributeValues[':prefix'], 'AUDITSCAN#');
+      const prefix = command.input.ExpressionAttributeValues[':prefix'];
       assert.equal(command.input.ScanIndexForward, false);
-      return { Items: [...auditEntries].reverse() };
+      return { Items: auditEntries.filter(entry => entry.sk.startsWith(prefix)).reverse() };
+    }
+    if (command instanceof UpdateCommand) {
+      const values = command.input.ExpressionAttributeValues;
+      assert.equal(settings.mode, 'audit');
+      assert.match(command.input.ConditionExpression, /attribute_not_exists\(auditId\)/);
+      settings = { ...settings, mode: values[':add'], auditId: values[':next'] };
+      return { Attributes: settings };
     }
     assert(command instanceof TransactWriteCommand);
     for (const { Update: update, Put: put } of command.input.TransactItems) {
@@ -66,9 +73,9 @@ test('Eyoyo Audit and Test report results, then Add resumes the previous destina
 
   const remove = await scan('PANTRY-MODE-REMOVE');
   assert.equal(remove.statusCode, 200);
-  assert.deepEqual(JSON.parse(remove.body), { status: 'mode_changed', mode: 'remove', location: 'Fridge' });
+  assert.deepEqual(JSON.parse(remove.body), { status: 'mode_changed', mode: 'remove', location: 'Fridge', auditId: 'legacy' });
   assert.deepEqual(JSON.parse((await scan('PANTRY-MODE-AUDIT')).body), {
-    status: 'mode_changed', mode: 'audit', location: 'Fridge',
+    status: 'mode_changed', mode: 'audit', location: 'Fridge', auditId: 'legacy',
   });
   const { auditScan: found, ...matched } = JSON.parse((await scan(product.barcode)).body);
   assert.deepEqual(matched, {
@@ -84,17 +91,23 @@ test('Eyoyo Audit and Test report results, then Add resumes the previous destina
   assert.deepEqual(JSON.parse((await scan('PANTRY-TEST-SCAN')).body), { status: 'test_scan', message: 'Scan successful' });
   assert.equal(auditUpdate, 'AUDIT#000200');
   assert.equal(stockUpdate, undefined);
-  const feed = await handler({
+  const readFeed = () => handler({
     rawPath: '/api/state',
     queryStringParameters: { auditFeed: '1' },
     requestContext: { http: { method: 'GET' } },
   });
+  const feed = await readFeed();
   assert.equal(feed.statusCode, 200);
   assert.deepEqual(JSON.parse(feed.body).auditScans, [missing, found]);
 
-  const resume = await scan('PANTRY-MODE-ADD');
-  assert.equal(resume.statusCode, 200);
-  assert.deepEqual(JSON.parse(resume.body), { status: 'mode_changed', mode: 'add', location: 'Fridge' });
+  const stop = await post('/api/scans', { action: 'stop_audit', auditId: 'legacy' });
+  assert.equal(stop.statusCode, 200);
+  const stopped = JSON.parse(stop.body);
+  assert.deepEqual(stopped, {
+    status: 'audit_stopped', mode: 'add', location: 'Fridge', auditId: settings.auditId, auditScans: [], auditMisses: [],
+  });
+  assert.notEqual(stopped.auditId, 'legacy');
+  assert.deepEqual(JSON.parse((await readFeed()).body), { auditId: stopped.auditId, auditScans: [] });
 
   const item = await scan(product.barcode);
   assert.equal(item.statusCode, 200);

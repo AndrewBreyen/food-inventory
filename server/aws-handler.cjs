@@ -5,7 +5,7 @@ const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
 const { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
 const { canLookUpBarcode, lookUpBarcode } = require('./open-food-facts.cjs');
 const { initialStock, locationName, pendingChange, scanLocation, scanLocations, stockChange } = require('../src/locations.js');
-const { auditFeedLimit, auditScanLifetimeMs, auditScanResult, testScanBarcode, testScanResult } = require('../src/scan-commands.js');
+const { auditFeedLimit, auditScanLifetimeMs, auditScanResult, legacyAuditId, testScanBarcode, testScanResult } = require('../src/scan-commands.js');
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const table = process.env.TABLE_NAME;
@@ -85,12 +85,16 @@ async function rows(prefix) {
 const productRow = item => { const { pk, sk, kind, revision, ...product } = item; return product; };
 const eventRow = item => { const { pk, sk, kind, ...event } = item; return event; };
 const pendingRow = item => { const { pk, sk, kind, revision, ...pending } = item; return pending; };
-const getItem = async key => (await db.send(new GetCommand({ TableName: table, Key: key, ConsistentRead: true }))).Item;
+const getItem = async (key, consistentRead = true) => (await db.send(new GetCommand({ TableName: table, Key: key, ConsistentRead: consistentRead }))).Item;
 
-async function currentScannerMode() {
-  const setting = await getItem(scannerModeKey);
+async function currentScannerMode(consistentRead = true) {
+  const setting = await getItem(scannerModeKey, consistentRead);
   const mode = setting?.mode;
-  return { mode: mode === 'remove' || mode === 'audit' ? mode : 'add', location: scanLocation(setting?.location) };
+  return {
+    mode: mode === 'remove' || mode === 'audit' ? mode : 'add',
+    location: scanLocation(setting?.location),
+    auditId: setting?.auditId || legacyAuditId,
+  };
 }
 
 function canRetryTransaction(error) {
@@ -117,10 +121,32 @@ function setScannerMode({ mode, location }, receipt) {
     ExpressionAttributeNames: location ? { '#mode': 'mode', '#location': 'location' } : { '#mode': 'mode' },
     ExpressionAttributeValues: location ? { ':mode': mode, ':location': location } : { ':mode': mode },
   };
-  return commitScan(receipt, async () => ({
-    status: 'mode_changed',
-    ...(location ? { mode, location } : await currentScannerMode()),
-  }), { Update: update });
+  return commitScan(receipt, async () => {
+    const settings = location ? { mode, location } : await currentScannerMode();
+    return { status: 'mode_changed', ...settings };
+  }, { Update: update });
+}
+
+async function stopAudit(expectedAuditId) {
+  if (typeof expectedAuditId !== 'string') return json(400, { error: 'The current audit ID is required.' });
+  const auditId = randomUUID();
+  const legacy = expectedAuditId === legacyAuditId;
+  try {
+    const { Attributes } = await db.send(new UpdateCommand({
+      TableName: table, Key: scannerModeKey,
+      UpdateExpression: 'SET #mode = :add, auditId = :next',
+      ConditionExpression: `#mode = :audit AND ${legacy ? 'attribute_not_exists(auditId)' : 'auditId = :previous'}`,
+      ExpressionAttributeNames: { '#mode': 'mode' },
+      ExpressionAttributeValues: { ':add': 'add', ':audit': 'audit', ':next': auditId, ...(!legacy && { ':previous': expectedAuditId }) },
+      ReturnValues: 'ALL_NEW',
+    }));
+    return json(200, { status: 'audit_stopped', mode: 'add', location: scanLocation(Attributes.location), auditId, auditMisses: [], auditScans: [] });
+  } catch (error) {
+    if (error.name === 'ConditionalCheckFailedException') {
+      return json(409, { error: 'This audit has already ended or the scanner mode changed.' });
+    }
+    throw error;
+  }
 }
 
 function pendingCondition(key, pending) {
@@ -155,19 +181,20 @@ function initialEvents(product, source, now) {
     .map(([location, quantity]) => stockEvent(product, location, quantity, source, now));
 }
 
-const auditKey = barcode => ({ pk: home, sk: `AUDIT#${barcode}` });
+const auditMissPrefix = auditId => auditId === legacyAuditId ? 'AUDIT#' : `AUDITMISS#${auditId}#`;
+const auditFeedPrefix = auditId => auditId === legacyAuditId ? 'AUDITSCAN#' : `AUDITFEED#${auditId}#`;
 
-async function auditMisses() {
-  const misses = await rows('AUDIT#');
+async function auditMisses(auditId) {
+  const misses = await rows(auditMissPrefix(auditId));
   return misses.map(({ barcode, count, lastSeenAt }) => ({ barcode, count, lastSeenAt }))
     .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
 }
 
-async function recentAuditScans() {
+async function recentAuditScans(auditId) {
   const { Items = [] } = await db.send(new QueryCommand({
     TableName: table,
     KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
-    ExpressionAttributeValues: { ':pk': home, ':prefix': 'AUDITSCAN#' },
+    ExpressionAttributeValues: { ':pk': home, ':prefix': auditFeedPrefix(auditId) },
     ScanIndexForward: false,
     Limit: auditFeedLimit,
   }));
@@ -175,19 +202,20 @@ async function recentAuditScans() {
   return Items.filter(item => item.expiresAt > now).map(({ pk, sk, expiresAt, ...scan }) => scan);
 }
 
-async function auditScan(productKey, product, barcode, now, receipt) {
+async function auditScan(productKey, product, barcode, now, receipt, auditId) {
   const id = randomUUID();
   const expiresAt = Math.floor((Date.parse(now) + auditScanLifetimeMs) / 1000);
   const absent = { ConditionCheck: { TableName: table, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
+  const missKey = auditId === legacyAuditId ? barcode : createHash('sha256').update(barcode).digest('hex');
   const reportMiss = { Update: {
-    TableName: table, Key: auditKey(barcode),
+    TableName: table, Key: { pk: home, sk: auditMissPrefix(auditId) + missKey },
     UpdateExpression: 'SET barcode = :barcode, lastSeenAt = :now ADD #count :one',
     ExpressionAttributeNames: { '#count': 'count' },
     ExpressionAttributeValues: { ':barcode': barcode, ':now': now, ':one': 1 },
   } };
   for (let attempt = 0; attempt < 5; attempt++) {
     const result = auditScanResult(id, now, barcode, product);
-    const entry = { Put: { TableName: table, Item: { pk: home, sk: `AUDITSCAN#${now}#${id}`, expiresAt, ...result.auditScan } } };
+    const entry = { Put: { TableName: table, Item: { pk: home, sk: `${auditFeedPrefix(auditId)}${now}#${id}`, expiresAt, ...result.auditScan } } };
     try {
       if (product) return await commitScan(receipt, result, entry);
       return await commitScan(receipt, result, absent, reportMiss, entry);
@@ -337,22 +365,25 @@ exports.handler = async event => {
     }
     if (method === 'GET' && path === '/api/health') return json(200, { ok: true });
     if (method === 'GET' && path === '/api/state') {
-      if (event.queryStringParameters?.auditFeed === '1') return json(200, { auditScans: await recentAuditScans() });
+      if (event.queryStringParameters?.auditFeed === '1') {
+        const { auditId } = await currentScannerMode(false);
+        return json(200, { auditId, auditScans: await recentAuditScans(auditId) });
+      }
       if (event.queryStringParameters?.scanner === '1') {
         const scanner = await currentScannerMode();
         if (scanner.mode === 'audit' || event.queryStringParameters.audit === '1') {
-          return json(200, { ...scanner, auditMisses: await auditMisses() });
+          return json(200, { ...scanner, auditMisses: await auditMisses(scanner.auditId) });
         }
         return json(200, scanner);
       }
-      const [products, events, pendingScans, scanner, misses] = await Promise.all([
-        rows('PRODUCT#'), rows('EVENT#'), rows('PENDING#'), currentScannerMode(), auditMisses(),
+      const [products, events, pendingScans, scanner] = await Promise.all([
+        rows('PRODUCT#'), rows('EVENT#'), rows('PENDING#'), currentScannerMode(),
       ]);
       return json(200, {
         products: products.map(productRow).sort((a,b) => b.createdAt.localeCompare(a.createdAt)),
         events: events.map(eventRow).sort((a,b) => b.at.localeCompare(a.at)),
         pendingScans: pendingScans.map(pendingRow).sort((a,b) => b.lastSeenAt.localeCompare(a.lastSeenAt)),
-        auditMisses: misses,
+        auditId: scanner.auditId, auditMisses: await auditMisses(scanner.auditId),
         scannerMode: scanner.mode, scannerLocation: scanner.location,
       });
     }
@@ -394,6 +425,7 @@ exports.handler = async event => {
       return json(201, { product });
     }
     if (scannerRequest || (method === 'POST' && path === '/api/scans')) {
+      if (!scannerRequest && input.action === 'stop_audit') return await stopAudit(input.auditId);
       if (!scannerRequest && input.action === 'set_scanner_mode') {
         const { mode } = input;
         const location = scanLocation(input.location);
@@ -419,12 +451,18 @@ exports.handler = async event => {
         return await setScannerMode(label, receipt);
       }
       const productKey = { pk: home, sk: `PRODUCT#${barcode}` };
-      const [product, scanner] = await Promise.all([
-        getItem(productKey), scannerRequest ? currentScannerMode() : { mode: input.action, location: scanLocation(input.location) },
+      const [product, settings] = await Promise.all([
+        getItem(productKey), scannerRequest || input.action === 'audit' ? currentScannerMode() : null,
       ]);
+      const scanner = scannerRequest ? settings : { mode: input.action, location: scanLocation(input.location) };
       const now = new Date().toISOString();
       const source = scannerRequest ? 'scanner' : input.source || 'scanner';
-      if (scanner.mode === 'audit') return await auditScan(productKey, product, barcode, now, receipt);
+      if (scanner.mode === 'audit') {
+        if (input.auditId != null && input.auditId !== settings.auditId) {
+          return json(409, { error: 'This audit has already ended.' });
+        }
+        return await auditScan(productKey, product, barcode, now, receipt, settings.auditId);
+      }
       const removing = scanner.mode === 'remove';
       const location = removing ? undefined : scanner.location;
       if (scannerRequest && !removing && !location) {

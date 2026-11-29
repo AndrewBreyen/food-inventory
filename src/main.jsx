@@ -6,7 +6,7 @@ import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { Hub, sessionStorage } from 'aws-amplify/utils';
 import './styles.css';
 import { scanLocations, stockLocations, totalStock } from './locations.js';
-import { auditFeedLimit, auditScanLifetimeMs, testScanBarcode } from './scan-commands.js';
+import { auditFeedLimit, auditScanLifetimeMs, legacyAuditId, testScanBarcode } from './scan-commands.js';
 
 let cloudAuth = false;
 let apiBaseUrl = '';
@@ -370,24 +370,54 @@ function App({ signedInEmail, onSignOut }) {
   const [barcode, setBarcode] = useState('');
   const [dialog, setDialog] = useState(null);
   const [toast, setToast] = useState('');
-  const [auditScans, setAuditScans] = useState([]);
+  const [audit, setAudit] = useState({ auditId: legacyAuditId, auditScans: [], auditMisses: [] });
   const [auditFeedError, setAuditFeedError] = useState(false);
   const scanInput = useRef(null);
   const scanQueue = useRef(Promise.resolve());
   const scannerRequestId = useRef(0);
   const scannerWrite = useRef(false);
   const readAuditReport = useRef(false);
-  const refresh = React.useCallback(async () => setData(await api('/api/state')), []);
+  const auditIdRef = useRef(legacyAuditId);
+  const applyAudit = React.useCallback((snapshot, expectedAuditId) => {
+    if (expectedAuditId !== auditIdRef.current) return;
+    const auditId = snapshot.auditId || expectedAuditId;
+    auditIdRef.current = auditId;
+    setAudit(current => {
+      const sameAudit = current.auditId === auditId;
+      let auditScans = sameAudit ? current.auditScans : [];
+      const auditMisses = snapshot.auditMisses ?? (sameAudit ? current.auditMisses : []);
+      if (snapshot.auditScans) {
+        const cutoff = Date.now() - auditScanLifetimeMs;
+        const recent = auditScans.filter(scan => Date.parse(scan.at) > cutoff);
+        const seen = new Set(recent.map(scan => scan.id));
+        const added = snapshot.auditScans.filter(scan => !seen.has(scan.id));
+        if (added.length || recent.length !== auditScans.length) {
+          auditScans = [...added, ...recent]
+            .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
+            .slice(0, auditFeedLimit);
+        }
+      }
+      if (sameAudit && auditScans === current.auditScans && auditMisses === current.auditMisses) return current;
+      return { auditId, auditScans, auditMisses };
+    });
+  }, []);
+  const refresh = React.useCallback(async () => {
+    const expectedAuditId = auditIdRef.current;
+    const state = await api('/api/state');
+    setData(state);
+    applyAudit(state, expectedAuditId);
+  }, [applyAudit]);
   const refreshScanner = React.useCallback(async () => {
     if (scannerWrite.current) return;
     const requestId = ++scannerRequestId.current;
+    const expectedAuditId = auditIdRef.current;
     const { auditMisses, ...settings } = await api(readAuditReport.current ? '/api/state?scanner=1&audit=1' : '/api/state?scanner=1');
-    if (requestId === scannerRequestId.current && ['add', 'remove', 'audit'].includes(settings.mode)) {
+    if (requestId === scannerRequestId.current && expectedAuditId === auditIdRef.current && ['add', 'remove', 'audit'].includes(settings.mode)) {
       readAuditReport.current = settings.mode === 'audit';
       setScannerSettings(settings);
-      if (auditMisses) setData(current => ({ ...current, auditMisses }));
+      applyAudit({ auditId: settings.auditId, auditMisses }, expectedAuditId);
     }
-  }, []);
+  }, [applyAudit]);
   useEffect(() => { refresh().catch(() => setError('Could not connect to the inventory server. Start the app server and try again.')); }, []);
   useEffect(() => {
     if (!cloudAuth) return;
@@ -418,18 +448,7 @@ function App({ signedInEmail, onSignOut }) {
   const low = data.products.filter(p => p.quantity > 0 && p.quantity <= 2).length;
   const action = scannerSettings?.mode || 'add';
   const auditing = action === 'audit';
-  const showAuditScans = React.useCallback(scans => {
-    setAuditScans(current => {
-      const cutoff = Date.now() - auditScanLifetimeMs;
-      const recent = current.filter(scan => Date.parse(scan.at) > cutoff);
-      const seen = new Set(recent.map(scan => scan.id));
-      const added = scans.filter(scan => !seen.has(scan.id));
-      if (!added.length && recent.length === current.length) return current;
-      return [...added, ...recent]
-        .sort((a, b) => b.at.localeCompare(a.at) || b.id.localeCompare(a.id))
-        .slice(0, auditFeedLimit);
-    });
-  }, []);
+  const { auditScans, auditMisses } = audit;
   useEffect(() => {
     if (!auditing) return;
     let active = true;
@@ -437,9 +456,11 @@ function App({ signedInEmail, onSignOut }) {
     async function poll() {
       if (!document.hidden) {
         try {
-          const { auditScans } = await api('/api/state?auditFeed=1');
-          if (active && auditScans) {
-            showAuditScans(auditScans);
+          const expectedAuditId = auditIdRef.current;
+          const feed = await api('/api/state?auditFeed=1');
+          if (active && feed.auditScans) {
+            // The scanner settings poll confirms a new audit before its feed can replace the current one.
+            if (!cloudAuth || feed.auditId === expectedAuditId) applyAudit(feed, expectedAuditId);
             setAuditFeedError(false);
           }
         } catch {
@@ -450,26 +471,28 @@ function App({ signedInEmail, onSignOut }) {
     }
     poll();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [auditing, showAuditScans]);
+  }, [auditing, applyAudit]);
   const rememberedLocation = scannerSettings?.location;
   const activeDestination = action === 'add' ? rememberedLocation : undefined;
   const scannerBusy = !scannerSettings || savingScanner;
   const scanDisabled = scannerBusy || (action === 'add' && !activeDestination);
   const submitDisabled = scannerBusy || (scanDisabled && barcode.replace(/\s/g, '') !== testScanBarcode);
-  const auditMisses = data.auditMisses || [];
   const scanLabel = { add: 'Add item', remove: 'Remove item', audit: 'Check barcode' }[action];
   const scannerLabel = { add: activeDestination ? `Add to ${activeDestination}` : 'Choose a destination', remove: 'Remove', audit: 'Audit' }[action];
   const scan = React.useCallback((code, mode, location) => {
     const clean = String(code || '').replace(/\s/g, '');
     if (!clean) return;
+    const auditId = mode === 'audit' ? auditIdRef.current : undefined;
     scanQueue.current = scanQueue.current.then(async () => {
+      if (auditId && auditId !== auditIdRef.current) return;
       try {
-        const result = await api('/api/scans', { method: 'POST', body: JSON.stringify({ barcode: clean, action: mode, location: location || undefined, source: 'app' }) });
+        const result = await api('/api/scans', { method: 'POST', body: JSON.stringify({ barcode: clean, action: mode, location: location || undefined, source: 'app', auditId }) });
+        if (auditId && auditId !== auditIdRef.current) return;
         if (result.status === 'test_scan') {
           setToast(result.message);
           return;
         }
-        if (result.auditScan) showAuditScans([result.auditScan]);
+        if (result.auditScan) applyAudit({ auditScans: [result.auditScan] }, auditId);
         if (result.status === 'audit_matched') {
           setToast(`${result.productName} found in inventory`);
           return;
@@ -492,9 +515,11 @@ function App({ signedInEmail, onSignOut }) {
           const change = mode === 'remove' ? 'removed from' : 'added to';
           setToast(storedIn ? `${result.product.name} ${change} ${storedIn}` : `${result.product.name} added`);
         }
-      } catch (e) { setError(`Scan ${clean}: ${e.message}`); }
+      } catch (e) {
+        if (!auditId || auditId === auditIdRef.current) setError(`Scan ${clean}: ${e.message}`);
+      }
     });
-  }, [refresh, showAuditScans]);
+  }, [refresh, applyAudit]);
   function submitScan(event) {
     event.preventDefault();
     if (submitDisabled) return;
@@ -504,7 +529,8 @@ function App({ signedInEmail, onSignOut }) {
   }
   async function chooseScanMode(mode, location) {
     if (!scannerSettings || scannerWrite.current) return;
-    if (!cloudAuth) {
+    const stopping = mode === 'stop_audit';
+    if (!cloudAuth && !stopping) {
       setScannerSettings({ mode, location: location || rememberedLocation });
       scanInput.current?.focus();
       return;
@@ -513,16 +539,23 @@ function App({ signedInEmail, onSignOut }) {
     scannerWrite.current = true;
     setSavingScanner(true);
     setError('');
+    const expectedAuditId = auditIdRef.current;
     try {
       const saved = await api('/api/scans', {
         method: 'POST',
-        body: JSON.stringify({ action: 'set_scanner_mode', mode, location }),
+        body: JSON.stringify(stopping
+          ? { action: 'stop_audit', auditId: expectedAuditId }
+          : { action: 'set_scanner_mode', mode, location }),
       });
-      if (saved.status !== 'mode_changed') throw new Error('The server did not confirm the change.');
+      if (saved.status !== (stopping ? 'audit_stopped' : 'mode_changed')) {
+        throw new Error('The server did not confirm the change.');
+      }
+      applyAudit(saved, expectedAuditId);
       if (action === 'audit' || saved.mode === 'audit') readAuditReport.current = true;
-      setScannerSettings({ mode: saved.mode, location: saved.location });
+      setScannerSettings({ mode: saved.mode, location: cloudAuth ? saved.location : rememberedLocation });
+      if (stopping) setToast('Audit stopped. Results cleared.');
     } catch (e) {
-      setError(`Could not set Eyoyo mode. ${e.message}`);
+      setError(`${stopping ? 'Could not stop the audit.' : 'Could not set Eyoyo mode.'} ${e.message}`);
     } finally {
       scannerWrite.current = false;
       setSavingScanner(false);
@@ -594,7 +627,11 @@ function App({ signedInEmail, onSignOut }) {
             <span role="status">{auditFeedError
               ? cloudAuth ? 'Could not refresh scans. Retrying…' : 'Could not load recent scans.'
               : 'Updates automatically'}</span>
+            <button type="button" className="button button-light" disabled={scannerBusy} onClick={() => chooseScanMode('stop_audit')}>
+              Stop audit
+            </button>
           </div>
+          <p>Stopping clears this audit’s Found and Missing results.</p>
           {auditScans.length ? <ol aria-live="polite">
             {auditScans.map(scan => <li key={scan.id}>
               <div className="audit-feed-product">

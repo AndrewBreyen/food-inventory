@@ -79,7 +79,7 @@ Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not imp
 
 For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets**. In the hosted app, this sets the same destination for the Eyoyo, barcode field, and camera. Wait for the Eyoyo status to show the new destination before scanning. **Remove** remembers the last destination, and **Add** resumes it. Choose a destination before your first add. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
 
-In **Audit** mode, a scan checks for a product record by barcode, even if its stock is zero. **Recent audit scans** updates automatically and shows the latest 20 results from the past day, including Eyoyo scans. Missing barcodes also appear under **Missing from inventory**, with a scan count and the time of the last miss. The report remains available after switching modes. The scan API returns `audit_matched` or `audit_unmatched`.
+In **Audit** mode, a scan checks for a product record by barcode, even if its stock is zero. **Recent audit scans** updates automatically and shows the latest 20 results from the past day, including Eyoyo scans. Missing barcodes also appear under **Missing from inventory**, with a scan count and the time of the last miss. **Stop audit** clears both lists and returns the scanner to Add at the last selected destination. Switching modes with the other controls keeps the current audit results. The scan API returns `audit_matched` or `audit_unmatched`.
 
 The hosted API also accepts scans from Home Assistant at
 `POST /api/integrations/home-assistant/scans`. Set the stack's
