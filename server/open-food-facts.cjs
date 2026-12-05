@@ -1,5 +1,5 @@
 const productFields = ['code', 'product_name', 'brands', 'categories', 'obsolete'];
-const userAgent = 'PantryFoodInventory/0.1 (https://b02s1hcyg6.execute-api.us-east-1.amazonaws.com/)';
+const userAgent = 'PantryFoodInventory/0.1 (https://4uv3yu7aih.execute-api.us-east-1.amazonaws.com/)';
 const recentRequests = [];
 const categoryPatterns = [
   ['Frozen', /frozen|ice-creams/],

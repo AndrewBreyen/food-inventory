@@ -58,6 +58,7 @@ sam deploy \
     InventoryTableName=pantry-food-inventory-live-InventoryTable-1SK4S9QR1WU3W \
     ExistingInventoryTableArn=arn:aws:dynamodb:us-east-1:475693412214:table/pantry-food-inventory-live-InventoryTable-1SK4S9QR1WU3W \
     ExistingHouseholdUserPoolId=us-east-1_b3ywbIS7E \
+    GitHubPagesUserPoolClientId=30orj0saoq7m1qfmi9jriungi1 \
     ScannerTokenSha256=bf225bdaa8a8943a83fe0312d1cc66d4fbe370f451e96a30466b2c90bd8e9c26
 ```
 
@@ -83,7 +84,7 @@ The GitHub Actions workflow builds and publishes Pages from `main`. Use `npm run
 
 Members of the Cognito `inventory-admins` group can open **Admin → Delete all inventory** at the bottom of the app. Typing `DELETE ALL` clears products, stock history, audit results, and pending scans from DynamoDB, then returns to inventory with the scanner in Add at its last destination. Clearing stops after one minute without progress so scanning can resume. Reopen Admin to start a new reset if needed. Sign out and back in after receiving group membership.
 
-`public-pages/runtime-config.json` contains public connection settings. The Pages Cognito client is in the same user pool as the AWS site and uses the authorization code flow with PKCE. Its sign-in and sign-out URLs match the Pages URL exactly. The inventory API accepts tokens from both clients. Set `GitHubPagesUserPoolClientId` to the Pages client ID when deploying the infrastructure for both sites.
+`public-pages/runtime-config.json` contains public connection settings. The Pages Cognito client is in the same user pool as the AWS site and uses the authorization code flow with PKCE. Its sign-in and sign-out URLs match the Pages URL exactly. Set `GitHubPagesUserPoolClientId` to the Pages client ID when deploying the infrastructure so the inventory API accepts tokens from both clients.
 
 ## Install on an iPhone
 
