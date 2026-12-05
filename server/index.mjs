@@ -75,6 +75,11 @@ function applyStock(state, product, requestedDelta, source, requestedLocation) {
   product.updatedAt = new Date().toISOString();
   const event = { id: randomUUID(), productId: product.id, barcode: product.barcode, productName: product.name, delta, location, source, at: product.updatedAt };
   state.events.unshift(event);
+  if (quantity === 0) {
+    state.products = state.products.filter(item => item.id !== product.id);
+    state.expirationRequests = state.expirationRequests.filter(request => request.barcode !== product.barcode);
+    return { product, event, status: 'removed' };
+  }
   return { product, event, status: 'recorded' };
 }
 

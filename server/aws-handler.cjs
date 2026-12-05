@@ -652,20 +652,25 @@ async function applyStock(write, item, requestedDelta, source, now, receipt, req
     const event = stockEvent(product, location, delta, source, now);
     const previousRevision = item.revision ? 'revision = :previousRevision' : 'attribute_not_exists(revision)';
     const previousLocation = item.location === undefined ? 'attribute_not_exists(#location)' : '#location = :savedLocation';
-    const update = { Update: {
-      TableName: table, Key: key,
-      UpdateExpression: 'SET quantity = :quantity, stockByLocation = :stock, updatedAt = :updatedAt, revision = :revision',
-      ConditionExpression: `attribute_exists(pk) AND ${previousRevision} AND ${previousLocation}`,
-      ExpressionAttributeNames: { '#location': 'location' },
-      ExpressionAttributeValues: {
-        ':quantity': quantity, ':stock': stockByLocation, ':updatedAt': now, ':revision': randomUUID(),
-        ...(item.revision ? { ':previousRevision': item.revision } : {}),
-        ...(item.location === undefined ? {} : { ':savedLocation': item.location }),
-      },
-    } };
-    const operations = [update, writeEvent(event)];
+    const condition = `attribute_exists(pk) AND ${previousRevision} AND ${previousLocation}`;
+    const names = { '#location': 'location' };
+    const values = {
+      ...(item.revision ? { ':previousRevision': item.revision } : {}),
+      ...(item.location === undefined ? {} : { ':savedLocation': item.location }),
+    };
+    const stockOperation = quantity === 0
+      ? { Delete: { TableName: table, Key: key, ConditionExpression: condition, ExpressionAttributeNames: names, ExpressionAttributeValues: values } }
+      : { Update: {
+        TableName: table, Key: key,
+        UpdateExpression: 'SET quantity = :quantity, stockByLocation = :stock, updatedAt = :updatedAt, revision = :revision',
+        ConditionExpression: condition,
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: { ...values, ':quantity': quantity, ':stock': stockByLocation, ':updatedAt': now, ':revision': randomUUID() },
+      } };
+    const operations = [stockOperation, writeEvent(event)];
+    if (quantity === 0 && product.barcode) operations.push({ Delete: { TableName: table, Key: expirationKey(product.barcode) } });
     try {
-      return await commitScan(write, receipt, { product, event, status: 'recorded' }, ...operations);
+      return await commitScan(write, receipt, { product, event, status: quantity === 0 ? 'removed' : 'recorded' }, ...operations);
     } catch (error) {
       if (!canRetryTransaction(error)) throw error;
       item = await getItem(key);
