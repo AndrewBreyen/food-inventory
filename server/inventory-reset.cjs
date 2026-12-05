@@ -6,6 +6,7 @@ const adminGroup = 'inventory-admins';
 const recordsToClear = [
   ['PRODUCT#', 'products'], ['EVENT#', 'stock history'], ['PENDING#', 'pending scans'], ['EXPIRATION#', 'expiration scans'],
   ['AUDIT#', 'audit results'], ['AUDITSCAN#', 'audit results'], ['AUDITMISS#', 'audit results'], ['AUDITFEED#', 'audit results'],
+  ['SCAN#', 'scan replay receipts'],
 ];
 const operationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const leaseMs = 60_000;

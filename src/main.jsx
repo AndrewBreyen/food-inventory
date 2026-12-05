@@ -519,7 +519,7 @@ function DeleteInventoryDialog({ reset, onClose, onDelete, onComplete }) {
     if (!deleting) onClose();
   }}>
     <h2 id="delete-inventory-heading">Delete all inventory</h2>
-    <p>This permanently deletes every product, stock history, audit result, and pending scan. The scanner returns to Add mode.</p>
+    <p>This permanently deletes every product, stock history, audit result, pending scan, expiration request, and scan replay receipt. Scanner settings are kept, and the scanner returns to Add mode.</p>
     <form onSubmit={submit}>
       <label>Type <strong>{deleteAllConfirmation}</strong> to confirm
         <input value={confirmation} onChange={event => setConfirmation(event.target.value)} autoFocus autoComplete="off" disabled={deleting}/>
@@ -556,6 +556,8 @@ function App({ signedInEmail, onSignOut }) {
   const [audit, setAudit] = useState({ auditId: legacyAuditId, auditScans: [], auditMisses: [] });
   const [auditFeedError, setAuditFeedError] = useState(false);
   const [expirationRequests, setExpirationRequests] = useState([]);
+  const [manualExpirationRequest, setManualExpirationRequest] = useState(null);
+  const [expirationActionBarcode, setExpirationActionBarcode] = useState(null);
   const [deferredExpirationIds, setDeferredExpirationIds] = useState(new Set());
   const [expirationQueueError, setExpirationQueueError] = useState(false);
   const scanInput = useRef(null);
@@ -716,7 +718,7 @@ function App({ signedInEmail, onSignOut }) {
   const action = scannerSettings?.mode || 'add';
   const auditing = action === 'audit';
   const settingExpiration = action === 'expiration';
-  const showExpirationQueue = action === 'add' || settingExpiration;
+  const showExpirationQueue = settingExpiration;
   const { auditScans, auditMisses } = audit;
   useEffect(() => {
     if (!auditing) return;
@@ -964,6 +966,7 @@ function App({ signedInEmail, onSignOut }) {
       }),
     });
     forgetExpirationRequest(request.id);
+    setManualExpirationRequest(current => current?.id === request.id ? null : current);
     if (expirationDate) {
       setData(current => ({ ...current, products: current.products.map(
         product => product.barcode === request.barcode ? { ...product, expirationDate } : product,
@@ -974,13 +977,46 @@ function App({ signedInEmail, onSignOut }) {
       if (!document.getElementById('expiration-heading')) scanInput.current?.focus();
     });
   }
+  async function requestExpirationDate(product) {
+    setExpirationActionBarcode(product.barcode);
+    setError('');
+    try {
+      const result = await api('/api/scans', {
+        method: 'POST', body: JSON.stringify({ action: 'expiration', barcode: product.barcode }),
+      });
+      if (result.status !== 'expiration_requested' || !result.request) {
+        throw new Error('The expiration request could not be opened. Try again.');
+      }
+      const request = { ...result.request, productName: product.name, expirationDate: product.expirationDate ?? result.request.expirationDate };
+      expirationQueueRevision.current += 1;
+      setExpirationRequests(current => [...current.filter(item => item.id !== request.id), request].sort(expirationQueueOrder));
+      setDeferredExpirationIds(current => {
+        const next = new Set(current);
+        next.delete(request.id);
+        return next;
+      });
+      setManualExpirationRequest(request);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setExpirationActionBarcode(null);
+    }
+  }
+  function laterExpiration(request) {
+    if (manualExpirationRequest?.id === request.id) {
+      if (settingExpiration) setDeferredExpirationIds(current => new Set([...current, request.id]));
+      setManualExpirationRequest(null);
+      return;
+    }
+    setDeferredExpirationIds(new Set(expirationRequests.map(item => item.id)));
+  }
   const cameraScan = React.useCallback(code => {
     if (!auditing) setDialog(null);
     if (!scanDisabled) scan(code, action, activeDestination);
   }, [action, activeDestination, auditing, scan, scanDisabled]);
   const latest = data.events.slice(0, 5);
   const modeExpirationRequests = showExpirationQueue ? expirationRequests.filter(request => settingExpiration || request.afterAdd) : [];
-  let expirationPrompt = modeExpirationRequests.find(request => !deferredExpirationIds.has(request.id));
+  let expirationPrompt = manualExpirationRequest || modeExpirationRequests.find(request => !deferredExpirationIds.has(request.id));
   if (expirationPrompt && !expirationPrompt.productName) {
     const product = data.products.find(product => product.barcode === expirationPrompt.barcode);
     if (product) expirationPrompt = { ...expirationPrompt, productName: product.name, expirationDate: product.expirationDate };
@@ -1097,7 +1133,9 @@ function App({ signedInEmail, onSignOut }) {
             : <div className="product-list">
               <div className="list-heading"><span>FOOD</span><span>LOCATION</span><span>IN STOCK</span><span>UPDATE</span></div>
               {filtered.map((product, i) => <article className="product-row" key={JSON.stringify([product.id, product.location])}>
-                <div className="food-cell"><div className={`food-emoji tone-${i % 5}`}>{foodEmoji(product.category)}</div><div><strong>{product.name}</strong><small>{[product.brand, product.category, product.barcode].filter(Boolean).join(' · ')}{product.catalogCode && <> · <a href={`https://world.openfoodfacts.org/product/${product.catalogCode}`} target="_blank" rel="noreferrer">Open Food Facts</a></>}</small>{product.expirationDate && <small>Expires <time dateTime={product.expirationDate}>{expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`))}</time></small>}</div></div>
+                <div className="food-cell"><div className={`food-emoji tone-${i % 5}`}>{foodEmoji(product.category)}</div><div><strong>{product.name}</strong><small>{[product.brand, product.category, product.barcode].filter(Boolean).join(' · ')}{product.catalogCode && <> · <a href={`https://world.openfoodfacts.org/product/${product.catalogCode}`} target="_blank" rel="noreferrer">Open Food Facts</a></>}</small>{product.expirationDate
+                  ? <small>Expires <time dateTime={product.expirationDate}>{expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`))}</time></small>
+                  : filtered.findIndex(item => item.id === product.id) === i && <button type="button" className="expiration-add" aria-label={`Add expiration date for ${product.name}`} disabled={expirationActionBarcode === product.barcode} onClick={() => requestExpirationDate(product)}>{expirationActionBarcode === product.barcode ? 'Opening date picker…' : 'Add expiration date'}</button>}</div></div>
                 <div className="location-cell"><span className="pin" aria-hidden="true">⌖</span>{product.location}</div>
                 <div className="quantity-cell"><strong>{product.quantity}</strong><small>{product.unit}{product.quantity === 1 ? '' : 's'}</small>{product.quantity > 0 && product.quantity <= 2 && <span className="low-badge">LOW</span>}</div>
                 <div className="row-actions">
@@ -1124,7 +1162,7 @@ function App({ signedInEmail, onSignOut }) {
       onComplete={() => { setDialog(null); requestAnimationFrame(() => window.scrollTo(0, 0)); }}
     />}
     {!dialog && !data.inventoryResetInProgress && expirationPrompt && <ExpirationDialog key={expirationPrompt.id} request={expirationPrompt}
-      onResolve={resolveExpiration} onAdd={addExpirationProduct} onLater={() => setDeferredExpirationIds(new Set(expirationRequests.map(request => request.id)))}
+      onResolve={resolveExpiration} onAdd={addExpirationProduct} onLater={() => laterExpiration(expirationPrompt)}
     />}
     {scannerPopup && <div className="scanner-popup" role="status" aria-live="polite">
       <span className={`scanner-popup-icon ${scannerPopup.action === 'Added' ? 'plus' : 'minus'}`} aria-hidden="true">{scannerPopup.action === 'Added' ? '＋' : '−'}</span>

@@ -8,4 +8,5 @@ data/inventory.json
 data/inventory.json.tmp
 .env
 .env.ios.local
+.local-certs/
 .DS_Store

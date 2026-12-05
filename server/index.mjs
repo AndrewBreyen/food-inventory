@@ -251,10 +251,9 @@ const server = createServer(async (req, res) => {
             state.pendingScans.unshift(pending);
           }
           Object.assign(pending, pendingChange(pending, 1, location), { lastSeenAt: new Date().toISOString() });
-          return { status: 'needs_product', pending, expirationRequest: queueExpiration(state, barcode, null, true) };
+          return { status: 'needs_product', pending };
         }
         const saved = applyStock(state, product, removing ? -amount : amount, input.source || 'scanner', location);
-        if (!removing && saved.event.delta > 0) saved.expirationRequest = queueExpiration(state, barcode, product, true);
         return saved;
       });
       return json(res, 200, result);

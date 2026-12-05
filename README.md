@@ -4,7 +4,11 @@ A household inventory app with barcode entry and a path to shared access across 
 
 ## Local development
 
-Use Node.js 22.12 or newer (`.nvmrc` points to 22). Run `npm install`, then `npm run dev`. Open the Vite address printed in the terminal. The local API saves data to `data/inventory.json`; that file is intentionally ignored by Git.
+Use Node.js 22.12 or newer (`.nvmrc` points to 22). Run `npm install`, then `npm run dev`. Open the Vite address printed in the terminal. This mode uses a local API and saves data to `data/inventory.json`; that file is intentionally ignored by Git.
+
+To run the local UI against the live AWS API and inventory, run `npm run dev:aws` instead. It uses the Cognito and API settings in `public-aws/runtime-config.json` and signs in with the household account. Changes made in this mode update the shared live inventory. The config contains public client settings, not AWS credentials.
+
+For iPhone camera access over the local network, run `npm run setup:dev-https` once, then `npm run dev:aws`. The setup uses `mkcert` to create an HTTPS certificate for the Mac's current Wi-Fi address; certificates and private keys stay in the ignored `.local-certs/` directory. If this is a new device, install and fully trust the mkcert root certificate from `mkcert -CAROOT` on the iPhone. Re-run setup if the Mac's Wi-Fi address changes.
 
 ## What's here
 

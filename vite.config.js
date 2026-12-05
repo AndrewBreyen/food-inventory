@@ -1,17 +1,32 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
-export default defineConfig(({ mode }) => ({
+function localHttps(command, mode) {
+  if (command !== 'serve' || mode !== 'aws') return {};
+  const certFile = resolve('.local-certs/dev-cert.pem');
+  const keyFile = resolve('.local-certs/dev-key.pem');
+  if (!existsSync(certFile) || !existsSync(keyFile)) {
+    throw new Error('Local HTTPS certificate missing. Run `npm run setup:dev-https` first.');
+  }
+  return { https: { cert: readFileSync(certFile), key: readFileSync(keyFile) } };
+}
+
+export default defineConfig(({ mode, command }) => ({
   plugins: [react()],
   ...(mode === 'github-pages' ? {
     base: '/food-inventory/',
     publicDir: 'public-pages',
     build: { outDir: 'dist-pages' },
+  } : mode === 'aws' ? {
+    publicDir: 'public-aws',
   } : mode === 'ios' ? {
     publicDir: 'public-ios',
     build: { outDir: 'dist-ios' },
   } : {}),
   server: {
+    ...localHttps(command, mode),
     proxy: { '/api': { target: 'http://127.0.0.1:4179', xfwd: true } },
   },
 }));

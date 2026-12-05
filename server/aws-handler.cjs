@@ -337,8 +337,6 @@ async function applyPendingScan(write, productKey, barcode, amount, source, now,
     }
 
     const operations = [productAbsent, change];
-    const promptForDate = !removing && Buffer.byteLength(barcode) <= 1000;
-    if (promptForDate) operations.push(expirationPrompt(null, barcode, now, true));
     if (removing && pending && next.delta === 0 && Buffer.byteLength(barcode) <= 1000) {
       const prompt = await getItem(expirationKey(barcode));
       if (prompt?.afterAdd) operations.push(deleteExpirationRequest(barcode, prompt.id));
@@ -350,7 +348,7 @@ async function applyPendingScan(write, productKey, barcode, amount, source, now,
       if (isDuplicateScan(error, receipt)) return json(200, { status: 'duplicate' });
       if (!canRetryTransaction(error)) throw error;
       const product = await getItem(productKey);
-      if (product) return applyStock(write, product, amount, source, now, receipt, location, promptForDate);
+      if (product) return applyStock(write, product, amount, source, now, receipt, location);
       continue;
     }
     if (removing) {
@@ -624,7 +622,7 @@ exports.handler = async event => {
       if (!Number.isFinite(amount)) return json(400, { error: 'Enter a valid scan quantity.' });
       const change = removing ? -amount : amount;
       if (!product) return await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location);
-      return await applyStock(write, product, change, source, now, receipt, location, !removing && Buffer.byteLength(barcode) <= 1000);
+      return await applyStock(write, product, change, source, now, receipt, location);
     }
     if (method === 'POST' && path === '/api/stock') {
       const products = await rows('PRODUCT#');
@@ -645,7 +643,7 @@ exports.handler = async event => {
   }
 };
 
-async function applyStock(write, item, requestedDelta, source, now, receipt, requestedLocation, promptForDate = false) {
+async function applyStock(write, item, requestedDelta, source, now, receipt, requestedLocation) {
   const key = { pk: home, sk: item.sk };
   for (let attempt = 0; attempt < 5 && item; attempt++) {
     const { delta, location, quantity, stockByLocation } = stockChange(item, requestedDelta, requestedLocation);
@@ -666,7 +664,6 @@ async function applyStock(write, item, requestedDelta, source, now, receipt, req
       },
     } };
     const operations = [update, writeEvent(event)];
-    if (promptForDate && delta > 0) operations.push(expirationPrompt(product, event.barcode, now, true));
     try {
       return await commitScan(write, receipt, { product, event, status: 'recorded' }, ...operations);
     } catch (error) {

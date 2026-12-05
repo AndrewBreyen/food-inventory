@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k \"npm:dev:api\" \"npm:dev:web\"",
+    "dev:aws": "vite --mode aws --host 0.0.0.0",
+    "setup:dev-https": "bash scripts/setup-dev-https.sh",
     "dev:api": "node server/index.mjs",
     "dev:web": "vite --host 0.0.0.0",
     "build": "vite build",
