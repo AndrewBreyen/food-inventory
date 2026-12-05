@@ -1224,7 +1224,14 @@ function App({ signedInEmail, onSignOut }) {
         <footer>Made for the everyday rhythm of a home kitchen <span>✳</span></footer>
       </div>
     </main>
-    {dialog?.type === 'product' && <ProductDialog key={dialog.barcode} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} initialCategory={dialog.initialCategory} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => setDialog(null)} onSave={saveProduct}/>}
+    {dialog?.type === 'product' && <ProductDialog key={dialog.barcode} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} initialCategory={dialog.initialCategory} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => {
+      if (dialog.expirationRequest) {
+        const requestId = dialog.expirationRequest.id;
+        setDeferredExpirationIds(current => new Set([...current, requestId]));
+        setManualExpirationRequest(current => current?.id === requestId ? null : current);
+      }
+      setDialog(null);
+    }} onSave={saveProduct}/>}
     {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} expiration={settingExpiration} error={error}/>}
     {dialog?.type === 'delete-inventory' && <DeleteInventoryDialog reset={dialog.reset} onDelete={deleteInventory}
       onClose={() => { setDialog(null); refresh().catch(err => setError(err.message)); }}
