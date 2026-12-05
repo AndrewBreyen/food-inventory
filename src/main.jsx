@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { Amplify } from 'aws-amplify';
 import { confirmResetPassword, confirmSignIn, fetchAuthSession, getCurrentUser, resetPassword, signIn, signInWithRedirect, signOut } from 'aws-amplify/auth';
 import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
-import { Hub, sessionStorage } from 'aws-amplify/utils';
+import { Hub, defaultStorage, sessionStorage } from 'aws-amplify/utils';
 import './styles.css';
 import { scanLocations, stockLocations, totalStock } from './locations.js';
 import { auditFeedLimit, auditScanLifetimeMs, deleteAllConfirmation, inventoryResetBatchSize, legacyAuditId, scanModes, testScanBarcode } from './scan-commands.js';
@@ -166,7 +166,7 @@ function SignInGate({ children }) {
         cloudAuth = true;
         apiBaseUrl = config.apiBaseUrl || '';
         Amplify.configure({ Auth: { Cognito: { userPoolId: config.userPoolId, userPoolClientId: config.userPoolClientId, loginWith: { email: true } } } });
-        cognitoUserPoolsTokenProvider.setKeyValueStorage(sessionStorage);
+        cognitoUserPoolsTokenProvider.setKeyValueStorage(import.meta.env.MODE === 'ios' ? defaultStorage : sessionStorage);
         return getCurrentUser().then(setUser).catch(() => setUser(null));
       }
       setUser(null);
@@ -988,7 +988,11 @@ function App({ signedInEmail, onSignOut }) {
   const hasFilters = query || locationFilter || category !== 'All foods';
   return <div className="app-shell">
     <aside className="sidebar"><Brand/><div className="side-label">YOUR HOME</div><button className="nav-item active"><span>▦</span> Inventory <b>{data.products.length}</b></button><button className="nav-item" onClick={() => document.getElementById('recent')?.scrollIntoView({ behavior: 'smooth' })}><span>◷</span> Recent activity</button><div className="sidebar-bottom"><div className="server-status"><span className="status-dot"/><div><strong>Inventory saved</strong><small>{cloudAuth ? 'Shared household' : 'On this Mac'}</small></div></div>{signedInEmail && <button className="signout-button" onClick={onSignOut}>Sign out · {signedInEmail}</button>}<div className="sidebar-note">A little more organized,<br/>one scan at a time.</div></div></aside>
-    <main className="main"><header className="topbar"><Brand mobile/><div className="topbar-right"><span className="date-label">YOUR KITCHEN INVENTORY</span><button className="avatar">A</button></div></header>
+    <main className="main"><header className="topbar"><Brand mobile/><div className="topbar-right"><span className="date-label">YOUR KITCHEN INVENTORY</span>
+      {import.meta.env.MODE === 'ios' && signedInEmail
+        ? <button className="button button-light" type="button" onClick={onSignOut}>Sign out</button>
+        : <button className="avatar">A</button>}
+    </div></header>
       <div className="content"><div className="welcome-row"><div><div className="eyebrow">HOME INVENTORY</div><h1>Your inventory, <em>at a glance.</em></h1><p className="subtitle">Keep track of what you have and what’s running low.</p></div><div className="welcome-art" aria-hidden="true"><span>🥬</span><span>🥫</span><span>🍋</span></div></div>
         <section className="scan-panel">
           <div className="scan-header">

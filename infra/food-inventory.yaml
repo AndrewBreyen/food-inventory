@@ -32,11 +32,26 @@ Parameters:
     Default: ''
     AllowedPattern: '^([A-Za-z0-9_.-]{3,255})?$'
     Description: Optional explicit name for the inventory table on a new deployment.
+  ExistingInventoryTableArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$'
+    Description: ARN of a retained inventory table to reuse instead of creating a table.
+  ExistingHouseholdUserPoolId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^[a-z0-9-]+_[A-Za-z0-9]+$'
+    Description: ID of a retained Cognito user pool to reuse instead of creating a pool.
   InventoryWebBucketName:
     Type: String
     Default: ''
     AllowedPattern: '^([a-z0-9][a-z0-9-]{1,61}[a-z0-9])?$'
     Description: Optional explicit name for the private web assets bucket on a new deployment.
+  UseExistingInventoryWebBucket:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Set true to reuse InventoryWebBucketName without creating a bucket; requires UseCloudFront=false.
   UseCloudFront:
     Type: String
     Default: 'true'
@@ -49,12 +64,18 @@ Parameters:
     Description: Optional public OAuth client ID in the household user pool for GitHub Pages.
 Conditions:
   HasInventoryTableName: !Not [!Equals [!Ref InventoryTableName, '']]
+  HasExistingInventoryTable: !Not [!Equals [!Ref ExistingInventoryTableArn, '']]
+  CreateInventoryTable: !Equals [!Ref ExistingInventoryTableArn, '']
+  HasExistingHouseholdUserPool: !Not [!Equals [!Ref ExistingHouseholdUserPoolId, '']]
+  CreateHouseholdUserPool: !Equals [!Ref ExistingHouseholdUserPoolId, '']
+  CreateWebAssetsBucket: !Equals [!Ref UseExistingInventoryWebBucket, 'false']
   HasInventoryWebBucketName: !Not [!Equals [!Ref InventoryWebBucketName, '']]
   UseCloudFrontDistribution: !Equals [!Ref UseCloudFront, 'true']
   HasGitHubPagesClient: !Not [!Equals [!Ref GitHubPagesUserPoolClientId, '']]
 Resources:
   InventoryTable:
     Type: AWS::DynamoDB::Table
+    Condition: CreateInventoryTable
     Metadata:
       com.aws.cloudformation.Context:
         why: Key-based household/product reads; one partition keeps this small app simple; provisioned capacity for a predictable low-volume household
@@ -96,6 +117,7 @@ Resources:
           Value: pantry-food-inventory
   HouseholdUsers:
     Type: AWS::Cognito::UserPool
+    Condition: CreateHouseholdUserPool
     Metadata:
       com.aws.cloudformation.Context:
         why: Household-only accounts; admin-created users avoid public registration
@@ -136,7 +158,7 @@ Resources:
           - Keep GenerateSecret false and user SRP authentication enabled
           - Keep OAuth redirect flows disabled; the app uses Amplify Auth SRP calls
     Properties:
-      UserPoolId: !Ref HouseholdUsers
+      UserPoolId: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]
       GenerateSecret: false
       PreventUserExistenceErrors: ENABLED
       EnableTokenRevocation: true
@@ -189,10 +211,10 @@ Resources:
                   - dynamodb:Query
                   - dynamodb:UpdateItem
                   - dynamodb:DeleteItem
-                Resource: !GetAtt InventoryTable.Arn
+                Resource: !If [HasExistingInventoryTable, !Ref ExistingInventoryTableArn, !GetAtt InventoryTable.Arn]
               - Effect: Allow
                 Action: dynamodb:ConditionCheckItem
-                Resource: !GetAtt InventoryTable.Arn
+                Resource: !If [HasExistingInventoryTable, !Ref ExistingInventoryTableArn, !GetAtt InventoryTable.Arn]
                 Condition:
                   StringEquals:
                     dynamodb:EnclosingOperation: TransactWriteItems
@@ -227,9 +249,9 @@ Resources:
         LogGroup: !Ref InventoryLogGroup
       Environment:
         Variables:
-          TABLE_NAME: !Ref InventoryTable
+          TABLE_NAME: !If [HasExistingInventoryTable, !Ref InventoryTableName, !Ref InventoryTable]
           SCANNER_TOKEN_SHA256: !Ref ScannerTokenSha256
-          WEB_USER_POOL_ID: !Ref HouseholdUsers
+          WEB_USER_POOL_ID: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]
           WEB_USER_POOL_CLIENT_ID: !Ref HouseholdWebClient
       Description: Household inventory API used by the React pantry app
       Tags:
@@ -329,12 +351,15 @@ Resources:
               Audience:
                 - !Ref HouseholdWebClient
                 - !If [HasGitHubPagesClient, !Ref GitHubPagesUserPoolClientId, !Ref AWS::NoValue]
-              Issuer: !Sub https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${HouseholdUsers}
+              Issuer: !Sub
+                - https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${UserPoolId}
+                - UserPoolId: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]
         DefaultAuthorizer: HouseholdJwtAuthorizer
       Tags:
         App: pantry-food-inventory
   WebAssetsBucket:
     Type: AWS::S3::Bucket
+    Condition: CreateWebAssetsBucket
     Metadata:
       com.aws.cloudformation.Context:
         why: Private origin for compiled React assets; no website endpoint is exposed
@@ -395,6 +420,7 @@ Resources:
                 AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${PantryDistribution}
   PantryOriginAccessControl:
     Type: AWS::CloudFront::OriginAccessControl
+    Condition: UseCloudFrontDistribution
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
@@ -495,13 +521,13 @@ Outputs:
     Value: !Ref PantryDistribution
   AssetsBucketName:
     Description: Private S3 bucket to receive dist/ and runtime-config.json.
-    Value: !Ref WebAssetsBucket
+    Value: !If [CreateWebAssetsBucket, !Ref WebAssetsBucket, !Ref InventoryWebBucketName]
   ApiUrl:
     Description: Authenticated HTTP API base URL.
     Value: !Sub https://${InventoryHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
   UserPoolId:
     Description: Cognito user pool ID for creating household accounts.
-    Value: !Ref HouseholdUsers
+    Value: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]
   UserPoolClientId:
     Description: Public Cognito client ID used by the React app.
     Value: !Ref HouseholdWebClient

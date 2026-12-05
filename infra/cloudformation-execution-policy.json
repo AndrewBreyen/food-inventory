@@ -2,6 +2,12 @@
   "Version": "2012-10-17",
   "Statement": [
     {
+      "Sid": "AllowServerlessTransformChangeSets",
+      "Effect": "Allow",
+      "Action": "cloudformation:CreateChangeSet",
+      "Resource": "arn:aws:cloudformation:us-east-1:aws:transform/Serverless-2016-10-31"
+    },
+    {
       "Sid": "CreateTaggedPantryTable",
       "Effect": "Allow",
       "Action": [
@@ -20,6 +26,7 @@
       "Action": [
         "dynamodb:DescribeTable",
         "dynamodb:UpdateTable",
+        "dynamodb:ListTagsOfResource",
         "dynamodb:TagResource",
         "dynamodb:UntagResource",
         "dynamodb:DescribeContinuousBackups",
@@ -77,7 +84,8 @@
         "logs:PutRetentionPolicy",
         "logs:DeleteRetentionPolicy",
         "logs:TagResource",
-        "logs:UntagResource"
+        "logs:UntagResource",
+        "logs:ListTagsForResource"
       ],
       "Resource": "arn:aws:logs:us-east-1:475693412214:log-group:/aws/lambda/pantry-food-inventory-InventoryApi*"
     },
@@ -230,6 +238,17 @@
       }
     },
     {
+      "Sid": "ImportTaggedPantryApi",
+      "Effect": "Allow",
+      "Action": "apigateway:PUT",
+      "Resource": "arn:aws:apigateway:us-east-1::/apis",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/App": "pantry-food-inventory"
+        }
+      }
+    },
+    {
       "Sid": "ManagePantryApiResources",
       "Effect": "Allow",
       "Action": [
@@ -243,6 +262,46 @@
       "Condition": {
         "StringEquals": {
           "aws:ResourceTag/App": "pantry-food-inventory"
+        }
+      }
+    },
+    {
+      "Sid": "TagPantryHttpApiResources",
+      "Effect": "Allow",
+      "Action": [
+        "apigateway:POST",
+        "apigateway:PATCH",
+        "apigateway:PUT"
+      ],
+      "Resource": [
+        "arn:aws:apigateway:us-east-1::/tags/arn%3Aaws%3Aapigateway%3Aus-east-1%3A%3A%2Fv2%2Fapis%2F*",
+        "arn:aws:apigateway:us-east-1::/tags/arn%3Aaws%3Aapigateway%3Aus-east-1%3A%3A%2Fapis%2F*"
+      ],
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/App": "pantry-food-inventory"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "App",
+            "httpapi:createdBy"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "TagPantryHttpApiStages",
+      "Effect": "Allow",
+      "Action": [
+        "apigateway:TagResource",
+        "apigateway:POST",
+        "apigateway:PATCH",
+        "apigateway:PUT"
+      ],
+      "Resource": "arn:aws:apigateway:us-east-1::/apis/*/stages*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/App": "pantry-food-inventory"
         }
       }
     },
