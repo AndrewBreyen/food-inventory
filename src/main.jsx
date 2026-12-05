@@ -5,7 +5,7 @@ import { confirmResetPassword, confirmSignIn, fetchAuthSession, getCurrentUser, 
 import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { Hub, defaultStorage, sessionStorage } from 'aws-amplify/utils';
 import './styles.css';
-import { scanLocations, stockLocations, totalStock } from './locations.js';
+import { scanLocation, scanLocations, stockLocations, totalStock } from './locations.js';
 import { auditFeedLimit, auditScanLifetimeMs, deleteAllConfirmation, inventoryResetBatchSize, legacyAuditId, scanModes, testScanBarcode } from './scan-commands.js';
 import { expirationQueueOrder, formatExpirationEntry, formatExpirationInput, parseExpirationEntry } from './expiration.js';
 
@@ -583,6 +583,7 @@ function App({ signedInEmail, onSignOut }) {
   const [expirationCategory, setExpirationCategory] = useState('Pantry');
   const [locationFilter, setLocationFilter] = useState('');
   const [scannerSettings, setScannerSettings] = useState(() => cloudAuth ? null : { mode: 'add' });
+  const [expirationLocation, setExpirationLocation] = useState('Cabinets');
   const [savingScanner, setSavingScanner] = useState(false);
   const [barcode, setBarcode] = useState('');
   const [dialog, setDialog] = useState(null);
@@ -806,6 +807,9 @@ function App({ signedInEmail, onSignOut }) {
     return () => { active = false; window.clearTimeout(timer); };
   }, [showExpirationQueue]);
   const rememberedLocation = scannerSettings?.location;
+  useEffect(() => {
+    if (rememberedLocation) setExpirationLocation(rememberedLocation);
+  }, [rememberedLocation]);
   const activeDestination = action === 'add' ? rememberedLocation : undefined;
   const scannerBusy = !scannerSettings || savingScanner || data.inventoryResetInProgress;
   const scanDisabled = scannerBusy || (action === 'add' && !activeDestination);
@@ -981,7 +985,7 @@ function App({ signedInEmail, onSignOut }) {
     const pending = data.pendingScans.find(item => item.barcode === request.barcode);
     setDialog({
       type: 'product', barcode: request.barcode, expirationRequest: request,
-      initialLocation: rememberedLocation || '', initialCategory: expirationCategory, pendingCount: pending?.count, pendingDelta: pending?.delta,
+      initialLocation: expirationLocation, initialCategory: expirationCategory, pendingCount: pending?.count, pendingDelta: pending?.delta,
       pendingStock: pending?.stockByLocation, details: pending?.productDetails,
       lookUpOnOpen: lookUpOnOpen ?? (!pending?.lookupAfter || pending.lookupAfter <= Date.now()),
     });
@@ -993,7 +997,7 @@ function App({ signedInEmail, onSignOut }) {
       name: details.name,
       brand: details.brand || '',
       category: expirationCategory,
-      location: rememberedLocation || 'Pantry',
+      location: expirationLocation,
       quantity: Math.max(1, pending?.count || 1),
       unit: 'item',
       pendingDelta: pending?.delta,
@@ -1110,12 +1114,20 @@ function App({ signedInEmail, onSignOut }) {
               {scanLocations.map(location => <button type="button" key={location} aria-pressed={activeDestination === location} disabled={scannerBusy} onClick={() => chooseScanMode('add', location)}>{location}</button>)}
             </div>
           </div>}
-          {settingExpiration && <div className="scan-destination" role="group" aria-label="Category for new foods">
-            <span>New foods</span>
-            <div>
-              {categories.map(item => <button type="button" key={item} aria-pressed={expirationCategory === item} disabled={scannerBusy} onClick={() => setExpirationCategory(item)}>{item}</button>)}
+          {settingExpiration && <>
+            <div className="scan-destination" role="group" aria-label="Storage location for new foods">
+              <span>Add to</span>
+              <div>
+                {scanLocations.map(location => <button type="button" key={location} aria-pressed={expirationLocation === location} disabled={scannerBusy} onClick={() => setExpirationLocation(location)}>{location}</button>)}
+              </div>
             </div>
-          </div>}
+            <div className="scan-destination" role="group" aria-label="Category for new foods">
+              <span>New foods</span>
+              <div>
+                {categories.map(item => <button type="button" key={item} aria-pressed={expirationCategory === item} disabled={scannerBusy} onClick={() => setExpirationCategory(item)}>{item}</button>)}
+              </div>
+            </div>
+          </>}
           <form className="scan-form" onSubmit={submitScan}>
             <span className="input-scan-icon" aria-hidden="true">⌕</span>
             <input ref={scanInput} value={barcode} onChange={e => setBarcode(e.target.value)} placeholder="Scan barcode or type it here…" aria-label="Barcode" />
