@@ -52,12 +52,20 @@ Parameters:
     Default: ''
     AllowedPattern: '^([a-zA-Z0-9]+)?$'
     Description: Optional public OAuth client ID in the household user pool for GitHub Pages.
+Rules:
+  ExistingWebBucketRequiresCloudFrontOff:
+    RuleCondition: !Equals [!Ref UseExistingInventoryWebBucket, 'true']
+    Assertions:
+      - Assert: !Equals [!Ref UseCloudFront, 'false']
+        AssertDescription: UseCloudFront must be false when reusing an existing web bucket.
 Conditions:
   HasExistingHouseholdUserPool: !Not [!Equals [!Ref ExistingHouseholdUserPoolId, '']]
   CreateHouseholdUserPool: !Equals [!Ref ExistingHouseholdUserPoolId, '']
   CreateWebAssetsBucket: !Equals [!Ref UseExistingInventoryWebBucket, 'false']
   HasInventoryWebBucketName: !Not [!Equals [!Ref InventoryWebBucketName, '']]
-  UseCloudFrontDistribution: !Equals [!Ref UseCloudFront, 'true']
+  UseCloudFrontDistribution: !And
+    - !Equals [!Ref UseCloudFront, 'true']
+    - !Equals [!Ref UseExistingInventoryWebBucket, 'false']
   HasGitHubPagesClient: !Not [!Equals [!Ref GitHubPagesUserPoolClientId, '']]
 Resources:
   ProductsTable:
@@ -220,7 +228,49 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/${InventoryRuntimeNamePrefix}-InventoryApi-live
+      KmsKeyId: !GetAtt InventoryLogKey.Arn
       RetentionInDays: 7
+      Tags:
+        - Key: App
+          Value: pantry-food-inventory
+  InventoryLogKey:
+    Type: AWS::KMS::Key
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Encrypts the inventory Lambda log group with a customer-managed key
+        must:
+          - Keep CloudWatch Logs access scoped to this log group's encryption context
+          - Retain the key while encrypted log events may still need to be read
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: !Sub Customer-managed key for ${InventoryRuntimeNamePrefix} Lambda logs
+      EnableKeyRotation: true
+      KeySpec: SYMMETRIC_DEFAULT
+      KeyUsage: ENCRYPT_DECRYPT
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountIAMPermissions
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
+            Action: kms:*
+            Resource: '*'
+          - Sid: AllowCloudWatchLogsEncryption
+            Effect: Allow
+            Principal:
+              Service: !Sub logs.${AWS::Region}.${AWS::URLSuffix}
+            Action:
+              - kms:Encrypt*
+              - kms:Decrypt*
+              - kms:ReEncrypt*
+              - kms:GenerateDataKey*
+              - kms:Describe*
+            Resource: '*'
+            Condition:
+              ArnEquals:
+                kms:EncryptionContext:aws:logs:arn: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${InventoryRuntimeNamePrefix}-InventoryApi-live
       Tags:
         - Key: App
           Value: pantry-food-inventory
@@ -243,42 +293,62 @@ Resources:
       Tags:
         - Key: App
           Value: pantry-food-inventory
-      Policies:
-        - PolicyName: InventoryTableAccess
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Effect: Allow
-                Action:
-                  - dynamodb:GetItem
-                  - dynamodb:PutItem
-                  - dynamodb:Query
-                  - dynamodb:UpdateItem
-                  - dynamodb:DeleteItem
-                Resource:
-                  - !GetAtt ProductsTable.Arn
-                  - !GetAtt EventsTable.Arn
-                  - !GetAtt ScansTable.Arn
-                  - !GetAtt SettingsTable.Arn
-              - Effect: Allow
-                Action: dynamodb:ConditionCheckItem
-                Resource:
-                  - !GetAtt ProductsTable.Arn
-                  - !GetAtt EventsTable.Arn
-                  - !GetAtt ScansTable.Arn
-                  - !GetAtt SettingsTable.Arn
-                Condition:
-                  StringEquals:
-                    dynamodb:EnclosingOperation: TransactWriteItems
-        - PolicyName: InventoryLogWrite
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Effect: Allow
-                Action:
-                  - logs:CreateLogStream
-                  - logs:PutLogEvents
-                Resource: !Sub ${InventoryLogGroup.Arn}:*
+  InventoryTableAccessPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keeps the Lambda's table permissions in an attached managed policy
+        must:
+          - Limit data access to the four inventory tables
+          - Keep condition checks restricted to transactional writes
+    Properties:
+      ManagedPolicyName: !Sub ${InventoryRuntimeNamePrefix}-InventoryTableAccess-live
+      Roles:
+        - !Ref InventoryLambdaRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - dynamodb:GetItem
+              - dynamodb:PutItem
+              - dynamodb:Query
+              - dynamodb:UpdateItem
+              - dynamodb:DeleteItem
+            Resource:
+              - !GetAtt ProductsTable.Arn
+              - !GetAtt EventsTable.Arn
+              - !GetAtt ScansTable.Arn
+              - !GetAtt SettingsTable.Arn
+          - Effect: Allow
+            Action: dynamodb:ConditionCheckItem
+            Resource:
+              - !GetAtt ProductsTable.Arn
+              - !GetAtt EventsTable.Arn
+              - !GetAtt ScansTable.Arn
+              - !GetAtt SettingsTable.Arn
+            Condition:
+              StringEquals:
+                dynamodb:EnclosingOperation: TransactWriteItems
+  InventoryLogWritePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Gives the Lambda permission to write only to its configured log group
+        must:
+          - Do not add wildcard log group access
+    Properties:
+      ManagedPolicyName: !Sub ${InventoryRuntimeNamePrefix}-InventoryLogWrite-live
+      Roles:
+        - !Ref InventoryLambdaRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action:
+              - logs:CreateLogStream
+              - logs:PutLogEvents
+            Resource: !Sub ${InventoryLogGroup.Arn}:*
   InventoryApiFunction:
     Type: AWS::Serverless::Function
     Metadata:
@@ -467,12 +537,94 @@ Resources:
             Status: Enabled
             NoncurrentVersionExpiration:
               NoncurrentDays: 7
+      LoggingConfiguration:
+        DestinationBucketName: !Ref WebAssetsAccessLogsBucket
+        LogFilePrefix: web-assets/
       Tags:
         - Key: App
           Value: pantry-food-inventory
+  WebAssetsAccessLogsBucket:
+    Type: AWS::S3::Bucket
+    Condition: CreateWebAssetsBucket
+    Metadata:
+      guard:
+        SuppressedRules:
+          - S3_BUCKET_LOGGING_ENABLED
+      com.aws.cloudformation.Context:
+        why: Dedicated destination for server access logs from WebAssetsBucket; S3 does not allow a logging bucket to deliver its logs to itself
+        must:
+          - Keep public access blocked and default encryption enabled
+          - Limit writes to the S3 log delivery service from WebAssetsBucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldAccessLogs
+            Status: Enabled
+            ExpirationInDays: 90
+      Tags:
+        - Key: App
+          Value: pantry-food-inventory
+  WebAssetsAccessLogsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: CreateWebAssetsBucket
+    Metadata:
+      guard:
+        SuppressedRules:
+          - S3_BUCKET_SSL_REQUESTS_ONLY
+      com.aws.cloudformation.Context:
+        why: The policy denies non-TLS traffic with bucket-scoped resource ARNs; the registry rule only recognizes Resource '*'
+        must:
+          - Keep the DenyInsecureTransport statement scoped to the bucket and its objects
+    Properties:
+      Bucket: !Ref WebAssetsAccessLogsBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt WebAssetsAccessLogsBucket.Arn
+              - !Sub ${WebAssetsAccessLogsBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+          - Sid: AllowS3ServerAccessLogDelivery
+            Effect: Allow
+            Principal:
+              Service: logging.s3.amazonaws.com
+            Action: s3:PutObject
+            Resource: !Sub ${WebAssetsAccessLogsBucket.Arn}/*
+            Condition:
+              ArnLike:
+                aws:SourceArn: !GetAtt WebAssetsBucket.Arn
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
   WebAssetsBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Condition: UseCloudFrontDistribution
+    Metadata:
+      guard:
+        SuppressedRules:
+          - S3_BUCKET_SSL_REQUESTS_ONLY
+      com.aws.cloudformation.Context:
+        why: The policy denies non-TLS traffic with bucket-scoped resource ARNs; the registry rule only recognizes Resource '*'
+        must:
+          - Keep the DenyInsecureTransport statement scoped to the bucket and its objects
     Properties:
       Bucket: !Ref WebAssetsBucket
       PolicyDocument:
@@ -487,7 +639,7 @@ Resources:
               - !Sub ${WebAssetsBucket.Arn}/*
             Condition:
               Bool:
-                aws:SecureTransport: 'false'
+                aws:SecureTransport: false
           - Sid: AllowCloudFrontOriginAccessControl
             Effect: Allow
             Principal:

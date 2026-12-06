@@ -59,9 +59,9 @@ This model suits a small household and key-based lookups. If expiration tracking
 
 `infra/food-inventory.yaml` is an AWS SAM template. SAM defines the Lambda function, authenticated HTTP API routes, and their connection; CloudFormation still creates and manages the stack and the remaining AWS resources. The function source is bundled locally, then SAM uploads the built package to the existing artifact bucket under the `inventory-api/` prefix.
 
-AWS requires account verification to create this account's CloudFront distribution, so deploy with `UseCloudFront=false` until that is resolved. A failed recovery left the `pantry-food-inventory-service` stack in `ROLLBACK_COMPLETE`; its API, Lambda, and Cognito app client were removed. The inventory table, user pool, and assets bucket were retained. CloudFormation only permits deleting a stack in `ROLLBACK_COMPLETE`, so recovery requires deleting and recreating the stack while passing those retained resources as existing-resource parameters.
+AWS requires account verification to create this account's CloudFront distribution, so deploy with `UseCloudFront=false` until that is resolved. The live `pantry-food-inventory-service` stack reuses its existing Cognito user pool and assets bucket. S3 access logging is configured for the stack-created bucket path; the reused external bucket is not managed by this stack and does not receive that setting.
 
-The CloudFormation execution role `PantryFoodInventoryCloudFormationExecution` and artifact bucket already exist. Its permissions are split across inline policies; use `infra/cloudformation-execution-policy.json` as the desired permission reference and merge changes into the existing API Gateway policies rather than replacing one policy with the entire file. API Gateway V2 `TagResource` requires `apigateway:PATCH`, `apigateway:POST`, and `apigateway:PUT` on the URL-encoded API ARN under `/tags/`. For the generated stage, this account also required the literal `apigateway:TagResource` action on `/apis/*/stages*`, conditioned on `App=pantry-food-inventory`.
+The CloudFormation execution role `PantryFoodInventoryCloudFormationExecution` and artifact bucket already exist. Use `infra/cloudformation-execution-policy.json` as the desired permission reference and merge changes into the existing API Gateway policies rather than replacing one policy with the entire file. The scoped permissions for the log key, managed Lambda policies, and bucket logging are in `infra/cloudformation-security-hardening-policy.json`; the live role has this document attached as the `PantryFoodInventorySecurityHardening` managed policy because IAM's inline-policy size limit was reached. API Gateway V2 `TagResource` requires `apigateway:PATCH`, `apigateway:POST`, and `apigateway:PUT` on the URL-encoded API ARN under `/tags/`. For the generated stage, this account also required the literal `apigateway:TagResource` action on `/apis/*/stages*`, conditioned on `App=pantry-food-inventory`.
 
 After updating the execution role permissions, build the Lambda bundle and deploy from a shell with AWS credentials that can upload to the artifact bucket and pass the execution role:
 
@@ -78,15 +78,17 @@ sam deploy \
   --s3-bucket pantry-artifacts-475693412214-us-east-1-an \
   --s3-prefix inventory-api \
   --role-arn arn:aws:iam::475693412214:role/PantryFoodInventoryCloudFormationExecution \
-  --capabilities CAPABILITY_NAMED_IAM \
+  --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
   --parameter-overrides \
     UseCloudFront=false \
     UseExistingInventoryWebBucket=true \
     InventoryWebBucketName=pantry-food-inventory-service-webassetsbucket-zhlnwgixlpnw \
     ExistingHouseholdUserPoolId=us-east-1_b3ywbIS7E \
     GitHubPagesUserPoolClientId=30orj0saoq7m1qfmi9jriungi1 \
-    ScannerTokenSha256=bf225bdaa8a8943a83fe0312d1cc66d4fbe370f451e96a30466b2c90bd8e9c26
+    ScannerTokenSha256="${SCANNER_TOKEN_SHA256:-}"
 ```
+
+Set `SCANNER_TOKEN_SHA256` from a secure local environment variable when scanner access is enabled; do not store the digest in this file or in source control.
 
 SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained assets bucket and user pool; SAM creates a fresh API, Lambda, Cognito app client, and the four DynamoDB tables.
 
