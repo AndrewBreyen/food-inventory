@@ -117,9 +117,7 @@ test('stopping Audit clears the Eyoyo feed and resumes the previous destination'
   assert.equal(item.statusCode, 200);
   assert.equal(JSON.parse(item.body).event.location, 'Fridge');
   assert.deepEqual(stockUpdate, { Cabinets: 2, Fridge: 1 });
-  assert.equal(expirationPrompts.length, 1);
-  assert.equal(expirationPrompts[0][':productName'], 'Soup');
-  assert.equal(expirationPrompts[0][':afterAdd'], true);
+  assert.deepEqual(expirationPrompts, []);
 
   const scannerEvent = {
     pk: 'HOME#primary',

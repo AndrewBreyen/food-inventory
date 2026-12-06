@@ -61,17 +61,17 @@ function ExpirationDateField({ value, onChange, autoFocus, required = true }) {
   </label>;
 }
 
-function ProductDialog({ onClose, onSave, initialBarcode = '', initialLocation = 'Pantry', initialCategory, pendingCount = 0, pendingDelta, pendingStock, initialDetails, lookUpOnOpen, expirationRequest }) {
+function ProductDialog({ onClose, onSave, existingProduct, initialBarcode = '', initialLocation = 'Pantry', initialCategory, pendingCount = 0, pendingDelta, pendingStock, initialDetails, lookUpOnOpen, expirationRequest }) {
   const startingQuantity = pendingDelta === undefined ? Math.max(1, pendingCount) : Math.max(0, pendingDelta);
   const assigned = totalStock(pendingStock || {});
   const [form, setForm] = useState({
-    barcode: initialBarcode,
-    name: initialDetails?.name || '',
-    brand: initialDetails?.brand || '',
-    category: initialCategory || initialDetails?.category || 'Pantry',
-    location: expirationRequest ? (scanLocation(initialLocation) || 'Cabinets') : initialLocation,
-    quantity: startingQuantity,
-    unit: 'item',
+    barcode: existingProduct?.barcode || initialBarcode,
+    name: existingProduct?.name || initialDetails?.name || '',
+    brand: existingProduct?.brand || initialDetails?.brand || '',
+    category: existingProduct?.category || initialCategory || initialDetails?.category || 'Pantry',
+    location: expirationRequest ? (scanLocation(initialLocation) || 'Cabinets') : existingProduct?.location || initialLocation,
+    quantity: existingProduct?.quantity ?? startingQuantity,
+    unit: existingProduct?.unit || 'item',
   });
   const [source, setSource] = useState(initialDetails);
   const [lookup, setLookup] = useState('');
@@ -113,7 +113,7 @@ function ProductDialog({ onClose, onSave, initialBarcode = '', initialLocation =
     event.preventDefault();
     if (saving) return;
     setSaveError('');
-    const details = { ...form };
+    const details = { ...form, ...(existingProduct && { productId: existingProduct.id }) };
     if (form.barcode === initialBarcode && pendingCount > 0) details.pendingDelta = pendingDelta ?? pendingCount;
     if (expirationRequest) {
       if (date.trim() || !expirationRequest.afterAdd) {
@@ -129,24 +129,25 @@ function ProductDialog({ onClose, onSave, initialBarcode = '', initialLocation =
   }
   return <div className="scrim" onMouseDown={e => !saving && e.target === e.currentTarget && onClose()}>
     <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="product-heading" onSubmit={submit}>
-      <div className="dialog-top"><div><span className="eyebrow">YOUR INVENTORY</span><h2 id="product-heading">Add a food</h2></div><button type="button" className="close-btn" onClick={onClose} disabled={saving} aria-label="Close">×</button></div>
-      <p className="muted">{expirationRequest ? 'Add the scanned product and its expiration date.' : 'Save it once, then every scan can update its quantity.'}</p>
-      <label>Barcode <div className="lookup-row"><input value={form.barcode} readOnly={Boolean(expirationRequest)} onChange={e => set('barcode', e.target.value)} placeholder="Scan or enter a barcode" /><button className="button button-light" type="button" onClick={findProduct}>Look up</button></div></label>
+      <div className="dialog-top"><div><span className="eyebrow">YOUR INVENTORY</span><h2 id="product-heading">{existingProduct ? 'Edit food' : 'Add a food'}</h2></div><button type="button" className="close-btn" onClick={onClose} disabled={saving} aria-label="Close">×</button></div>
+      <p className="muted">{existingProduct ? 'Update the food details. Use the row controls to change stock.' : expirationRequest ? 'Add the scanned product and its expiration date.' : 'Save it once, then every scan can update its quantity.'}</p>
+      <label>Barcode <div className="lookup-row"><input value={form.barcode} readOnly={Boolean(expirationRequest || existingProduct)} onChange={e => set('barcode', e.target.value)} placeholder="Scan or enter a barcode" />{!existingProduct && <button className="button button-light" type="button" onClick={findProduct}>Look up</button>}</div></label>
       {lookup && <div className="lookup-note">{lookup}</div>}
       {source && source.code.replace(/^0+/, '') === form.barcode.trim().replace(/^0+/, '') &&
         <div className="lookup-note">Details from <a href={`https://world.openfoodfacts.org/product/${source.code}`} target="_blank" rel="noreferrer">Open Food Facts</a>. Review before saving.</div>}
       <label>Food name<input required autoFocus value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Rolled oats" /></label>
       <div className="form-grid"><label>Brand<input value={form.brand} onChange={e => set('brand', e.target.value)} placeholder="Optional" /></label><label>Category<select value={form.category} onChange={e => set('category', e.target.value)}>{categories.map(c => <option key={c}>{c}</option>)}</select></label></div>
-      <div className="form-grid"><label>Starting amount<input type="number" min="0" step="1" value={form.quantity} readOnly={assigned > 0} onChange={e => set('quantity', e.target.value)} /></label><label>Unit<input value={form.unit} onChange={e => set('unit', e.target.value)} placeholder="item, bag, jar…" /></label></div>
-      {assigned > 0 && <p className="lookup-note">Scanned to {stockSummary(pendingStock)}</p>}
-      {(assigned === 0 || assigned < startingQuantity) && <label>{expirationRequest ? 'Add to' : assigned ? 'Store unassigned scans in' : 'Stored in'}
-        {expirationRequest
-          ? <select value={form.location} required onChange={e => set('location', e.target.value)}>{scanLocations.map(location => <option key={location}>{location}</option>)}</select>
-          : <input value={form.location} onChange={e => set('location', e.target.value)} />}
-      </label>}
+      {!existingProduct && <><div className="form-grid"><label>Starting amount<input type="number" min="0" step="1" value={form.quantity} readOnly={assigned > 0} onChange={e => set('quantity', e.target.value)} /></label><label>Unit<input value={form.unit} onChange={e => set('unit', e.target.value)} placeholder="item, bag, jar…" /></label></div>
+        {assigned > 0 && <p className="lookup-note">Scanned to {stockSummary(pendingStock)}</p>}
+        {(assigned === 0 || assigned < startingQuantity) && <label>{expirationRequest ? 'Add to' : assigned ? 'Store unassigned scans in' : 'Stored in'}
+          {expirationRequest
+            ? <select value={form.location} required onChange={e => set('location', e.target.value)}>{scanLocations.map(location => <option key={location}>{location}</option>)}</select>
+            : <input value={form.location} onChange={e => set('location', e.target.value)} />}
+        </label>}
+      </>}
       {expirationRequest && <ExpirationDateField value={date} onChange={setDate} required={!expirationRequest.afterAdd} />}
       {saveError && <p className="error-banner" role="alert">{saveError}</p>}
-      <div className="dialog-actions"><button type="button" className="button button-light" disabled={saving} onClick={onClose}>Cancel</button><button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save food'}</button></div>
+      <div className="dialog-actions"><button type="button" className="button button-light" disabled={saving} onClick={onClose}>Cancel</button><button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : existingProduct ? 'Save changes' : 'Save food'}</button></div>
     </form>
   </div>;
 }
@@ -998,7 +999,7 @@ function App({ signedInEmail, onSignOut }) {
     await api('/api/products', { method: 'POST', body: JSON.stringify(form) });
     if (form.expirationRequestId) forgetExpirationRequest(form.expirationRequestId);
     setDialog(null);
-    announce(`${form.name} saved`);
+    announce(form.productId ? `${form.name} updated` : `${form.name} saved`);
     await refresh().catch(err => setError(err.message));
   }
   function addExpirationProduct(request, { lookUpOnOpen } = {}) {
@@ -1222,7 +1223,7 @@ function App({ signedInEmail, onSignOut }) {
             : <div className="product-list">
               <div className="list-heading"><span>FOOD</span><span>LOCATION</span><span>IN STOCK</span><span>UPDATE</span></div>
               {filtered.map((product, i) => <article className="product-row" key={JSON.stringify([product.id, product.location])}>
-                <div className="food-cell"><div className={`food-emoji tone-${i % 5}`}>{foodEmoji(product.category)}</div><div><strong>{product.name}</strong><small>{[product.brand, product.category, product.barcode].filter(Boolean).join(' · ')}{product.catalogCode && <> · <a href={`https://world.openfoodfacts.org/product/${product.catalogCode}`} target="_blank" rel="noreferrer">Open Food Facts</a></>}</small>{product.expirationDate
+                <div className="food-cell"><div className={`food-emoji tone-${i % 5}`}>{foodEmoji(product.category)}</div><div><button type="button" className="food-edit-button" aria-label={`Edit ${product.name}`} onClick={() => setDialog({ type: 'product', product })}><strong>{product.name}</strong><span aria-hidden="true">✎</span></button><small>{[product.brand, product.category, product.barcode].filter(Boolean).join(' · ')}{product.catalogCode && <> · <a href={`https://world.openfoodfacts.org/product/${product.catalogCode}`} target="_blank" rel="noreferrer">Open Food Facts</a></>}</small>{product.expirationDate
                   ? <small>Expires <time dateTime={product.expirationDate}>{expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`))}</time></small>
                   : filtered.findIndex(item => item.id === product.id) === i && <button type="button" className="expiration-add" aria-label={`Add expiration date for ${product.name}`} disabled={expirationActionBarcode === product.barcode} onClick={() => requestExpirationDate(product)}>{expirationActionBarcode === product.barcode ? 'Opening date picker…' : 'Add expiration date'}</button>}</div></div>
                 <div className="location-cell"><span className="pin" aria-hidden="true">⌖</span>{product.location}</div>
@@ -1244,7 +1245,7 @@ function App({ signedInEmail, onSignOut }) {
         <footer>Made for the everyday rhythm of a home kitchen <span>✳</span></footer>
       </div>
     </main>
-    {dialog?.type === 'product' && <ProductDialog key={dialog.barcode} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} initialCategory={dialog.initialCategory} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => {
+    {dialog?.type === 'product' && <ProductDialog key={dialog.product?.id || dialog.barcode || 'new'} existingProduct={dialog.product} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} initialCategory={dialog.initialCategory} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => {
       if (dialog.expirationRequest) {
         const requestId = dialog.expirationRequest.id;
         setDeferredExpirationIds(current => new Set([...current, requestId]));

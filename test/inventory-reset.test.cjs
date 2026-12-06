@@ -97,7 +97,7 @@ test('only an admin can clear inventory, and interrupted resets can finish witho
     assert.equal(result.status, 'deleting');
   }
   assert.deepEqual(result, { status: 'inventory_deleted', mode: 'add', location: 'Freezer', auditId: request.id });
-  assert.deepEqual([...entries.keys()], [scannerKey, 'SCAN#receipt', resetKey]);
+  assert.deepEqual([...entries.keys()], [scannerKey, resetKey]);
   assert.equal(entries.get(scannerKey).mode, 'add');
   entries.set('PRODUCT#new-scan', { pk, sk: 'PRODUCT#new-scan' });
   assert.deepEqual(JSON.parse((await post(request, admin)).body), result);

@@ -7,6 +7,10 @@
 .pending-box-heading p{margin-bottom:0}
 .pending-box-heading .button{flex:none;padding:7px 10px;font-size:10px}
 @media(max-width:680px){.pending-box-heading{align-items:flex-start}.pending-box-heading .button{white-space:nowrap}}
+.food-edit-button{display:flex;align-items:center;gap:6px;border:0;background:transparent;color:inherit;text-align:left;padding:0}
+.food-edit-button>span{color:#9ba49b;font-size:12px}
+.food-edit-button:hover>span{color:#3d7654}
+.food-edit-button:hover strong{text-decoration:underline;text-underline-offset:3px}
 /* Cloud sign-in is only shown when Cognito settings are supplied at build time. */
 .auth-screen{min-height:100vh;display:grid;place-items:center;padding:24px;background:#f6f5f0}.auth-card{width:min(100%,420px);display:grid;gap:16px;padding:36px;background:#fff;border:1px solid #e8e5dc;border-radius:20px;box-shadow:0 16px 55px #242b1c12}.auth-card h1{margin:8px 0 0;font-size:32px}.auth-card>p{margin:0 0 8px;color:#77796f}.auth-card label{display:grid;gap:7px;font-weight:600}.auth-card input{width:100%;padding:12px;border:1px solid #deddd5;border-radius:9px;font:inherit}.auth-card .button{justify-content:center}.auth-loading{min-height:100vh;display:grid;place-items:center;color:#77796f}.signout-button{border:0;background:none;color:#77796f;text-align:left;padding:10px 0;cursor:pointer;font:inherit}
 

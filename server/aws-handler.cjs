@@ -533,12 +533,13 @@ exports.handler = async event => {
       const requestedQuantity = Math.max(0, Number(input.quantity || 0));
       if (!Number.isFinite(requestedQuantity)) return json(400, { error: 'Enter a valid quantity.' });
       const now = new Date().toISOString();
-      const id = barcode || randomUUID();
+      const id = barcode || input.productId || randomUUID();
       const key = { pk: home, sk: `PRODUCT#${id}` };
       const pendingKey = { pk: home, sk: `PENDING#${barcode}` };
       const [old, pending, prompt] = barcode ? await Promise.all([
         getItem(key), getItem(pendingKey), fromExpiration ? getItem(expirationKey(barcode)) : null,
-      ]) : [];
+      ]) : input.productId ? [await getItem(key), null, null] : [];
+      if (input.productId && (!old || old.id !== input.productId)) return json(404, { error: 'This food no longer exists. Refresh and try again.' });
       if (fromExpiration && prompt?.id !== expirationRequestId) return json(409, { error: 'This expiration prompt has already been handled.' });
       if (fromExpiration && !prompt.afterAdd && !expirationDate) return json(400, { error: 'Enter a valid expiration date.' });
       const details = {
@@ -549,6 +550,21 @@ exports.handler = async event => {
         if (fromExpiration) return resolveExpirationRequest(write, {
           action: expirationDate ? 'save_expiration' : 'skip_expiration', barcode, requestId: expirationRequestId, expirationDate,
         }, old);
+        if (input.productId) {
+          const fields = {
+            name: details.name, brand: details.brand, category: details.category, unit: details.unit,
+            updatedAt: now, revision: randomUUID(),
+          };
+          const result = await db.send(new UpdateCommand({
+            TableName: tables.products, Key: key,
+            UpdateExpression: `SET ${Object.keys(fields).map(field => `#${field} = :${field}`).join(', ')}`,
+            ConditionExpression: 'id = :productId',
+            ExpressionAttributeNames: Object.fromEntries(Object.keys(fields).map(field => [`#${field}`, field])),
+            ExpressionAttributeValues: { ...Object.fromEntries(Object.entries(fields).map(([field, value]) => [`:${field}`, value])), ':productId': input.productId },
+            ReturnValues: 'ALL_NEW',
+          }));
+          return json(200, { product: productRow(result.Attributes) });
+        }
         const fields = Object.entries(details);
         const result = await db.send(new UpdateCommand({
           TableName: tables.products, Key: key,

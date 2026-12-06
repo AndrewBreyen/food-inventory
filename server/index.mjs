@@ -123,7 +123,10 @@ const server = createServer(async (req, res) => {
       const requestedQuantity = Math.max(0, Number(input.quantity || 0));
       if (!Number.isFinite(requestedQuantity)) return json(res, 400, { error: 'Enter a valid quantity.' });
       const product = await updateState(state => {
-        const existing = barcode && state.products.find(item => item.barcode === barcode);
+        const existing = input.productId
+          ? state.products.find(item => item.id === input.productId)
+          : barcode && state.products.find(item => item.barcode === barcode);
+        if (input.productId && !existing) return { error: 'This food no longer exists. Refresh and try again.' };
         if (fromExpiration) {
           const request = state.expirationRequests.find(item => item.barcode === barcode && item.id === expirationRequestId);
           if (!request) return null;
@@ -138,7 +141,7 @@ const server = createServer(async (req, res) => {
           existing.name = input.name.trim();
           existing.brand = (input.brand || '').trim();
           existing.category = input.category || existing.category || 'Other';
-          existing.location = input.location || existing.location || 'Pantry';
+          if (!input.productId) existing.location = input.location || existing.location || 'Pantry';
           existing.unit = input.unit || existing.unit || 'item';
           existing.updatedAt = new Date().toISOString();
           return existing;
@@ -161,7 +164,7 @@ const server = createServer(async (req, res) => {
         state.pendingScans = state.pendingScans.filter(scan => scan.barcode !== barcode);
         return created;
       });
-      if (product?.error) return json(res, 400, product);
+      if (product?.error) return json(res, input.productId ? 404 : 400, product);
       return product ? json(res, 201, { product }) : json(res, 409, { error: 'This expiration prompt has already been handled.' });
     }
 
