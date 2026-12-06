@@ -1,6 +1,6 @@
-const { GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
-const { deleteAllConfirmation, inventoryResetBatchSize } = require('../src/scan-commands.js');
-const { scanLocation } = require('../src/locations.js');
+import { GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { deleteAllConfirmation, inventoryResetBatchSize } from '../src/scan-commands.js';
+import { scanLocation } from '../src/locations.js';
 
 const adminGroup = 'inventory-admins';
 const recordsToClear = [
@@ -152,4 +152,4 @@ function inventoryReset(db, tables, pk, scannerKey) {
   return { read, beforeWrite, writer, advance };
 }
 
-module.exports = { inventoryReset, isInventoryAdmin, resetInProgress };
+export { inventoryReset, isInventoryAdmin, resetInProgress };

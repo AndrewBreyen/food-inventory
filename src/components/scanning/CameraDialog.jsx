@@ -1,0 +1,108 @@
+import { useEffect, useRef, useState } from 'react';
+
+export function CameraDialog({ onClose, onScan, location, audit, expiration, error }) {
+  const video = useRef(null);
+  const [message, setMessage] = useState('Starting camera…');
+  const continuous = Boolean(audit);
+  async function preferIOSMacroZoom(track) {
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+      || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (!isIOS || !track?.getCapabilities || !track.applyConstraints) return;
+    const zoom = track.getCapabilities().zoom;
+    if (!zoom || zoom.min > 2 || zoom.max < 2) return;
+    await track.applyConstraints({ advanced: [{ zoom: 2 }] }).catch(() => {});
+  }
+  useEffect(() => {
+    let stream;
+    let controls;
+    let active = true;
+    let timer;
+    let previousCode;
+    let missedFrames = 0;
+    function acceptCode(code) {
+      if (!active || !code) return;
+      missedFrames = 0;
+      if (code === previousCode) return;
+      previousCode = code;
+      if (!continuous) active = false;
+      onScan(code);
+    }
+    async function startZXing() {
+      const { BrowserMultiFormatReader } = await import('@zxing/browser');
+      if (!active || !video.current) return;
+      const reader = new BrowserMultiFormatReader();
+      controls = await reader.decodeFromConstraints(
+        { video: { facingMode: { ideal: 'environment' } }, audio: false },
+        video.current,
+        result => {
+          if (result) acceptCode(result.getText());
+          else if (++missedFrames >= 3) previousCode = undefined;
+        },
+      );
+      if (!active) {
+        controls.stop();
+        return;
+      }
+      await preferIOSMacroZoom(video.current.srcObject?.getVideoTracks?.()[0]);
+      setMessage(continuous ? 'Move the barcode out of view between items.' : 'Point the camera at a barcode');
+    }
+    function cameraErrorMessage(cameraError) {
+      if (cameraError?.name === 'NotAllowedError' || cameraError?.name === 'PermissionDeniedError') {
+        return 'Allow camera access in your browser or iOS Settings, then try again.';
+      }
+      if (cameraError?.name === 'NotFoundError') return 'No camera was found. Use the scan field or manual entry instead.';
+      return 'Camera access is unavailable. Use an HTTPS page and allow camera access, or use the scan field.';
+    }
+    (async () => {
+      try {
+        if (typeof window.BarcodeDetector !== 'function' || !navigator.mediaDevices?.getUserMedia) {
+          await startZXing();
+          return;
+        }
+        const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'qr_code'] });
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+        if (!active || !video.current) return stream.getTracks().forEach(track => track.stop());
+        video.current.srcObject = stream;
+        await preferIOSMacroZoom(stream.getVideoTracks()[0]);
+        await video.current.play();
+        if (!active) return;
+        setMessage(continuous ? 'Move the barcode out of view between items.' : 'Point the camera at a barcode');
+        async function detect() {
+          if (!active) return;
+          try {
+            if (video.current.readyState >= 2) {
+              const codes = await detector.detect(video.current);
+              if (!active) return;
+              const code = codes[0]?.rawValue;
+              if (code) {
+                acceptCode(code);
+              } else if (++missedFrames >= 3) {
+                previousCode = undefined;
+              }
+            }
+          } catch { /* Keep scanning while the camera focuses. */ }
+          if (active) timer = window.setTimeout(detect, 280);
+        }
+        detect();
+      } catch (cameraError) {
+        if (active) setMessage(cameraErrorMessage(cameraError));
+      }
+    })();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controls?.stop();
+      stream?.getTracks().forEach(track => track.stop());
+      if (video.current) video.current.srcObject = null;
+    };
+  }, [continuous, onScan]);
+  return <div className="scrim" onMouseDown={e => e.target === e.currentTarget && onClose()}>
+    <section className="dialog camera-dialog" role="dialog" aria-modal="true" aria-labelledby="camera-title">
+      <div className="dialog-top"><h2 id="camera-title">{audit ? 'Audit barcodes' : expiration ? 'Scan to set an expiration date' : location ? `Scan to ${location}` : 'Scan a barcode'}</h2><button className="close-btn" onClick={onClose} aria-label="Close camera">×</button></div>
+      <video ref={video} muted playsInline />
+      <p className="camera-message">{message}</p>
+      {error && <p className="camera-error" role="alert">{error}</p>}
+    </section>
+  </div>;
+}
+

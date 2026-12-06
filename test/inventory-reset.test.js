@@ -1,7 +1,7 @@
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
-const { handler } = require('../server/aws-handler.cjs');
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { handler } from '../server/aws-handler.mjs';
 
 test('only an admin can clear inventory, and interrupted resets can finish without clearing new scans', async t => {
   const pk = 'HOME#primary';

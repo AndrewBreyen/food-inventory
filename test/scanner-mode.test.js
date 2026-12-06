@@ -1,8 +1,8 @@
-const assert = require('node:assert/strict');
-const { createHash } = require('node:crypto');
-const { test } = require('node:test');
-const { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
-const { handler } = require('../server/aws-handler.cjs');
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { test } from 'node:test';
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { handler } from '../server/aws-handler.mjs';
 
 test('stopping Audit clears the Eyoyo feed and resumes the previous destination', async t => {
   const token = 'a'.repeat(64);

@@ -1,13 +1,15 @@
-const { createHash, randomUUID, timingSafeEqual } = require('node:crypto');
-const { readFile } = require('node:fs/promises');
-const { join } = require('node:path');
-const { DynamoDBClient } = require('@aws-sdk/client-dynamodb');
-const { DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
-const { canLookUpBarcode, lookUpBarcode } = require('./open-food-facts.cjs');
-const { initialStock, locationName, pendingChange, scanLocation, scanLocations, stockChange } = require('../src/locations.js');
-const { auditFeedLimit, auditScanLifetimeMs, auditScanResult, legacyAuditId, scanModes, testScanBarcode, testScanResult } = require('../src/scan-commands.js');
-const { expirationQueueOrder, makeExpirationRequest, validExpirationDate } = require('../src/expiration.js');
-const { inventoryReset, isInventoryAdmin, resetInProgress } = require('./inventory-reset.cjs');
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import foodFacts from './open-food-facts.cjs';
+import { initialStock, locationName, pendingChange, scanLocation, scanLocations, stockChange } from '../src/locations.js';
+import { auditFeedLimit, auditScanLifetimeMs, auditScanResult, legacyAuditId, scanModes, testScanBarcode, testScanResult } from '../src/scan-commands.js';
+import { expirationQueueOrder, makeExpirationRequest, validExpirationDate } from '../src/expiration.js';
+import { inventoryReset, isInventoryAdmin, resetInProgress } from './inventory-reset.mjs';
+
+const { canLookUpBarcode, lookUpBarcode } = foodFacts;
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const tables = {
@@ -458,7 +460,7 @@ async function resolvePendingProduct(write, pending, source) {
   }
 }
 
-exports.handler = async event => {
+export const handler = async event => {
   if (event.type === 'REQUEST') {
     return { isAuthorized: event.routeKey === `POST ${scannerPath}` && authorizedScanner(event) };
   }

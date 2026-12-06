@@ -1,12 +1,12 @@
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-const { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } = require('@aws-sdk/lib-dynamodb');
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 
 process.env.PRODUCTS_TABLE_NAME = 'Products';
 process.env.EVENTS_TABLE_NAME = 'Events';
 process.env.SCANS_TABLE_NAME = 'Scans';
 process.env.SETTINGS_TABLE_NAME = 'Settings';
-const { handler } = require('../server/aws-handler.cjs');
+const { handler } = await import('../server/aws-handler.mjs');
 
 test('editing a food updates its details without changing stock or location', async t => {
   const product = {
