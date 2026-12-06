@@ -4,7 +4,7 @@ A household inventory app with barcode entry and a path to shared access across 
 
 ## Local development
 
-Use Node.js 22.12 or newer (`.nvmrc` points to 22). Run `npm install`, then `npm run dev`. Open the Vite address printed in the terminal. This mode uses a local API and saves data to `data/inventory.json`; that file is intentionally ignored by Git.
+Use Node.js 22.12 or newer (`.nvmrc` points to 22). Run `npm install`, then `./launch.sh`. Open the Vite address printed in the terminal. This default mode uses a local API and saves data to `data/inventory.json`; that file is intentionally ignored by Git. Run `./launch.sh aws` to use the shared AWS inventory instead. `./launch.sh --help` shows the options.
 
 To run the local UI against the live AWS API and inventory, run `npm run dev:aws` instead. It uses the Cognito and API settings in `public-aws/runtime-config.json` and signs in with the household account. Changes made in this mode update the shared live inventory. The config contains public client settings, not AWS credentials.
 
@@ -23,7 +23,35 @@ For iPhone camera access over the local network, run `npm run setup:dev-https` o
 
 The browser talks to one `/api` contract. Local development sends it to the local JSON server. The hosted app sends it through CloudFront to an authenticated API Gateway route and Lambda. Cognito provides household sign-in; browsers receive user tokens and never AWS credentials. A public app client uses Cognito's SRP flow, and self-registration is disabled so the household owner adds family accounts.
 
-The DynamoDB layout uses one household partition (`HOME#primary`) and sort-key prefixes for products, stock events, and unrecognized scans. It supports product/barcode lookup, household inventory loading, activity history, and stock updates. Stock and history writes are atomic together. Provisioned capacity starts at 2 read and 5 write units. Point-in-time recovery and deletion protection are enabled, and the table is retained on stack deletion.
+The hosted app uses four DynamoDB tables, each keyed by the household partition (`HOME#primary`) and a sort key: `Products` stores food records, `Events` stores stock history, `Scans` stores pending scans, audit results, expiration requests, and scanner replay receipts, and `Settings` stores scanner and inventory-reset settings. Stock changes and event writes remain atomic across tables. Each table uses on-demand billing, point-in-time recovery, deletion protection, and a retain policy.
+
+For the existing deployment, the old combined table is retained as the migration source. Pause inventory changes during cutover. Deploy the stack to create and connect the four tables, then copy the records before resuming use. Read the four table names from the stack outputs and run:
+
+```sh
+SOURCE_TABLE_NAME=pantry-food-inventory-live-InventoryTable-1SK4S9QR1WU3W \
+PRODUCTS_TABLE_NAME=YOUR-PRODUCTS-TABLE \
+EVENTS_TABLE_NAME=YOUR-EVENTS-TABLE \
+SCANS_TABLE_NAME=YOUR-SCANS-TABLE \
+SETTINGS_TABLE_NAME=YOUR-SETTINGS-TABLE \
+npm run migrate:dynamo
+```
+
+While inventory changes remain paused, rerun the copy if it is interrupted; it overwrites matching keys in the destination tables. Keep the old table until the new inventory has been checked.
+
+### Roll back to the combined table
+
+The migration leaves the old table untouched. If the app needs to return to it, pause inventory changes, restore the latest records from the four new tables, then redeploy the pre-cutover single-table version of the Lambda and template. The restore command replaces only the `HOME#primary` partition in the old table and requires an explicit flag:
+
+```sh
+OLD_TABLE_NAME=pantry-food-inventory-live-InventoryTable-1SK4S9QR1WU3W \
+PRODUCTS_TABLE_NAME=YOUR-PRODUCTS-TABLE \
+EVENTS_TABLE_NAME=YOUR-EVENTS-TABLE \
+SCANS_TABLE_NAME=YOUR-SCANS-TABLE \
+SETTINGS_TABLE_NAME=YOUR-SETTINGS-TABLE \
+npm run restore:dynamo -- --replace-old-household-data
+```
+
+The pre-cutover code and template are in Git revision `f2bb6e0f7e1ab1b3cd4f93d65f0aed31285542fe`. Keep the four new tables until the rollback is complete; they use a retain policy too.
 
 This model suits a small household and key-based lookups. If expiration tracking, reporting, complex filters, or multiple homes become central, revisit the schema and compare a relational database before building those features.
 
@@ -55,14 +83,12 @@ sam deploy \
     UseCloudFront=false \
     UseExistingInventoryWebBucket=true \
     InventoryWebBucketName=pantry-food-inventory-service-webassetsbucket-zhlnwgixlpnw \
-    InventoryTableName=pantry-food-inventory-live-InventoryTable-1SK4S9QR1WU3W \
-    ExistingInventoryTableArn=arn:aws:dynamodb:us-east-1:475693412214:table/pantry-food-inventory-live-InventoryTable-1SK4S9QR1WU3W \
     ExistingHouseholdUserPoolId=us-east-1_b3ywbIS7E \
     GitHubPagesUserPoolClientId=30orj0saoq7m1qfmi9jriungi1 \
     ScannerTokenSha256=bf225bdaa8a8943a83fe0312d1cc66d4fbe370f451e96a30466b2c90bd8e9c26
 ```
 
-SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained table, bucket, and user pool; SAM creates a fresh API, Lambda, and Cognito app client. Keep the inventory table name and ARN paired.
+SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained assets bucket and user pool; SAM creates a fresh API, Lambda, Cognito app client, and the four DynamoDB tables.
 
 The API Gateway-hosted app includes the public sign-in page and compiled assets. The Lambda package generates the public Cognito settings from its environment. Inventory requests still require Cognito sign-in, and Home Assistant uses its own credential.
 
@@ -99,7 +125,7 @@ IOS_DEVICE_ID=YOUR_DEVICE_ID
 
 Find the device ID with `xcrun devicectl list devices`, then run `./ios-build-install.sh` to build, sign, and install the app. You can pass the device name or ID as an argument to override the local setting. To rebuild after web changes, run `npm run ios:sync`; open the native project with `npm run ios:open`.
 
-AWS usage can incur charges. DynamoDB uses provisioned capacity within the service's published free allowance, if available on the account. S3, CloudFront, API Gateway, Lambda, Cognito, backups, logs, and data transfer also have account-specific pricing and free-tier rules. Check current pricing and billing alerts before deploying; free-tier eligibility and remaining credits could not be verified from the connected role.
+AWS usage can incur charges. DynamoDB uses on-demand capacity. S3, CloudFront, API Gateway, Lambda, Cognito, backups, logs, and data transfer also have account-specific pricing and free-tier rules. Check current pricing and billing alerts before deploying; free-tier eligibility and remaining credits could not be verified from the connected role.
 
 ## Scanner path
 

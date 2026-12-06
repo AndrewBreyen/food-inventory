@@ -585,6 +585,7 @@ function App({ signedInEmail, onSignOut }) {
   const [scannerSettings, setScannerSettings] = useState(() => cloudAuth ? null : { mode: 'add' });
   const [expirationLocation, setExpirationLocation] = useState('Cabinets');
   const [savingScanner, setSavingScanner] = useState(false);
+  const [clearingPendingScans, setClearingPendingScans] = useState(false);
   const [barcode, setBarcode] = useState('');
   const [dialog, setDialog] = useState(null);
   const [toast, setToast] = useState('');
@@ -974,6 +975,25 @@ function App({ signedInEmail, onSignOut }) {
     setScannerPopup(null);
     announce('Inventory cleared. Scanner is ready in Add mode.');
   }
+  async function clearPendingScans() {
+    const count = data.pendingScans.length;
+    if (!count || clearingPendingScans) return;
+    if (!window.confirm(`Clear all ${count} pending scan${count === 1 ? '' : 's'}? Products and inventory will stay unchanged.`)) return;
+    setClearingPendingScans(true);
+    setError('');
+    try {
+      await scanQueue.current;
+      const result = await api('/api/scans', {
+        method: 'POST', body: JSON.stringify({ action: 'clear_pending_scans' }),
+      });
+      await refresh();
+      announce(`${result.deleted} pending scan${result.deleted === 1 ? '' : 's'} cleared`);
+    } catch (failure) {
+      setError(`Could not clear pending scans. ${failure.message}`);
+    } finally {
+      setClearingPendingScans(false);
+    }
+  }
   async function saveProduct(form) {
     await api('/api/products', { method: 'POST', body: JSON.stringify(form) });
     if (form.expirationRequestId) forgetExpirationRequest(form.expirationRequestId);
@@ -1189,7 +1209,7 @@ function App({ signedInEmail, onSignOut }) {
             <label className="filter-wrap"><span>Location</span><select aria-label="Filter by location" value={locationFilter} onChange={e => setLocationFilter(e.target.value)}><option value="">All locations</option>{locationOptions.map(location => <option key={location}>{location}</option>)}</select></label>
           </div>
           {data.pendingScans.length > 0 && <div className="pending-box">
-            <div><strong>{data.pendingScans.length} pending scan{data.pendingScans.length > 1 ? 's' : ''}</strong><p>Add details for barcodes that haven’t been matched automatically.</p></div>
+            <div className="pending-box-heading"><div><strong>{data.pendingScans.length} pending scan{data.pendingScans.length > 1 ? 's' : ''}</strong><p>Add details for barcodes that haven’t been matched automatically.</p></div><button type="button" className="button button-light" disabled={clearingPendingScans} onClick={clearPendingScans}>{clearingPendingScans ? 'Clearing…' : 'Clear pending scans'}</button></div>
             <div className="pending-list">{data.pendingScans.map(item => <button key={item.id} onClick={() => setDialog({
               type: 'product', barcode: item.barcode, pendingCount: item.count, pendingDelta: item.delta,
               pendingStock: item.stockByLocation, details: item.productDetails, lookUpOnOpen: !item.lookupAfter || item.lookupAfter <= Date.now(),

@@ -167,6 +167,14 @@ const server = createServer(async (req, res) => {
 
     if (url.pathname === '/api/scans' && req.method === 'POST') {
       const input = await body(req);
+      if (input.action === 'clear_pending_scans') {
+        const deleted = await updateState(state => {
+          const count = state.pendingScans.length;
+          state.pendingScans = [];
+          return count;
+        });
+        return json(res, 200, { status: 'pending_scans_cleared', deleted });
+      }
       if (input.action === 'delete_all_inventory') {
         if (!localAdmin(req)) return json(res, 403, { error: 'Open the app on this Mac to manage inventory.' });
         if (input.confirmation !== deleteAllConfirmation) return json(res, 400, { error: `Type ${deleteAllConfirmation} to confirm.` });

@@ -4,9 +4,9 @@ const { scanLocation } = require('../src/locations.js');
 
 const adminGroup = 'inventory-admins';
 const recordsToClear = [
-  ['PRODUCT#', 'products'], ['EVENT#', 'stock history'], ['PENDING#', 'pending scans'], ['EXPIRATION#', 'expiration scans'],
-  ['AUDIT#', 'audit results'], ['AUDITSCAN#', 'audit results'], ['AUDITMISS#', 'audit results'], ['AUDITFEED#', 'audit results'],
-  ['SCAN#', 'scan replay receipts'],
+  ['PRODUCT#', 'products', 'products'], ['EVENT#', 'stock history', 'events'], ['PENDING#', 'pending scans', 'scans'], ['EXPIRATION#', 'expiration scans', 'scans'],
+  ['AUDIT#', 'audit results', 'scans'], ['AUDITSCAN#', 'audit results', 'scans'], ['AUDITMISS#', 'audit results', 'scans'], ['AUDITFEED#', 'audit results', 'scans'],
+  ['SCAN#', 'scan replay receipts', 'scans'],
 ];
 const operationId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const leaseMs = 60_000;
@@ -22,9 +22,9 @@ function isInventoryAdmin(event) {
     .some(group => group.trim().replace(/^"|"$/g, '') === adminGroup);
 }
 
-function inventoryReset(db, table, pk, scannerKey) {
+function inventoryReset(db, tables, pk, scannerKey) {
   const Key = { pk, sk: 'SETTINGS#RESET' };
-  const resetItem = { TableName: table, Key };
+  const resetItem = { TableName: tables.settings, Key };
   const read = async () => (await db.send(new GetCommand({ ...resetItem, ConsistentRead: true }))).Item;
 
   async function beforeWrite() {
@@ -94,26 +94,26 @@ function inventoryReset(db, table, pk, scannerKey) {
       }
 
       for (let index = reset.prefixIndex; index < recordsToClear.length; index++) {
-        const [prefix, phase] = recordsToClear[index];
+        const [prefix, phase, tableName] = recordsToClear[index];
         const { Items = [], LastEvaluatedKey } = await db.send(new QueryCommand({
-          TableName: table, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
+          TableName: tables[tableName], KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
           ExpressionAttributeValues: { ':pk': pk, ':prefix': prefix },
           ProjectionExpression: 'pk, sk', ConsistentRead: true, Limit: limit,
         }));
         if (!Items.length) continue;
         await db.send(new TransactWriteCommand({ TransactItems: [
           { Update: progress(reset, LastEvaluatedKey ? index : index + 1) },
-          ...Items.map(Key => ({ Delete: { TableName: table, Key } })),
+          ...Items.map(Key => ({ Delete: { TableName: tables[tableName], Key } })),
         ] }));
         return retry({ phase, deleted: Items.length });
       }
 
-      const { Item: scanner } = await db.send(new GetCommand({ TableName: table, Key: scannerKey, ConsistentRead: true }));
+      const { Item: scanner } = await db.send(new GetCommand({ TableName: tables.settings, Key: scannerKey, ConsistentRead: true }));
       const location = scanLocation(scanner?.location) ?? null;
       await db.send(new TransactWriteCommand({ TransactItems: [
         { Update: progress(reset, recordsToClear.length, location) },
         { Update: {
-          TableName: table, Key: scannerKey, UpdateExpression: 'SET #mode = :add, auditId = :id',
+          TableName: tables.settings, Key: scannerKey, UpdateExpression: 'SET #mode = :add, auditId = :id',
           ExpressionAttributeNames: { '#mode': 'mode' }, ExpressionAttributeValues: { ':add': 'add', ':id': id },
         } },
       ] }));

@@ -16,6 +16,8 @@
     "ios:open": "cap open ios",
     "ios:install": "./ios-build-install.sh",
     "start": "node server/index.mjs",
+    "migrate:dynamo": "node scripts/migrate-dynamodb-tables.mjs",
+    "restore:dynamo": "node scripts/restore-dynamodb-table.mjs",
     "package:lambda": "rm -rf .build/lambda/site && mkdir -p .build/lambda/site && esbuild server/aws-handler.cjs --bundle --platform=node --target=node22 --format=cjs --outfile=.build/lambda/index.js && cp server/lambda-package.json .build/lambda/package.json && cp -R dist/. .build/lambda/site/ && cd .build/lambda && rm -f ../../inventory-api.zip && zip -q -r ../../inventory-api.zip ."
   },
   "dependencies": {

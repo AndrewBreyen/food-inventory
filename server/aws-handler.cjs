@@ -10,13 +10,24 @@ const { expirationQueueOrder, makeExpirationRequest, validExpirationDate } = req
 const { inventoryReset, isInventoryAdmin, resetInProgress } = require('./inventory-reset.cjs');
 
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
-const table = process.env.TABLE_NAME;
+const tables = {
+  products: process.env.PRODUCTS_TABLE_NAME,
+  events: process.env.EVENTS_TABLE_NAME,
+  scans: process.env.SCANS_TABLE_NAME,
+  settings: process.env.SETTINGS_TABLE_NAME,
+};
+const tableForKey = key => key.sk.startsWith('PRODUCT#') ? tables.products
+  : key.sk.startsWith('EVENT#') ? tables.events
+    : key.sk.startsWith('SETTINGS#') ? tables.settings : tables.scans;
+const tableForPrefix = prefix => prefix === 'PRODUCT#' ? tables.products
+  : prefix === 'EVENT#' ? tables.events
+    : prefix.startsWith('SETTINGS#') ? tables.settings : tables.scans;
 const home = 'HOME#primary';
 const json = (statusCode, value) => ({ statusCode, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify(value) });
 const clean = value => String(value || '').replace(/\s/g, '');
 const scannerPath = '/api/integrations/home-assistant/scans';
 const scannerModeKey = { pk: home, sk: 'SETTINGS#SCANNER' };
-const reset = inventoryReset(db, table, home, scannerModeKey);
+const reset = inventoryReset(db, tables, home, scannerModeKey);
 const scannerModeLabels = new Map([
   ['PANTRY-MODE-ADD', { mode: 'add' }],
   ['PANTRY-MODE-REMOVE', { mode: 'remove' }],
@@ -66,7 +77,7 @@ function authorizedScanner(event) {
 
 function scanReceipt(eventId) {
   return { Put: {
-    TableName: table,
+    TableName: tables.scans,
     Item: { pk: home, sk: `SCAN#${eventId}`, expiresAt: Math.floor(Date.now() / 1000) + 7 * 86400 },
     ConditionExpression: 'attribute_not_exists(pk)',
   } };
@@ -81,7 +92,7 @@ async function rows(prefix, consistentRead = true) {
   const Items = [];
   let ExclusiveStartKey;
   do {
-    const page = await db.send(new QueryCommand({ TableName: table, KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)', ExpressionAttributeValues: { ':pk': home, ':prefix': prefix }, ConsistentRead: consistentRead, ExclusiveStartKey }));
+    const page = await db.send(new QueryCommand({ TableName: tableForPrefix(prefix), KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)', ExpressionAttributeValues: { ':pk': home, ':prefix': prefix }, ConsistentRead: consistentRead, ExclusiveStartKey }));
     Items.push(...(page.Items || []));
     ExclusiveStartKey = page.LastEvaluatedKey;
   } while (ExclusiveStartKey);
@@ -92,7 +103,7 @@ async function recentEvents(limit, since) {
   const cursor = Date.parse(since);
   const start = Number.isFinite(cursor) ? new Date(Math.max(0, Math.min(cursor, Date.now()) - 20_000)).toISOString() : null;
   const { Items = [] } = await db.send(new QueryCommand({
-    TableName: table,
+    TableName: tables.events,
     KeyConditionExpression: start ? 'pk = :pk AND sk BETWEEN :start AND :end' : 'pk = :pk AND begins_with(sk, :prefix)',
     ExpressionAttributeValues: start ? { ':pk': home, ':start': `EVENT#${start}#`, ':end': 'EVENT$' } : { ':pk': home, ':prefix': 'EVENT#' },
     ConsistentRead: false,
@@ -104,7 +115,7 @@ async function recentEvents(limit, since) {
 const productRow = item => { const { pk, sk, kind, revision, ...product } = item; return product; };
 const eventRow = item => { const { pk, sk, kind, ...event } = item; return event; };
 const pendingRow = item => { const { pk, sk, kind, revision, ...pending } = item; return pending; };
-const getItem = async (key, consistentRead = true) => (await db.send(new GetCommand({ TableName: table, Key: key, ConsistentRead: consistentRead }))).Item;
+const getItem = async (key, consistentRead = true) => (await db.send(new GetCommand({ TableName: tableForKey(key), Key: key, ConsistentRead: consistentRead }))).Item;
 
 async function currentScannerMode(consistentRead = true) {
   const setting = await getItem(scannerModeKey, consistentRead);
@@ -135,7 +146,7 @@ async function commitScan(write, receipt, result, ...operations) {
 
 function setScannerMode(write, { mode, location }, receipt) {
   const update = {
-    TableName: table, Key: scannerModeKey,
+    TableName: tables.settings, Key: scannerModeKey,
     UpdateExpression: location ? 'SET #mode = :mode, #location = :location' : 'SET #mode = :mode',
     ExpressionAttributeNames: location ? { '#mode': 'mode', '#location': 'location' } : { '#mode': 'mode' },
     ExpressionAttributeValues: location ? { ':mode': mode, ':location': location } : { ':mode': mode },
@@ -152,7 +163,7 @@ async function stopAudit(expectedAuditId) {
   const legacy = expectedAuditId === legacyAuditId;
   try {
     const { Attributes } = await db.send(new UpdateCommand({
-      TableName: table, Key: scannerModeKey,
+      TableName: tables.settings, Key: scannerModeKey,
       UpdateExpression: 'SET #mode = :add, auditId = :next',
       ConditionExpression: `#mode = :audit AND ${legacy ? 'attribute_not_exists(auditId)' : 'auditId = :previous'}`,
       ExpressionAttributeNames: { '#mode': 'mode' },
@@ -172,7 +183,7 @@ const expirationKey = barcode => ({ pk: home, sk: `EXPIRATION#${barcode}` });
 
 function deleteExpirationRequest(barcode, requestId) {
   return { Delete: {
-    TableName: table, Key: expirationKey(barcode),
+    TableName: tables.scans, Key: expirationKey(barcode),
     ConditionExpression: 'id = :id',
     ExpressionAttributeValues: { ':id': requestId },
   } };
@@ -181,7 +192,7 @@ function deleteExpirationRequest(barcode, requestId) {
 function expirationPrompt(product, barcode, at, afterAdd = false) {
   const request = makeExpirationRequest(randomUUID(), barcode, product, at, afterAdd);
   return { Update: {
-    TableName: table, Key: expirationKey(barcode),
+    TableName: tables.scans, Key: expirationKey(barcode),
     UpdateExpression: `SET id = if_not_exists(id, :id), barcode = :barcode, requestedAt = if_not_exists(requestedAt, :at), productName = :productName, expirationDate = :date, afterAdd = ${afterAdd ? ':afterAdd' : 'if_not_exists(afterAdd, :afterAdd)'}`,
     ExpressionAttributeValues: {
       ':id': request.id, ':barcode': barcode, ':at': at,
@@ -208,7 +219,7 @@ async function resolveExpirationRequest(write, input, savedProduct) {
 
   const operations = [deleteExpirationRequest(barcode, requestId)];
   if (saving) operations.push({ Update: {
-    TableName: table, Key: { pk: home, sk: `PRODUCT#${barcode}` },
+    TableName: tables.products, Key: { pk: home, sk: `PRODUCT#${barcode}` },
     ConditionExpression: 'attribute_exists(pk)',
     UpdateExpression: 'SET expirationDate = :date',
     ExpressionAttributeValues: { ':date': expirationDate },
@@ -228,7 +239,7 @@ async function resolveExpirationRequest(write, input, savedProduct) {
 }
 
 function pendingCondition(key, pending) {
-  const item = { TableName: table, Key: key };
+  const item = { TableName: tableForKey(key), Key: key };
   if (!pending) return { ...item, ConditionExpression: 'attribute_not_exists(pk)' };
   if (pending.revision) {
     return { ...item, ConditionExpression: 'revision = :previousRevision', ExpressionAttributeValues: { ':previousRevision': pending.revision } };
@@ -250,7 +261,7 @@ function stockEvent(product, location, delta, source, at) {
 }
 
 function writeEvent(event) {
-  return { Put: { TableName: table, Item: { pk: home, sk: `EVENT#${event.at}#${event.id}`, kind: 'event', ...event } } };
+  return { Put: { TableName: tables.events, Item: { pk: home, sk: `EVENT#${event.at}#${event.id}`, kind: 'event', ...event } } };
 }
 
 function initialEvents(product, source, now) {
@@ -270,7 +281,7 @@ async function auditMisses(auditId) {
 
 async function recentAuditScans(auditId) {
   const { Items = [] } = await db.send(new QueryCommand({
-    TableName: table,
+    TableName: tables.scans,
     KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
     ExpressionAttributeValues: { ':pk': home, ':prefix': auditFeedPrefix(auditId) },
     ScanIndexForward: false,
@@ -283,17 +294,17 @@ async function recentAuditScans(auditId) {
 async function auditScan(write, productKey, product, barcode, now, receipt, auditId) {
   const id = randomUUID();
   const expiresAt = Math.floor((Date.parse(now) + auditScanLifetimeMs) / 1000);
-  const absent = { ConditionCheck: { TableName: table, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
+  const absent = { ConditionCheck: { TableName: tables.products, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
   const missKey = auditId === legacyAuditId ? barcode : createHash('sha256').update(barcode).digest('hex');
   const reportMiss = { Update: {
-    TableName: table, Key: { pk: home, sk: auditMissPrefix(auditId) + missKey },
+    TableName: tables.scans, Key: { pk: home, sk: auditMissPrefix(auditId) + missKey },
     UpdateExpression: 'SET barcode = :barcode, lastSeenAt = :now ADD #count :one',
     ExpressionAttributeNames: { '#count': 'count' },
     ExpressionAttributeValues: { ':barcode': barcode, ':now': now, ':one': 1 },
   } };
   for (let attempt = 0; attempt < 5; attempt++) {
     const result = auditScanResult(id, now, barcode, product);
-    const entry = { Put: { TableName: table, Item: { pk: home, sk: `${auditFeedPrefix(auditId)}${now}#${id}`, expiresAt, ...result.auditScan } } };
+    const entry = { Put: { TableName: tables.scans, Item: { pk: home, sk: `${auditFeedPrefix(auditId)}${now}#${id}`, expiresAt, ...result.auditScan } } };
     try {
       if (product) return await commitScan(write, receipt, result, entry);
       return await commitScan(write, receipt, result, absent, reportMiss, entry);
@@ -307,7 +318,7 @@ async function auditScan(write, productKey, product, barcode, now, receipt, audi
 
 async function applyPendingScan(write, productKey, barcode, amount, source, now, receipt, location) {
   const key = { pk: home, sk: `PENDING#${barcode}` };
-  const productAbsent = { ConditionCheck: { TableName: table, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
+  const productAbsent = { ConditionCheck: { TableName: tables.products, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
   const removing = amount < 0;
 
   for (let attempt = 0; attempt < 5; attempt++) {
@@ -374,7 +385,7 @@ async function resolvePendingProduct(write, pending, source) {
     if (!pending.productDetails) {
       const now = Date.now();
       await db.send(new UpdateCommand({
-        TableName: table,
+        TableName: tables.scans,
         Key: key,
         UpdateExpression: 'SET lookupAfter = :later',
         ConditionExpression: 'id = :id AND attribute_not_exists(productDetails) AND (attribute_not_exists(lookupAfter) OR lookupAfter <= :now)',
@@ -384,7 +395,7 @@ async function resolvePendingProduct(write, pending, source) {
       if (!details) return;
 
       const updated = await db.send(new UpdateCommand({
-        TableName: table,
+        TableName: tables.scans,
         Key: key,
         UpdateExpression: 'SET productDetails = :details',
         ConditionExpression: 'id = :id AND attribute_not_exists(productDetails)',
@@ -403,13 +414,13 @@ async function resolvePendingProduct(write, pending, source) {
       };
       const events = initialEvents(product, source, at);
       const operations = [
-        { Put: { TableName: table, Item: { ...productKey, kind: 'product', ...product }, ConditionExpression: 'attribute_not_exists(pk)' } },
+        { Put: { TableName: tables.products, Item: { ...productKey, kind: 'product', ...product }, ConditionExpression: 'attribute_not_exists(pk)' } },
         deletePending(key, pending),
         ...events.map(writeEvent),
       ];
       const prompt = await getItem(expirationKey(barcode));
       if (prompt) operations.push({ Update: {
-        TableName: table, Key: expirationKey(barcode),
+        TableName: tables.scans, Key: expirationKey(barcode),
         UpdateExpression: 'SET productName = :name', ConditionExpression: 'id = :id',
         ExpressionAttributeValues: { ':name': product.name, ':id': prompt.id },
       } });
@@ -540,7 +551,7 @@ exports.handler = async event => {
         }, old);
         const fields = Object.entries(details);
         const result = await db.send(new UpdateCommand({
-          TableName: table, Key: key,
+          TableName: tables.products, Key: key,
           UpdateExpression: `SET ${fields.map(([field]) => `#${field} = :${field}`).join(', ')}`,
           ConditionExpression: 'createdAt = :createdAt',
           ExpressionAttributeNames: Object.fromEntries(fields.map(([field]) => [`#${field}`, field])),
@@ -555,7 +566,7 @@ exports.handler = async event => {
         id, barcode, ...details, ...initialStock(pending, details.location, startingQuantity, input.pendingDelta), createdAt: now,
         ...(fromExpiration && expirationDate && { expirationDate }),
       };
-      const operations = [{ Put: { TableName: table, Item: { ...key, kind: 'product', ...product }, ConditionExpression: 'attribute_not_exists(pk)' } }];
+      const operations = [{ Put: { TableName: tables.products, Item: { ...key, kind: 'product', ...product }, ConditionExpression: 'attribute_not_exists(pk)' } }];
       if (barcode) operations.push(deletePending(pendingKey, pending));
       if (fromExpiration) operations.push(deleteExpirationRequest(barcode, expirationRequestId));
       operations.push(...initialEvents(product, 'setup', now).map(writeEvent));
@@ -567,6 +578,26 @@ exports.handler = async event => {
       return json(201, { product });
     }
     if (scannerRequest || (method === 'POST' && path === '/api/scans')) {
+      if (!scannerRequest && input.action === 'clear_pending_scans') {
+        const pending = await rows('PENDING#');
+        let deleted = 0;
+        for (const item of pending) {
+          const revisionCondition = item.revision ? 'revision = :revision' : 'lastSeenAt = :lastSeenAt';
+          const values = item.revision ? { ':revision': item.revision } : { ':lastSeenAt': item.lastSeenAt };
+          try {
+            await write([{ Delete: {
+              TableName: tables.scans,
+              Key: { pk: item.pk, sk: item.sk },
+              ConditionExpression: revisionCondition,
+              ExpressionAttributeValues: values,
+            } }]);
+            deleted++;
+          } catch (error) {
+            if (error.name !== 'TransactionCanceledException' || error.CancellationReasons?.[0]?.Code !== 'ConditionalCheckFailed') throw error;
+          }
+        }
+        return json(200, { status: 'pending_scans_cleared', deleted });
+      }
       if (!scannerRequest && (input.action === 'save_expiration' || input.action === 'skip_expiration')) {
         return await resolveExpirationRequest(write, input);
       }
@@ -659,16 +690,16 @@ async function applyStock(write, item, requestedDelta, source, now, receipt, req
       ...(item.location === undefined ? {} : { ':savedLocation': item.location }),
     };
     const stockOperation = quantity === 0
-      ? { Delete: { TableName: table, Key: key, ConditionExpression: condition, ExpressionAttributeNames: names, ExpressionAttributeValues: values } }
+      ? { Delete: { TableName: tables.products, Key: key, ConditionExpression: condition, ExpressionAttributeNames: names, ExpressionAttributeValues: values } }
       : { Update: {
-        TableName: table, Key: key,
+        TableName: tables.products, Key: key,
         UpdateExpression: 'SET quantity = :quantity, stockByLocation = :stock, updatedAt = :updatedAt, revision = :revision',
         ConditionExpression: condition,
         ExpressionAttributeNames: names,
         ExpressionAttributeValues: { ...values, ':quantity': quantity, ':stock': stockByLocation, ':updatedAt': now, ':revision': randomUUID() },
       } };
     const operations = [stockOperation, writeEvent(event)];
-    if (quantity === 0 && product.barcode) operations.push({ Delete: { TableName: table, Key: expirationKey(product.barcode) } });
+    if (quantity === 0 && product.barcode) operations.push({ Delete: { TableName: tables.scans, Key: expirationKey(product.barcode) } });
     try {
       return await commitScan(write, receipt, { product, event, status: quantity === 0 ? 'removed' : 'recorded' }, ...operations);
     } catch (error) {

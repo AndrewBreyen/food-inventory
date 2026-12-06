@@ -7,7 +7,7 @@ Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: React/S3+CloudFront -> HTTP API/JWT -> Lambda -> single-table DynamoDB; Cognito SRP login
+    arch: React/S3+CloudFront -> HTTP API/JWT -> Lambda -> DynamoDB Products/Events/Scans/Settings tables; Cognito SRP login
     must:
       - Keep browser AWS credentials out of the app; call only the JWT-protected API
       - Keep HOME#primary partition key stable unless all stored inventory is migrated
@@ -27,16 +27,6 @@ Parameters:
     Default: pantry-food-inventory
     AllowedPattern: '^[a-z][a-z0-9-]{0,20}$'
     Description: Resource name prefix permitted by the inventory CloudFormation execution role.
-  InventoryTableName:
-    Type: String
-    Default: ''
-    AllowedPattern: '^([A-Za-z0-9_.-]{3,255})?$'
-    Description: Optional explicit name for the inventory table on a new deployment.
-  ExistingInventoryTableArn:
-    Type: String
-    Default: ''
-    AllowedPattern: '^$|^arn:aws:dynamodb:[a-z0-9-]+:[0-9]{12}:table/[A-Za-z0-9_.-]{3,255}$'
-    Description: ARN of a retained inventory table to reuse instead of creating a table.
   ExistingHouseholdUserPoolId:
     Type: String
     Default: ''
@@ -63,9 +53,6 @@ Parameters:
     AllowedPattern: '^([a-zA-Z0-9]+)?$'
     Description: Optional public OAuth client ID in the household user pool for GitHub Pages.
 Conditions:
-  HasInventoryTableName: !Not [!Equals [!Ref InventoryTableName, '']]
-  HasExistingInventoryTable: !Not [!Equals [!Ref ExistingInventoryTableArn, '']]
-  CreateInventoryTable: !Equals [!Ref ExistingInventoryTableArn, '']
   HasExistingHouseholdUserPool: !Not [!Equals [!Ref ExistingHouseholdUserPoolId, '']]
   CreateHouseholdUserPool: !Equals [!Ref ExistingHouseholdUserPoolId, '']
   CreateWebAssetsBucket: !Equals [!Ref UseExistingInventoryWebBucket, 'false']
@@ -73,23 +60,11 @@ Conditions:
   UseCloudFrontDistribution: !Equals [!Ref UseCloudFront, 'true']
   HasGitHubPagesClient: !Not [!Equals [!Ref GitHubPagesUserPoolClientId, '']]
 Resources:
-  InventoryTable:
+  ProductsTable:
     Type: AWS::DynamoDB::Table
-    Condition: CreateInventoryTable
-    Metadata:
-      com.aws.cloudformation.Context:
-        why: Key-based household/product reads; one partition keeps this small app simple; provisioned capacity for a predictable low-volume household
-        must:
-          - Preserve pk/sk shapes used by server/aws-handler.cjs
-          - Retain inventory on stack deletion or replacement
-        mutable: change-with-constraints
-        mutability:
-          KeySchema: must-never-change
-          TableName: must-never-change
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      TableName: !If [HasInventoryTableName, !Ref InventoryTableName, !Ref AWS::NoValue]
       AttributeDefinitions:
         - AttributeName: pk
           AttributeType: S
@@ -100,10 +75,55 @@ Resources:
           KeyType: HASH
         - AttributeName: sk
           KeyType: RANGE
-      BillingMode: PROVISIONED
-      ProvisionedThroughput:
-        ReadCapacityUnits: 2
-        WriteCapacityUnits: 5
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      DeletionProtectionEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: App
+          Value: pantry-food-inventory
+  EventsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      DeletionProtectionEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: App
+          Value: pantry-food-inventory
+  ScansTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      BillingMode: PAY_PER_REQUEST
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: true
       DeletionProtectionEnabled: true
@@ -112,6 +132,30 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: expiresAt
         Enabled: true
+      Tags:
+        - Key: App
+          Value: pantry-food-inventory
+  SettingsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      DeletionProtectionEnabled: true
+      SSESpecification:
+        SSEEnabled: true
       Tags:
         - Key: App
           Value: pantry-food-inventory
@@ -211,10 +255,18 @@ Resources:
                   - dynamodb:Query
                   - dynamodb:UpdateItem
                   - dynamodb:DeleteItem
-                Resource: !If [HasExistingInventoryTable, !Ref ExistingInventoryTableArn, !GetAtt InventoryTable.Arn]
+                Resource:
+                  - !GetAtt ProductsTable.Arn
+                  - !GetAtt EventsTable.Arn
+                  - !GetAtt ScansTable.Arn
+                  - !GetAtt SettingsTable.Arn
               - Effect: Allow
                 Action: dynamodb:ConditionCheckItem
-                Resource: !If [HasExistingInventoryTable, !Ref ExistingInventoryTableArn, !GetAtt InventoryTable.Arn]
+                Resource:
+                  - !GetAtt ProductsTable.Arn
+                  - !GetAtt EventsTable.Arn
+                  - !GetAtt ScansTable.Arn
+                  - !GetAtt SettingsTable.Arn
                 Condition:
                   StringEquals:
                     dynamodb:EnclosingOperation: TransactWriteItems
@@ -249,7 +301,10 @@ Resources:
         LogGroup: !Ref InventoryLogGroup
       Environment:
         Variables:
-          TABLE_NAME: !If [HasExistingInventoryTable, !Ref InventoryTableName, !Ref InventoryTable]
+          PRODUCTS_TABLE_NAME: !Ref ProductsTable
+          EVENTS_TABLE_NAME: !Ref EventsTable
+          SCANS_TABLE_NAME: !Ref ScansTable
+          SETTINGS_TABLE_NAME: !Ref SettingsTable
           SCANNER_TOKEN_SHA256: !Ref ScannerTokenSha256
           WEB_USER_POOL_ID: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]
           WEB_USER_POOL_CLIENT_ID: !Ref HouseholdWebClient
@@ -509,6 +564,18 @@ Resources:
         ViewerCertificate:
           CloudFrontDefaultCertificate: true
 Outputs:
+  ProductsTableName:
+    Description: DynamoDB table containing product records.
+    Value: !Ref ProductsTable
+  EventsTableName:
+    Description: DynamoDB table containing stock history.
+    Value: !Ref EventsTable
+  ScansTableName:
+    Description: DynamoDB table containing pending, audit, expiration, and scan receipt records.
+    Value: !Ref ScansTable
+  SettingsTableName:
+    Description: DynamoDB table containing scanner and reset settings.
+    Value: !Ref SettingsTable
   AppUrl:
     Description: HTTPS URL of the pantry app.
     Value: !If

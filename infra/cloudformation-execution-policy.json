@@ -42,6 +42,12 @@
       }
     },
     {
+      "Sid": "DescribePantryTablesBeforeResourceTags",
+      "Effect": "Allow",
+      "Action": "dynamodb:DescribeTable",
+      "Resource": "arn:aws:dynamodb:us-east-1:475693412214:table/pantry-food-inventory-service-*"
+    },
+    {
       "Sid": "CreateTaggedHouseholdPool",
       "Effect": "Allow",
       "Action": [
