@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { DynamoDBDocumentClient, GetCommand, UpdateCommand } = require('@aws-sdk/lib-dynamodb');
+const { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } = require('@aws-sdk/lib-dynamodb');
 
 process.env.PRODUCTS_TABLE_NAME = 'Products';
 process.env.EVENTS_TABLE_NAME = 'Events';
@@ -21,12 +21,14 @@ test('editing a food updates its details without changing stock or location', as
       if (command.input.Key.sk === product.sk) return { Item: product };
       return {};
     }
-    assert(command instanceof UpdateCommand);
-    assert.equal(command.input.TableName, 'Products');
-    assert.equal(command.input.ConditionExpression, 'id = :productId');
+    assert(command instanceof TransactWriteCommand);
+    const update = command.input.TransactItems.find(item => item.Update)?.Update;
+    assert.ok(update);
+    assert.equal(update.TableName, 'Products');
+    assert.match(update.ConditionExpression, /id = :productId/);
     savedProduct = { ...product };
-    for (const [placeholder, name] of Object.entries(command.input.ExpressionAttributeNames)) {
-      savedProduct[name] = command.input.ExpressionAttributeValues[`:${name}`];
+    for (const [placeholder, name] of Object.entries(update.ExpressionAttributeNames)) {
+      savedProduct[name] = update.ExpressionAttributeValues[`:${name}`];
     }
     return { Attributes: savedProduct };
   });

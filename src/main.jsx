@@ -12,7 +12,7 @@ import { expirationQueueOrder, formatExpirationEntry, formatExpirationInput, par
 let cloudAuth = false;
 let apiBaseUrl = '';
 
-const categories = ['Pantry', 'Produce', 'Dairy', 'Frozen', 'Beverages', 'Snacks', 'Other'];
+const categories = ['Pantry', 'Produce', 'Dairy', 'Meat & seafood', 'Bakery', 'Frozen', 'Beverages', 'Snacks', 'Condiments', 'Other'];
 const api = async (path, options = {}) => {
   const session = cloudAuth ? await fetchAuthSession() : null;
   const token = session?.tokens?.idToken?.toString();
@@ -28,6 +28,46 @@ const canRetryRequest = error => error instanceof TypeError || error.status === 
 const shortDate = value => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(value));
 const auditDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
 const expirationDateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+const appPages = [
+  { id: 'dashboard', label: 'Dashboard', icon: '▦' },
+  { id: 'scan', label: 'Scan', icon: '⌕' },
+  { id: 'items', label: 'Item list', icon: '☷' },
+];
+const appBasePath = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+const pageUrl = page => `${appBasePath}${page}`;
+
+function pageFromPath(pathname) {
+  const relativePath = pathname.startsWith(appBasePath) ? pathname.slice(appBasePath.length) : pathname.replace(/^\/+/, '');
+  const page = relativePath.split('/')[0];
+  return appPages.some(item => item.id === page) ? page : 'dashboard';
+}
+
+function daysUntilExpiration(date) {
+  const [year, month, day] = date.split('-').map(Number);
+  const today = new Date();
+  const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  return Math.round((Date.UTC(year, month - 1, day) - todayUtc) / 86_400_000);
+}
+
+function ExpirationSummary({ products, onEdit }) {
+  const datedProducts = products.filter(product => product.expirationDate)
+    .map(product => ({ product, days: daysUntilExpiration(product.expirationDate) }))
+    .filter(item => item.days <= 7)
+    .sort((a, b) => a.days - b.days || a.product.name.localeCompare(b.product.name));
+  const expired = datedProducts.filter(item => item.days < 0);
+  const expiring = datedProducts.filter(item => item.days >= 0);
+  const entries = (items, expiredList) => items.length ? items.map(({ product, days }) => <button type="button" className="expiration-item" key={product.id} onClick={() => onEdit(product)}>
+    <span><strong>{product.name}</strong><small>{product.quantity ?? totalStock(product.stockByLocation || {})} {product.unit || 'item'}{(product.quantity ?? totalStock(product.stockByLocation || {})) === 1 ? '' : 's'}</small></span>
+    <span className={`expiration-label ${expiredList ? 'expired' : ''}`}>{days < 0 ? `Expired ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} ago` : days === 0 ? 'Expires today' : days === 1 ? 'Expires tomorrow' : `Expires in ${days} days`}<small>{expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`))}</small></span>
+  </button>) : <p className="expiration-empty">Nothing {expiredList ? 'expired' : 'expiring within 7 days'}.</p>;
+  return <section className="expiration-summary" aria-labelledby="expiration-summary-heading">
+    <div className="section-head"><div><div className="eyebrow">USE IT SOON</div><h2 id="expiration-summary-heading">Expired and expiring</h2></div><span className="count-pill">{datedProducts.length}</span></div>
+    <div className="expiration-summary-grid">
+      <div><h3>Expired <span>{expired.length}</span></h3>{entries(expired, true)}</div>
+      <div><h3>Expiring soon <span>{expiring.length}</span></h3>{entries(expiring, false)}</div>
+    </div>
+  </section>;
+}
 
 const productLookupPath = barcode => `/api/products/lookup/${encodeURIComponent(barcode)}`;
 
@@ -61,9 +101,34 @@ function ExpirationDateField({ value, onChange, autoFocus, required = true }) {
   </label>;
 }
 
+function ProductInfoDialog({ product, onClose }) {
+  const offCode = product.catalogCode || product.barcode;
+  const storedLocations = Object.entries(stockLocations(product)).filter(([, quantity]) => Number(quantity) > 0);
+  return <div className="scrim" onMouseDown={event => event.target === event.currentTarget && onClose()}>
+    <section className="dialog info-dialog" role="dialog" aria-modal="true" aria-labelledby="product-info-heading">
+      <div className="dialog-top"><div><span className="eyebrow">PRODUCT DETAILS</span><h2 id="product-info-heading">{product.name}</h2></div><button type="button" className="close-btn" onClick={onClose} aria-label="Close">×</button></div>
+      <dl className="product-info-list">
+        <div><dt>Brand</dt><dd>{product.brand || 'Not set'}</dd></div>
+        <div><dt>Category</dt><dd>{product.category || 'Other'}</dd></div>
+        <div><dt>Barcode</dt><dd><code>{product.barcode || 'Not available'}</code></dd></div>
+        <div><dt>In stock</dt><dd>{Number(product.quantity || 0)} {product.unit || 'item'}{Number(product.quantity || 0) === 1 ? '' : 's'}</dd></div>
+        {storedLocations.length > 0 && <div><dt>Locations</dt><dd>{storedLocations.map(([location, quantity]) => `${location}: ${quantity}`).join(' · ')}</dd></div>}
+        <div><dt>Expiration</dt><dd>{product.expirationDate ? expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`)) : 'No date set'}</dd></div>
+        {product.createdAt && <div><dt>Added</dt><dd>{shortDate(product.createdAt)}</dd></div>}
+        {product.updatedAt && <div><dt>Last updated</dt><dd>{shortDate(product.updatedAt)}</dd></div>}
+      </dl>
+      {offCode && <a className="off-info-link" href={`https://world.openfoodfacts.org/product/${offCode}`} target="_blank" rel="noreferrer">View on Open Food Facts <span aria-hidden="true">↗</span></a>}
+      <div className="dialog-actions"><button type="button" className="button button-light" onClick={onClose}>Close</button></div>
+    </section>
+  </div>;
+}
+
 function ProductDialog({ onClose, onSave, onSkipExpiration, existingProduct, initialBarcode = '', initialLocation = 'Pantry', initialCategory, pendingCount = 0, pendingDelta, pendingStock, initialDetails, lookUpOnOpen, expirationRequest }) {
   const startingQuantity = pendingDelta === undefined ? Math.max(1, pendingCount) : Math.max(0, pendingDelta);
   const assigned = totalStock(pendingStock || {});
+  const existingLocationQuantity = existingProduct
+    ? Number(Object.entries(stockLocations(existingProduct)).find(([name]) => name === existingProduct.location || (scanLocation(name) && scanLocation(name) === scanLocation(existingProduct.location)))?.[1] ?? existingProduct.quantity ?? 0)
+    : 0;
   const [form, setForm] = useState({
     barcode: existingProduct?.barcode || initialBarcode,
     name: existingProduct?.name || initialDetails?.name || '',
@@ -88,7 +153,7 @@ function ProductDialog({ onClose, onSave, onSkipExpiration, existingProduct, ini
         ...old,
         name: old.name || details.name,
         brand: old.brand || details.brand,
-        category: initialCategory || (old.category === 'Pantry' && details.category ? details.category : old.category),
+        category: details.category || initialCategory || 'Other',
       } : old);
       setSource(details);
     }).catch(() => {});
@@ -103,7 +168,7 @@ function ProductDialog({ onClose, onSave, onSkipExpiration, existingProduct, ini
       const { details } = await api(productLookupPath(barcode));
       if (!details) return setLookup('No match found. Add the details manually.');
       setForm(old => old.barcode.trim() === barcode ? {
-        ...old, name: details.name, brand: details.brand || old.brand, category: initialCategory || details.category || old.category,
+        ...old, name: details.name, brand: details.brand || old.brand, category: details.category || initialCategory || 'Other',
       } : old);
       setSource(details);
       setLookup('');
@@ -114,6 +179,7 @@ function ProductDialog({ onClose, onSave, onSkipExpiration, existingProduct, ini
     if (saving) return;
     setSaveError('');
     const details = { ...form, ...(existingProduct && { productId: existingProduct.id }) };
+    if (existingProduct) details.moveStockFrom = existingProduct.location;
     if (form.barcode === initialBarcode && pendingCount > 0) details.pendingDelta = pendingDelta ?? pendingCount;
     if (expirationRequest) {
       if (date.trim() || !expirationRequest.afterAdd) {
@@ -121,6 +187,10 @@ function ProductDialog({ onClose, onSave, onSkipExpiration, existingProduct, ini
         if (!details.expirationDate) return setSaveError('Enter a valid expiration date in MM/DD/YY format.');
       }
       details.expirationRequestId = expirationRequest.id;
+    }
+    if (existingProduct && date.trim()) {
+      details.expirationDate = parseExpirationEntry(date);
+      if (!details.expirationDate) return setSaveError('Enter a valid expiration date in MM/DD/YY format.');
     }
     setSaving(true);
     try { await onSave(details); }
@@ -130,13 +200,14 @@ function ProductDialog({ onClose, onSave, onSkipExpiration, existingProduct, ini
   return <div className="scrim" onMouseDown={e => !saving && e.target === e.currentTarget && onClose()}>
     <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="product-heading" onSubmit={submit}>
       <div className="dialog-top"><div><span className="eyebrow">YOUR INVENTORY</span><h2 id="product-heading">{existingProduct ? 'Edit food' : 'Add a food'}</h2></div><button type="button" className="close-btn" onClick={onClose} disabled={saving} aria-label="Close">×</button></div>
-      <p className="muted">{expirationRequest ? existingProduct ? 'Update food details and its expiration date.' : 'Add the food and its expiration date.' : existingProduct ? 'Update the food details. Use the row controls to change stock.' : 'Save it once, then every scan can update its quantity.'}</p>
-      <label>Barcode <div className="lookup-row"><input value={form.barcode} readOnly={Boolean(expirationRequest || existingProduct)} onChange={e => set('barcode', e.target.value)} placeholder="Scan or enter a barcode" />{!existingProduct && <button className="button button-light" type="button" onClick={findProduct}>Look up</button>}</div></label>
+      <p className="muted">{expirationRequest ? existingProduct ? 'Update food details and its expiration date.' : 'Add the food and its expiration date.' : existingProduct ? 'Update the food details, location, or expiration date.' : 'Save it once, then every scan can update its quantity.'}</p>
+      {!existingProduct && <label>Barcode <div className="lookup-row"><input value={form.barcode} readOnly={Boolean(expirationRequest)} onChange={e => set('barcode', e.target.value)} placeholder="Scan or enter a barcode" />{!expirationRequest && <button className="button button-light" type="button" onClick={findProduct}>Look up</button>}</div></label>}
       {lookup && <div className="lookup-note">{lookup}</div>}
       {source && source.code.replace(/^0+/, '') === form.barcode.trim().replace(/^0+/, '') &&
         <div className="lookup-note">Details from <a href={`https://world.openfoodfacts.org/product/${source.code}`} target="_blank" rel="noreferrer">Open Food Facts</a>. Review before saving.</div>}
       <label>Food name<input required autoFocus={!expirationRequest} value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Rolled oats" /></label>
       <div className="form-grid"><label>Brand<input value={form.brand} onChange={e => set('brand', e.target.value)} placeholder="Optional" /></label><label>Category<select value={form.category} onChange={e => set('category', e.target.value)}>{categories.map(c => <option key={c}>{c}</option>)}</select></label></div>
+      {existingProduct && !expirationRequest && <><div className="form-grid"><label>Location<select value={form.location} onChange={e => set('location', e.target.value)}>{[...new Set([form.location, ...scanLocations])].map(location => <option key={location}>{location}</option>)}</select></label><label>Unit<input value={form.unit} onChange={e => set('unit', e.target.value)} placeholder="item, bag, jar…" /></label></div><p className="lookup-note">Changing location moves all {existingLocationQuantity} {existingProduct.unit || 'item'}{existingLocationQuantity === 1 ? '' : 's'} shown in this row.</p></>}
       {!existingProduct && <><div className="form-grid"><label>Starting amount<input type="number" min="0" step="1" value={form.quantity} readOnly={assigned > 0} onChange={e => set('quantity', e.target.value)} /></label><label>Unit<input value={form.unit} onChange={e => set('unit', e.target.value)} placeholder="item, bag, jar…" /></label></div>
         {assigned > 0 && <p className="lookup-note">Scanned to {stockSummary(pendingStock)}</p>}
         {(assigned === 0 || assigned < startingQuantity) && <label>{expirationRequest ? 'Add to' : assigned ? 'Store unassigned scans in' : 'Stored in'}
@@ -145,7 +216,7 @@ function ProductDialog({ onClose, onSave, onSkipExpiration, existingProduct, ini
             : <input value={form.location} onChange={e => set('location', e.target.value)} />}
         </label>}
       </>}
-      {expirationRequest && <ExpirationDateField value={date} onChange={setDate} autoFocus required={!expirationRequest.afterAdd} />}
+      {(expirationRequest || existingProduct) && <ExpirationDateField value={date} onChange={setDate} autoFocus={Boolean(expirationRequest)} required={Boolean(expirationRequest && !expirationRequest.afterAdd)} />}
       {saveError && <p className="error-banner" role="alert">{saveError}</p>}
       <div className="dialog-actions"><button type="button" className="button button-light" disabled={saving} onClick={onClose}>Cancel</button>{expirationRequest && <button type="button" className="button button-light" disabled={saving} onClick={() => onSkipExpiration?.(expirationRequest)}>Skip expiration</button>}<button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : existingProduct ? 'Save changes' : expirationRequest ? 'Save food and date' : 'Save food'}</button></div>
     </form>
@@ -514,10 +585,12 @@ function stockSummary(stock) {
 }
 
 function App({ signedInEmail, onSignOut }) {
+  const [page, setPage] = useState(() => pageFromPath(window.location.pathname));
   const [data, setData] = useState({ products: [], events: [], pendingScans: [] });
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('All foods');
+  const [sortOrder, setSortOrder] = useState('name');
   const [locationFilter, setLocationFilter] = useState('');
   const [scannerSettings, setScannerSettings] = useState(() => cloudAuth ? null : { mode: 'add' });
   const [expirationLocation, setExpirationLocation] = useState('Cabinets');
@@ -532,7 +605,6 @@ function App({ signedInEmail, onSignOut }) {
   const [audit, setAudit] = useState({ auditId: legacyAuditId, auditScans: [], auditMisses: [] });
   const [auditFeedError, setAuditFeedError] = useState(false);
   const [expirationRequests, setExpirationRequests] = useState([]);
-  const [expirationActionBarcode, setExpirationActionBarcode] = useState(null);
   const [expirationQueueError, setExpirationQueueError] = useState(false);
   const scanInput = useRef(null);
   const scanQueue = useRef(Promise.resolve());
@@ -547,6 +619,26 @@ function App({ signedInEmail, onSignOut }) {
   const auditIdRef = useRef(legacyAuditId);
   const scannerEventIds = useRef(new Set());
   const scannerEventsReady = useRef(false);
+  useEffect(() => {
+    const syncRoute = () => {
+      const nextPage = pageFromPath(window.location.pathname);
+      setPage(nextPage);
+      const canonicalPath = pageUrl(nextPage);
+      if (window.location.pathname !== canonicalPath) window.history.replaceState({}, '', canonicalPath);
+    };
+    syncRoute();
+    window.addEventListener('popstate', syncRoute);
+    return () => window.removeEventListener('popstate', syncRoute);
+  }, []);
+  function navigatePage(event, targetPage) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (targetPage === page) return;
+    window.history.pushState({}, '', pageUrl(targetPage));
+    setPage(targetPage);
+    setDialog(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
   useEffect(() => {
     if (manualBarcodeOpen) requestAnimationFrame(() => scanInput.current?.focus());
   }, [manualBarcodeOpen]);
@@ -704,16 +796,41 @@ function App({ signedInEmail, onSignOut }) {
     ([location, quantity]) => ({ ...product, location, quantity }),
   )), [data.products]);
   const locationOptions = [...new Set([...scanLocations, ...stockRows.map(product => product.location)])];
+  const locationTotals = scanLocations.map(location => ({
+    location,
+    quantity: data.products.reduce((sum, product) => sum + Number(stockLocations(product)[location] || 0), 0),
+  }));
+  const categoryTotals = categories.map(name => ({
+    name,
+    count: data.products.filter(product => (product.category || 'Other') === name).length,
+  }));
+  const activeCategoryTotals = categoryTotals.filter(category => category.count > 0);
   const filtered = stockRows.filter(p =>
     (category === 'All foods' || p.category === category) &&
     (!locationFilter || p.location === locationFilter) &&
     `${p.name} ${p.brand} ${p.barcode} ${p.location}`.toLowerCase().includes(query.toLowerCase()),
-  );
+  ).sort((a, b) => {
+    if (sortOrder === 'updated') return String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')) || a.name.localeCompare(b.name);
+    if (sortOrder === 'expiration') return (a.expirationDate || '9999-12-31').localeCompare(b.expirationDate || '9999-12-31') || a.name.localeCompare(b.name);
+    if (sortOrder === 'quantity') return Number(b.quantity) - Number(a.quantity) || a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name) || a.location.localeCompare(b.location);
+  });
   const total = data.products.reduce((sum, p) => sum + Number(p.quantity || 0), 0);
   const low = data.products.filter(p => p.quantity > 0 && p.quantity <= 2).length;
+  const activeLocationCount = locationTotals.filter(location => location.quantity > 0).length;
+  const datedFoods = data.products.filter(product => product.expirationDate).length;
+  const expirationCoverage = data.products.length ? Math.round(datedFoods / data.products.length * 100) : 0;
+  const pendingScanTotal = data.pendingScans.reduce((sum, item) => sum + Number(item.count || item.delta || 0), 0);
+  const expirationStats = useMemo(() => data.products.reduce((counts, product) => {
+    if (!product.expirationDate) return counts;
+    const days = daysUntilExpiration(product.expirationDate);
+    if (days < 0) counts.expired++;
+    else if (days <= 7) counts.expiring++;
+    return counts;
+  }, { expired: 0, expiring: 0 }), [data.products]);
   const action = scannerSettings?.mode || 'add';
-  const auditing = action === 'audit';
-  const settingExpiration = action === 'expiration';
+  const auditing = page === 'scan' && action === 'audit';
+  const settingExpiration = page === 'scan' && action === 'expiration';
   const showExpirationQueue = settingExpiration;
   const { auditScans, auditMisses } = audit;
   useEffect(() => {
@@ -988,41 +1105,31 @@ function App({ signedInEmail, onSignOut }) {
     setDialog(null);
     announce(`Expiration scan skipped for ${request.productName || request.barcode}`);
   }
-  async function requestExpirationDate(product) {
-    setExpirationActionBarcode(product.barcode);
-    setError('');
-    try {
-      const result = await api('/api/scans', {
-        method: 'POST', body: JSON.stringify({ action: 'expiration', barcode: product.barcode }),
-      });
-      if (result.status !== 'expiration_requested' || !result.request) {
-        throw new Error('The expiration request could not be opened. Try again.');
-      }
-      const request = { ...result.request, productName: product.name, expirationDate: product.expirationDate ?? result.request.expirationDate };
-      expirationQueueRevision.current += 1;
-      setExpirationRequests(current => [...current.filter(item => item.id !== request.id), request].sort(expirationQueueOrder));
-      expirationScanVersions.current.set(request.id, request.lastScannedAt);
-      openExpirationRequest(request);
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setExpirationActionBarcode(null);
-    }
-  }
   const cameraScan = React.useCallback(code => {
     if (!auditing) setDialog(null);
     if (!scanDisabled) scan(code, action, activeDestination);
   }, [action, activeDestination, auditing, scan, scanDisabled]);
   const latest = data.events.slice(0, 5);
   const hasFilters = query || locationFilter || category !== 'All foods';
+  const pageHeading = {
+    dashboard: ['Dashboard', 'Inventory totals, recent activity, and what needs using soon.'],
+    scan: ['Scan', 'Scan items, update quantities, and review expiration scans.'],
+    items: ['Item list', 'Search and update the foods in your inventory.'],
+  }[page];
   return <div className="app-shell">
-    <aside className="sidebar"><Brand/><div className="side-label">YOUR HOME</div><button className="nav-item active"><span>▦</span> Inventory <b>{data.products.length}</b></button><button className="nav-item" onClick={() => document.getElementById('recent')?.scrollIntoView({ behavior: 'smooth' })}><span>◷</span> Recent activity</button><div className="sidebar-bottom"><div className="server-status"><span className="status-dot"/><div><strong>Inventory saved</strong><small>{cloudAuth ? 'Shared household' : 'On this Mac'}</small></div></div>{signedInEmail && <button className="signout-button" onClick={onSignOut}>Sign out · {signedInEmail}</button>}<div className="sidebar-note">A little more organized,<br/>one scan at a time.</div></div></aside>
+    <aside className="sidebar"><Brand/><div className="side-label">YOUR HOME</div>
+      <nav className="side-navigation" aria-label="Main navigation">{appPages.map(item => <a key={item.id} href={pageUrl(item.id)} className={`nav-item ${page === item.id ? 'active' : ''}`} aria-current={page === item.id ? 'page' : undefined} onClick={event => navigatePage(event, item.id)}>
+        <span aria-hidden="true">{item.icon}</span>{item.label}{item.id === 'items' && <b>{data.products.length}</b>}
+      </a>)}</nav>
+      <div className="sidebar-bottom"><div className="server-status"><span className="status-dot"/><div><strong>Inventory saved</strong><small>{cloudAuth ? 'Shared household' : 'On this Mac'}</small></div></div>{signedInEmail && <div className="sidebar-account"><span className="sidebar-account-email">{signedInEmail}</span><button className="signout-button" type="button" onClick={onSignOut}>Sign out</button></div>}<div className="sidebar-note">A little more organized,<br/>one scan at a time.</div></div></aside>
     <main className="main"><header className="topbar"><Brand mobile/><div className="topbar-right"><span className="date-label">YOUR KITCHEN INVENTORY</span>
       {import.meta.env.MODE === 'ios' && signedInEmail
         ? <button className="button button-light" type="button" onClick={onSignOut}>Sign out</button>
         : <button className="avatar">A</button>}
     </div></header>
-      <div className="content"><div className="welcome-row"><div><div className="eyebrow">HOME INVENTORY</div><h1>Your inventory, <em>at a glance.</em></h1><p className="subtitle">Keep track of what you have and what’s running low.</p></div><div className="welcome-art" aria-hidden="true"><span>🥬</span><span>🥫</span><span>🍋</span></div></div>
+      <div className="content"><div className="welcome-row"><div><div className="eyebrow">HOME INVENTORY</div><h1>{pageHeading[0]}</h1><p className="subtitle">{pageHeading[1]}</p></div>{page === 'dashboard' && <div className="welcome-art" aria-hidden="true"><span>🥬</span><span>🥫</span><span>🍋</span></div>}</div>
+        {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
+        {page === 'scan' && <>
         <section className="scan-panel">
           <div className="scan-header">
             <div className="scan-copy">
@@ -1086,7 +1193,6 @@ function App({ signedInEmail, onSignOut }) {
             </li>)}</ul>
             : <p>No expiration scans waiting.</p>}
         </section>}
-        {error && <div className="error-banner">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
         {auditing && <section className="audit-feed" aria-labelledby="audit-feed-heading">
           <div className="audit-feed-header">
             <h3 id="audit-feed-heading">Recent audit scans</h3>
@@ -1122,13 +1228,49 @@ function App({ signedInEmail, onSignOut }) {
             </ul>
           </> : <p>No missing barcodes reported.</p>}
         </section>}
-        <div className="stats-grid"><div className="stat-card"><div className="stat-top"><span>ITEMS IN STOCK</span><span className="stat-icon green">▤</span></div><strong>{total}</strong><small>across {data.products.length} foods</small></div><div className="stat-card"><div className="stat-top"><span>FOODS TRACKED</span><span className="stat-icon yellow">◉</span></div><strong>{data.products.length}</strong><small>unique products</small></div><div className="stat-card"><div className="stat-top"><span>RUNNING LOW</span><span className="stat-icon peach">⌄</span></div><strong>{low}</strong><small>{low ? '2 or fewer in stock' : 'you’re all stocked up'}</small></div><div className="stat-card tip-card"><div className="tip-star">✳</div><div><strong>Small steps add up.</strong><p>Scan groceries as they come in, and your inventory stays in sync.</p></div></div></div>
-        <section className="inventory-section">
+        </>}
+        {page === 'dashboard' && <>
+        <div className="stats-grid">
+          <div className="stat-card"><div className="stat-top"><span>ITEMS IN STOCK</span><span className="stat-icon green">▤</span></div><strong>{total}</strong><small>across {data.products.length} foods</small></div>
+          <div className="stat-card"><div className="stat-top"><span>FOODS TRACKED</span><span className="stat-icon yellow">◉</span></div><strong>{data.products.length}</strong><small>unique products</small></div>
+          <div className="stat-card"><div className="stat-top"><span>LOCATIONS IN USE</span><span className="stat-icon green">⌖</span></div><strong>{activeLocationCount} / {scanLocations.length}</strong><small>locations holding stock</small></div>
+          <div className="stat-card"><div className="stat-top"><span>CATEGORIES IN USE</span><span className="stat-icon yellow">▦</span></div><strong>{activeCategoryTotals.length} / {categories.length}</strong><small>categories with foods</small></div>
+          <div className="stat-card"><div className="stat-top"><span>RUNNING LOW</span><span className="stat-icon peach">⌄</span></div><strong>{low}</strong><small>{low ? '2 or fewer items in stock' : 'all foods have more than 2'}</small></div>
+          <div className="stat-card"><div className="stat-top"><span>EXPIRED</span><span className="stat-icon peach">!</span></div><strong>{expirationStats.expired}</strong><small>foods past their date</small></div>
+          <div className="stat-card"><div className="stat-top"><span>EXPIRING SOON</span><span className="stat-icon yellow">◷</span></div><strong>{expirationStats.expiring}</strong><small>within the next 7 days</small></div>
+          <div className="stat-card"><div className="stat-top"><span>EXPIRATION COVERAGE</span><span className="stat-icon green">◷</span></div><strong>{expirationCoverage}%</strong><small>{datedFoods} of {data.products.length} foods have a date</small></div>
+          <div className="stat-card"><div className="stat-top"><span>PENDING BARCODES</span><span className="stat-icon green">⌕</span></div><strong>{data.pendingScans.length}</strong><small>{pendingScanTotal} scan{pendingScanTotal === 1 ? '' : 's'} waiting for details</small></div>
+        </div>
+        <section className="location-summary" aria-labelledby="location-summary-heading">
+          <div className="section-head"><div><div className="eyebrow">WHERE IT’S STORED</div><h2 id="location-summary-heading">Stock by location</h2></div><span className="muted">{total} items total</span></div>
+          <div className="location-summary-grid">{locationTotals.map(({ location, quantity }) => {
+            const percent = total ? Math.round(quantity / total * 100) : 0;
+            return <div className="location-summary-card" key={location}>
+              <div><strong>{location}</strong><span>{quantity} item{quantity === 1 ? '' : 's'} · {percent}%</span></div>
+              <div className="location-summary-bar" role="progressbar" aria-label={`${location} share of stock`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent}><span style={{ width: `${percent}%` }}/></div>
+            </div>;
+          })}</div>
+        </section>
+        <section className="location-summary category-summary" aria-labelledby="category-summary-heading">
+          <div className="section-head"><div><div className="eyebrow">FOOD MIX</div><h2 id="category-summary-heading">Foods by category</h2></div><span className="muted">{data.products.length} foods total</span></div>
+          {activeCategoryTotals.length ? <div className="location-summary-grid">{activeCategoryTotals.map(({ name, count }) => {
+            const percent = data.products.length ? Math.round(count / data.products.length * 100) : 0;
+            return <div className="location-summary-card" key={name}>
+              <div><strong>{name}</strong><span>{count} food{count === 1 ? '' : 's'} · {percent}%</span></div>
+              <div className="location-summary-bar" role="progressbar" aria-label={`${name} share of foods`} aria-valuemin="0" aria-valuemax="100" aria-valuenow={percent}><span style={{ width: `${percent}%` }}/></div>
+            </div>;
+          })}</div> : <div className="empty-state"><p>Add foods to see your category breakdown.</p></div>}
+        </section>
+        <ExpirationSummary products={data.products} onEdit={product => setDialog({ type: 'product', product })}/>
+        <section className="recent-section" id="recent"><div className="section-head compact-head"><div><div className="eyebrow">JUST HAPPENED</div><h2>Recent activity</h2></div><span className="muted">Latest 5 updates</span></div>{latest.length ? <div className="activity-list">{latest.map(event => <div className="activity-row" key={event.id}><span className={`activity-symbol ${event.delta >= 0 ? 'plus' : 'minus'}`}>{event.delta >= 0 ? '＋' : '−'}</span><div><strong>{event.productName}</strong><small>{event.source === 'scanner' ? 'Scanner' : event.source === 'setup' ? 'Initial stock' : 'Inventory update'}{event.location && ` · ${event.location}`} · {shortDate(event.at)}</small></div><b className={event.delta >= 0 ? 'delta-positive' : 'delta-negative'}>{event.delta > 0 ? '+' : ''}{event.delta}</b></div>)}</div> : <div className="activity-empty">Stock changes will show up here.</div>}</section>
+        </>}
+        {page === 'items' && <section className="inventory-section">
           <div className="section-head"><div><div className="eyebrow">THE SHELVES</div><h2>Your foods <span className="count-pill">{new Set(filtered.map(product => product.id)).size}</span></h2></div><button className="button button-primary" onClick={() => setDialog({ type: 'product', barcode: '' })}><span>＋</span> Add food</button></div>
           <div className="toolbar">
             <div className="search-wrap"><span>⌕</span><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search your inventory" /></div>
             <label className="filter-wrap"><span>Category</span><select aria-label="Filter by category" value={category} onChange={e => setCategory(e.target.value)}><option>All foods</option>{categories.map(c => <option key={c}>{c}</option>)}</select></label>
             <label className="filter-wrap"><span>Location</span><select aria-label="Filter by location" value={locationFilter} onChange={e => setLocationFilter(e.target.value)}><option value="">All locations</option>{locationOptions.map(location => <option key={location}>{location}</option>)}</select></label>
+            <label className="filter-wrap"><span>Sort</span><select aria-label="Sort foods" value={sortOrder} onChange={e => setSortOrder(e.target.value)}><option value="name">Name A–Z</option><option value="updated">Recently updated</option><option value="expiration">Expiration date</option><option value="quantity">Quantity</option></select></label>
           </div>
           {data.pendingScans.length > 0 && <div className="pending-box">
             <div className="pending-box-heading"><div><strong>{data.pendingScans.length} pending scan{data.pendingScans.length > 1 ? 's' : ''}</strong><p>Add details for barcodes that haven’t been matched automatically.</p></div><button type="button" className="button button-light" disabled={clearingPendingScans} onClick={clearPendingScans}>{clearingPendingScans ? 'Clearing…' : 'Clear pending scans'}</button></div>
@@ -1142,22 +1284,38 @@ function App({ signedInEmail, onSignOut }) {
           </div>}
           {filtered.length === 0 ? <div className="empty-state"><div className="empty-illustration">🥣</div><h3>{hasFilters ? 'No foods found' : 'Your inventory is ready'}</h3><p>{hasFilters ? 'Try another search or change the filters.' : 'Add your first food, or scan a barcode to get started.'}</p>{!data.products.length && <button className="button button-primary" onClick={() => setDialog({ type: 'product', barcode: '' })}>＋ Add your first food</button>}</div>
             : <div className="product-list">
-              <div className="list-heading"><span>FOOD</span><span>LOCATION</span><span>IN STOCK</span><span>UPDATE</span></div>
               {filtered.map((product, i) => <article className="product-row" key={JSON.stringify([product.id, product.location])}>
-                <div className="food-cell"><div className={`food-emoji tone-${i % 5}`}>{foodEmoji(product.category)}</div><div><button type="button" className="food-edit-button" aria-label={`Edit ${product.name}`} onClick={() => setDialog({ type: 'product', product })}><strong>{product.name}</strong><span aria-hidden="true">✎</span></button><small>{[product.brand, product.category, product.barcode].filter(Boolean).join(' · ')}{product.catalogCode && <> · <a href={`https://world.openfoodfacts.org/product/${product.catalogCode}`} target="_blank" rel="noreferrer">Open Food Facts</a></>}</small>{product.expirationDate
-                  ? <small>Expires <time dateTime={product.expirationDate}>{expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`))}</time></small>
-                  : filtered.findIndex(item => item.id === product.id) === i && <button type="button" className="expiration-add" aria-label={`Add expiration date for ${product.name}`} disabled={expirationActionBarcode === product.barcode} onClick={() => requestExpirationDate(product)}>{expirationActionBarcode === product.barcode ? 'Opening date picker…' : 'Add expiration date'}</button>}</div></div>
-                <div className="location-cell"><span className="pin" aria-hidden="true">⌖</span>{product.location}</div>
-                <div className="quantity-cell"><strong>{product.quantity}</strong><small>{product.unit}{product.quantity === 1 ? '' : 's'}</small>{product.quantity > 0 && product.quantity <= 2 && <span className="low-badge">LOW</span>}</div>
-                <div className="row-actions">
-                  <button aria-label={`Remove one ${product.name} from ${product.location}`} onClick={() => changeStock(product, -1)}>−</button>
-                  <button aria-label={`Add one ${product.name} to ${product.location}`} onClick={() => changeStock(product, 1)}>＋</button>
+                <div className="food-cell">
+                  <div className={`food-emoji tone-${i % 5}`}>{foodEmoji(product.category)}</div>
+                  <div className="food-content">
+                    <div className="food-heading">
+                      <button type="button" className="food-edit-button" aria-label={`Edit ${product.name}`} onClick={() => setDialog({ type: 'product', product })}>
+                        <strong>{product.name}</strong><span aria-hidden="true">✎</span>
+                      </button>
+                      <button type="button" className="info-button" aria-label={`More information about ${product.name}`} title="More product information" onClick={() => setDialog({ type: 'info', product })}>
+                        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M8 7v4M8 4.7h.01"/></svg>
+                      </button>
+                    </div>
+                    <div className="food-meta"><small>{[product.brand, product.category].filter(Boolean).join(' · ')}</small></div>
+                    {product.expirationDate
+                      ? <small className={daysUntilExpiration(product.expirationDate) < 0 ? 'expiration-date expired' : 'expiration-date'}>Expires <time dateTime={product.expirationDate}>{expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`))}</time></small>
+                      : filtered.findIndex(item => item.id === product.id) === i && <button type="button" className="expiration-add" aria-label={`Add expiration date for ${product.name}`} onClick={() => setDialog({ type: 'product', product })}>Add expiration date</button>}
+                  </div>
+                </div>
+                <div className="product-row-details">
+                  <div className="location-cell"><span className="pin" aria-hidden="true">⌖</span>{product.location}</div>
+                  <div className="quantity-cell">
+                    <div className="stock-controls">
+                      <button aria-label={`Remove one ${product.name} from ${product.location}`} onClick={() => changeStock(product, -1)}>−</button>
+                      <div className="quantity-value"><strong>{product.quantity}</strong><small>{product.unit}{product.quantity === 1 ? '' : 's'}</small>{product.quantity > 0 && product.quantity <= 2 && <span className="low-badge">LOW</span>}</div>
+                      <button aria-label={`Add one ${product.name} to ${product.location}`} onClick={() => changeStock(product, 1)}>＋</button>
+                    </div>
+                  </div>
                 </div>
               </article>)}
             </div>}
-        </section>
-        <section className="recent-section" id="recent"><div className="section-head compact-head"><div><div className="eyebrow">JUST HAPPENED</div><h2>Recent activity</h2></div><span className="muted">Latest 5 updates</span></div>{latest.length ? <div className="activity-list">{latest.map(event => <div className="activity-row" key={event.id}><span className={`activity-symbol ${event.delta >= 0 ? 'plus' : 'minus'}`}>{event.delta >= 0 ? '＋' : '−'}</span><div><strong>{event.productName}</strong><small>{event.source === 'scanner' ? 'Scanner' : event.source === 'setup' ? 'Initial stock' : 'Inventory update'}{event.location && ` · ${event.location}`} · {shortDate(event.at)}</small></div><b className={event.delta >= 0 ? 'delta-positive' : 'delta-negative'}>{event.delta > 0 ? '+' : ''}{event.delta}</b></div>)}</div> : <div className="activity-empty">Stock changes will show up here.</div>}</section>
-        {data.inventoryReset && <section className="inventory-admin" aria-labelledby="inventory-admin-heading">
+        </section>}
+        {page === 'items' && data.inventoryReset && <section className="inventory-admin" aria-labelledby="inventory-admin-heading">
           <h2 id="inventory-admin-heading">Admin</h2>
           <button type="button" className="button button-light" onClick={() => {
             setDialog({ type: 'delete-inventory', reset: data.inventoryReset });
@@ -1167,6 +1325,7 @@ function App({ signedInEmail, onSignOut }) {
       </div>
     </main>
     {dialog?.type === 'product' && <ProductDialog key={dialog.product?.id || dialog.barcode || 'new'} existingProduct={dialog.product} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} initialCategory={dialog.initialCategory} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => setDialog(null)} onSkipExpiration={skipExpirationRequest} onSave={saveProduct}/>}
+    {dialog?.type === 'info' && <ProductInfoDialog product={dialog.product} onClose={() => setDialog(null)}/>}
     {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} expiration={settingExpiration} error={error}/>}
     {dialog?.type === 'delete-inventory' && <DeleteInventoryDialog reset={dialog.reset} onDelete={deleteInventory}
       onClose={() => { setDialog(null); refresh().catch(err => setError(err.message)); }}
@@ -1181,7 +1340,7 @@ function App({ signedInEmail, onSignOut }) {
   </div>;
 }
 
-function foodEmoji(category) { return ({ Pantry: '🌾', Produce: '🥬', Dairy: '🥛', Frozen: '🧊', Beverages: '🧃', Snacks: '🥨', Other: '🥣' })[category] || '🥣'; }
+function foodEmoji(category) { return ({ Pantry: '🌾', Produce: '🥬', Dairy: '🥛', 'Meat & seafood': '🍗', Bakery: '🍞', Frozen: '🧊', Beverages: '🧃', Snacks: '🥨', Condiments: '🫙', Other: '🥣' })[category] || '🥣'; }
 
 const InventorySignIn = import.meta.env.MODE === 'github-pages' ? PagesSignInGate : SignInGate;
 createRoot(document.getElementById('root')).render(<React.StrictMode><InventorySignIn><App/></InventorySignIn></React.StrictMode>);

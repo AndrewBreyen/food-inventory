@@ -320,6 +320,30 @@ Resources:
             Method: GET
             Auth:
               Authorizer: NONE
+        DashboardPageRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref InventoryHttpApi
+            Path: /dashboard
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        ScanPageRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref InventoryHttpApi
+            Path: /scan
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        ItemsPageRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref InventoryHttpApi
+            Path: /items
+            Method: GET
+            Auth:
+              Authorizer: NONE
         RuntimeConfigRoute:
           Type: HttpApi
           Properties:

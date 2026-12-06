@@ -2,12 +2,15 @@ const productFields = ['code', 'product_name', 'brands', 'categories', 'obsolete
 const userAgent = 'PantryFoodInventory/0.1 (https://4uv3yu7aih.execute-api.us-east-1.amazonaws.com/)';
 const recentRequests = [];
 const categoryPatterns = [
-  ['Frozen', /frozen|ice-creams/],
-  ['Dairy', /dairies|dairy|cheeses|yogurt|milks/],
-  ['Beverages', /beverages|drinks|juices|waters/],
-  ['Snacks', /snacks|confectioneries|biscuits|crisps|en:chocolates(?: |$)/],
-  ['Produce', /fresh-fruit|fresh-vegetables|raw-vegetables|fresh-produce/],
-  ['Pantry', /pasta|rice|cereals|canned|flours|sauces|spreads|condiments|cooking-oils|pulses/],
+  ['Frozen', /frozen|ice-?creams|frozen-desserts/],
+  ['Meat & seafood', /meats|meat-products|poultry|fish|seafood|sausages|ham-products/],
+  ['Dairy', /dairies|dairy|cheeses|yogurts?|milks|eggs/],
+  ['Bakery', /bakeries|breads|bread-products|pastries|cakes|croissants|bagels/],
+  ['Produce', /fresh-fruit|fresh-vegetables|raw-vegetables|fresh-produce|fruits|vegetables/],
+  ['Beverages', /beverages|drinks|juices|waters|soft-drinks|teas|coffees/],
+  ['Snacks', /snacks|confectioneries|biscuits|cookies|crisps|chips|chocolates/],
+  ['Condiments', /sauces|spreads|condiments|seasonings|vinegars|mustards|ketchups|mayonnaises|jams/],
+  ['Pantry', /pasta|rice|cereals|canned|flours|cooking-oils|pulses|legumes|grains/],
 ];
 
 function canLookUpBarcode(barcode) {

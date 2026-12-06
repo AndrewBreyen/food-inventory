@@ -41,7 +41,7 @@ async function serveWebsite(path) {
     const { WEB_USER_POOL_ID: userPoolId, WEB_USER_POOL_CLIENT_ID: userPoolClientId } = process.env;
     if (userPoolId && userPoolClientId) return json(200, { userPoolId, userPoolClientId });
   }
-  const file = path === '/' ? 'index.html' : path.slice(1);
+  const file = ['/', '/dashboard', '/scan', '/items'].includes(path) ? 'index.html' : path.slice(1);
   const contentTypes = {
     html: 'text/html; charset=utf-8',
     json: 'application/json',
@@ -465,7 +465,7 @@ exports.handler = async event => {
   try {
     const method = event.requestContext?.http?.method || 'GET';
     const path = event.rawPath || '';
-    if (method === 'GET' && (path === '/' || path === '/runtime-config.json' || /^\/assets\/[A-Za-z0-9_.-]+\.(js|css|svg)$/.test(path))) {
+    if (method === 'GET' && (['/', '/dashboard', '/scan', '/items', '/runtime-config.json'].includes(path) || /^\/assets\/[A-Za-z0-9_.-]+\.(js|css|svg)$/.test(path))) {
       return await serveWebsite(path);
     }
     const scannerRequest = method === 'POST' && path === scannerPath;
@@ -563,7 +563,7 @@ exports.handler = async event => {
       if (fromExpiration && !prompt.afterAdd && !expirationDate) return json(400, { error: 'Enter a valid expiration date.' });
       const details = {
         name: input.name.trim(), brand: (input.brand || '').trim(), category: input.category || old?.category || 'Other',
-        location: input.location || old?.location || 'Pantry', unit: input.unit || old?.unit || 'item', updatedAt: now,
+        location: locationName(input.location || old?.location) || 'Cabinets', unit: input.unit || old?.unit || 'item', updatedAt: now,
       };
       if (old) {
         if (fromExpiration) return resolveExpirationRequest(write, {
@@ -577,15 +577,50 @@ exports.handler = async event => {
             name: details.name, brand: details.brand, category: details.category, unit: details.unit,
             updatedAt: now, revision: randomUUID(),
           };
-          const result = await db.send(new UpdateCommand({
+          if (expirationDate !== undefined) fields.expirationDate = expirationDate;
+          const stockByLocation = { ...(old.stockByLocation || { [locationName(old.location) || 'Cabinets']: Number(old.quantity || 0) }) };
+          const requestedSource = input.moveStockFrom || old.location;
+          const source = Object.hasOwn(stockByLocation, requestedSource)
+            ? requestedSource
+            : Object.keys(stockByLocation).find(name => locationName(name) === locationName(requestedSource)) || Object.keys(stockByLocation)[0] || locationName(requestedSource) || 'Cabinets';
+          const primarySource = Object.hasOwn(stockByLocation, old.location)
+            ? old.location
+            : Object.keys(stockByLocation).find(name => locationName(name) === locationName(old.location)) || old.location;
+          const target = details.location;
+          const operations = [];
+          if (target !== source) {
+            const moving = Number(stockByLocation[source] || 0);
+            if (moving > 0) {
+              delete stockByLocation[source];
+              stockByLocation[target] = Number(stockByLocation[target] || 0) + moving;
+            }
+            const quantity = Object.values(stockByLocation).reduce((sum, value) => sum + Number(value || 0), 0);
+            fields.stockByLocation = stockByLocation;
+            fields.quantity = quantity;
+            if (moving > 0) {
+              if (source === primarySource) fields.location = target;
+              const movedProduct = { ...productRow(old), ...fields, id: old.id, barcode: old.barcode };
+              operations.push(writeEvent(stockEvent(movedProduct, source, -moving, 'app', now)));
+              operations.push(writeEvent(stockEvent(movedProduct, target, moving, 'app', now)));
+            }
+          }
+          const names = Object.fromEntries(Object.keys(fields).map(field => [`#${field}`, field]));
+          const values = Object.fromEntries(Object.entries(fields).map(([field, value]) => [`:${field}`, value]));
+          const revisionCondition = old.revision ? 'revision = :savedRevision' : 'attribute_not_exists(revision)';
+          if (old.revision) values[':savedRevision'] = old.revision;
+          operations.unshift({ Update: {
             TableName: tables.products, Key: key,
             UpdateExpression: `SET ${Object.keys(fields).map(field => `#${field} = :${field}`).join(', ')}`,
-            ConditionExpression: 'id = :productId',
-            ExpressionAttributeNames: Object.fromEntries(Object.keys(fields).map(field => [`#${field}`, field])),
-            ExpressionAttributeValues: { ...Object.fromEntries(Object.entries(fields).map(([field, value]) => [`:${field}`, value])), ':productId': input.productId },
-            ReturnValues: 'ALL_NEW',
-          }));
-          return json(200, { product: productRow(result.Attributes) });
+            ConditionExpression: `id = :productId AND ${revisionCondition}`,
+            ExpressionAttributeNames: names,
+            ExpressionAttributeValues: { ...values, ':productId': input.productId },
+          } });
+          try { await write(operations); }
+          catch (error) {
+            if (error.name === 'TransactionCanceledException') return json(409, { error: 'This food changed on another device. Refresh and try again.' });
+            throw error;
+          }
+          return json(200, { product: productRow({ ...old, ...fields }) });
         }
         const fields = Object.entries(details);
         const result = await db.send(new UpdateCommand({

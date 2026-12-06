@@ -5,7 +5,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import foodFacts from './open-food-facts.cjs';
-import { initialStock, locationName, pendingChange, scanLocation, stockChange } from '../src/locations.js';
+import { initialStock, locationName, pendingChange, scanLocation, stockChange, stockLocations, totalStock } from '../src/locations.js';
 import { auditFeedLimit, auditScanLifetimeMs, auditScanResult, deleteAllConfirmation, legacyAuditId, testScanBarcode, testScanResult } from '../src/scan-commands.js';
 import { expirationQueueOrder, makeExpirationRequest, validExpirationDate } from '../src/expiration.js';
 
@@ -122,6 +122,7 @@ const server = createServer(async (req, res) => {
         return json(res, 400, { error: 'An expiration scan is required.' });
       }
       if (fromExpiration && expirationDate !== undefined && !validExpirationDate(expirationDate)) return json(res, 400, { error: 'Enter a valid expiration date.' });
+      if (!fromExpiration && expirationDate !== undefined && !validExpirationDate(expirationDate)) return json(res, 400, { error: 'Enter a valid expiration date.' });
       const requestedQuantity = Math.max(0, Number(input.quantity || 0));
       if (!Number.isFinite(requestedQuantity)) return json(res, 400, { error: 'Enter a valid quantity.' });
       const product = await updateState(state => {
@@ -151,6 +152,34 @@ const server = createServer(async (req, res) => {
           existing.category = input.category || existing.category || 'Other';
           if (!input.productId) existing.location = input.location || existing.location || 'Pantry';
           existing.unit = input.unit || existing.unit || 'item';
+          if (input.productId) {
+            if (expirationDate !== undefined) existing.expirationDate = expirationDate;
+            const currentStock = stockLocations(existing);
+            const requestedSource = input.moveStockFrom || existing.location;
+            const source = Object.hasOwn(currentStock, requestedSource)
+              ? requestedSource
+              : Object.keys(currentStock).find(name => locationName(name) === locationName(requestedSource)) || Object.keys(currentStock)[0] || locationName(requestedSource);
+            const primarySource = Object.hasOwn(currentStock, existing.location)
+              ? existing.location
+              : Object.keys(currentStock).find(name => locationName(name) === locationName(existing.location)) || existing.location;
+            const target = locationName(input.location) || source;
+            if (target !== source) {
+              const moving = Number(currentStock[source] || 0);
+              const nextStock = { ...currentStock };
+              if (moving > 0) {
+                delete nextStock[source];
+                nextStock[target] = Number(nextStock[target] || 0) + moving;
+                const at = new Date().toISOString();
+                state.events.unshift(
+                  { id: randomUUID(), productId: existing.id, barcode: existing.barcode, productName: existing.name, delta: -moving, location: source, source: 'app', at },
+                  { id: randomUUID(), productId: existing.id, barcode: existing.barcode, productName: existing.name, delta: moving, location: target, source: 'app', at },
+                );
+              }
+              existing.stockByLocation = nextStock;
+              existing.quantity = totalStock(nextStock);
+              if (source === primarySource && moving > 0) existing.location = target;
+            }
+          }
           existing.updatedAt = new Date().toISOString();
           return existing;
         }

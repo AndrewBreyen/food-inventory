@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 function localHttps(command, mode) {
@@ -14,7 +14,13 @@ function localHttps(command, mode) {
 }
 
 export default defineConfig(({ mode, command }) => ({
-  plugins: [react()],
+  plugins: [react(), ...(mode === 'github-pages' ? [{
+    name: 'github-pages-history-fallback',
+    writeBundle() {
+      const outputDirectory = resolve('dist-pages');
+      copyFileSync(resolve(outputDirectory, 'index.html'), resolve(outputDirectory, '404.html'));
+    },
+  }] : [])],
   ...(mode === 'github-pages' ? {
     base: '/food-inventory/',
     publicDir: 'public-pages',
