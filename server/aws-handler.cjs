@@ -193,7 +193,7 @@ function expirationPrompt(product, barcode, at, afterAdd = false) {
   const request = makeExpirationRequest(randomUUID(), barcode, product, at, afterAdd);
   return { Update: {
     TableName: tables.scans, Key: expirationKey(barcode),
-    UpdateExpression: `SET id = if_not_exists(id, :id), barcode = :barcode, requestedAt = if_not_exists(requestedAt, :at), productName = :productName, expirationDate = :date, afterAdd = ${afterAdd ? ':afterAdd' : 'if_not_exists(afterAdd, :afterAdd)'}`,
+    UpdateExpression: `SET id = if_not_exists(id, :id), barcode = :barcode, requestedAt = if_not_exists(requestedAt, :at), lastScannedAt = :at, productName = :productName, expirationDate = :date, afterAdd = ${afterAdd ? ':afterAdd' : 'if_not_exists(afterAdd, :afterAdd)'}`,
     ExpressionAttributeValues: {
       ':id': request.id, ':barcode': barcode, ':at': at,
       ':productName': request.productName, ':date': request.expirationDate, ':afterAdd': afterAdd,
@@ -208,7 +208,7 @@ async function queueExpirationRequest(write, product, barcode, at, receipt) {
   }, expirationPrompt(product, barcode, at));
 }
 
-async function resolveExpirationRequest(write, input, savedProduct) {
+async function resolveExpirationRequest(write, input, savedProduct, productDetails) {
   const barcode = clean(input.barcode);
   const { requestId, expirationDate } = input;
   const saving = input.action === 'save_expiration';
@@ -218,16 +218,21 @@ async function resolveExpirationRequest(write, input, savedProduct) {
   if (saving && !validExpirationDate(expirationDate)) return json(400, { error: 'Enter a valid expiration date.' });
 
   const operations = [deleteExpirationRequest(barcode, requestId)];
-  if (saving) operations.push({ Update: {
-    TableName: tables.products, Key: { pk: home, sk: `PRODUCT#${barcode}` },
-    ConditionExpression: 'attribute_exists(pk)',
-    UpdateExpression: 'SET expirationDate = :date',
-    ExpressionAttributeValues: { ':date': expirationDate },
-  } });
+  if (saving) {
+    const fields = { expirationDate };
+    if (productDetails) Object.assign(fields, productDetails, { revision: randomUUID() });
+    operations.push({ Update: {
+      TableName: tables.products, Key: { pk: home, sk: `PRODUCT#${barcode}` },
+      ConditionExpression: 'attribute_exists(pk)',
+      UpdateExpression: `SET ${Object.keys(fields).map(field => `#${field} = :${field}`).join(', ')}`,
+      ExpressionAttributeNames: Object.fromEntries(Object.keys(fields).map(field => [`#${field}`, field])),
+      ExpressionAttributeValues: Object.fromEntries(Object.entries(fields).map(([field, value]) => [`:${field}`, value])),
+    } });
+  }
   try {
     if (savedProduct) {
       await write(operations);
-      return json(201, { product: { ...productRow(savedProduct), ...(saving && { expirationDate }) } });
+      return json(201, { product: { ...productRow(savedProduct), ...(saving && { ...productDetails, expirationDate }) } });
     }
     return await commitScan(write, null, { status: saving ? 'expiration_saved' : 'expiration_skipped' }, ...operations);
   } catch (error) {
@@ -367,7 +372,10 @@ async function applyPendingScan(write, productKey, barcode, amount, source, now,
     }
     const saved = await getItem(key);
     const resolved = saved && await resolvePendingProduct(write, saved, source);
-    if (resolved) return json(200, resolved);
+    if (resolved) return json(200, {
+      ...resolved,
+      ...(resolved.status === 'needs_product' && { pending: pendingRow(saved) }),
+    });
     const product = await getItem(productKey);
     if (product) return json(200, { status: 'recorded', product: productRow(product) });
     if (saved) return json(200, { status: 'needs_product', pending: pendingRow(saved) });
@@ -378,21 +386,30 @@ async function applyPendingScan(write, productKey, barcode, amount, source, now,
 
 async function resolvePendingProduct(write, pending, source) {
   const { barcode, pk, sk, id } = pending;
-  if (!canLookUpBarcode(barcode)) return;
+  if (!canLookUpBarcode(barcode)) return { status: 'needs_product', barcode, lookupStatus: 'not_attempted' };
   const key = { pk, sk };
   const productKey = { pk, sk: `PRODUCT#${barcode}` };
   try {
     if (!pending.productDetails) {
       const now = Date.now();
-      await db.send(new UpdateCommand({
-        TableName: tables.scans,
-        Key: key,
-        UpdateExpression: 'SET lookupAfter = :later',
-        ConditionExpression: 'id = :id AND attribute_not_exists(productDetails) AND (attribute_not_exists(lookupAfter) OR lookupAfter <= :now)',
-        ExpressionAttributeValues: { ':id': id, ':now': now, ':later': now + 15 * 60 * 1000 },
-      }));
-      const details = await lookUpBarcode(barcode);
-      if (!details) return;
+      try {
+        await db.send(new UpdateCommand({
+          TableName: tables.scans,
+          Key: key,
+          UpdateExpression: 'SET lookupAfter = :later',
+          ConditionExpression: 'id = :id AND attribute_not_exists(productDetails) AND (attribute_not_exists(lookupAfter) OR lookupAfter <= :now)',
+          ExpressionAttributeValues: { ':id': id, ':now': now, ':later': now + 15 * 60 * 1000 },
+        }));
+      } catch (error) {
+        if (error.name === 'ConditionalCheckFailedException') {
+          return { status: 'needs_product', barcode, lookupStatus: 'deferred' };
+        }
+        throw error;
+      }
+      let details;
+      try { details = await lookUpBarcode(barcode); }
+      catch { return { status: 'needs_product', barcode, lookupStatus: 'unavailable' }; }
+      if (!details) return { status: 'needs_product', barcode, lookupStatus: 'not_found' };
 
       const updated = await db.send(new UpdateCommand({
         TableName: tables.scans,
@@ -437,6 +454,7 @@ async function resolvePendingProduct(write, pending, source) {
     if (error.name !== 'ConditionalCheckFailedException' && error.CancellationReasons?.[0]?.Code !== 'ConditionalCheckFailed') {
       console.warn('Pending product lookup failed', { name: error.name, message: error.message });
     }
+    return { status: 'needs_product', barcode, lookupStatus: 'unavailable' };
   }
 }
 
@@ -536,9 +554,10 @@ exports.handler = async event => {
       const id = barcode || input.productId || randomUUID();
       const key = { pk: home, sk: `PRODUCT#${id}` };
       const pendingKey = { pk: home, sk: `PENDING#${barcode}` };
-      const [old, pending, prompt] = barcode ? await Promise.all([
+      const [old, foundPending, prompt] = barcode ? await Promise.all([
         getItem(key), getItem(pendingKey), fromExpiration ? getItem(expirationKey(barcode)) : null,
       ]) : input.productId ? [await getItem(key), null, null] : [];
+      const pending = fromExpiration && !prompt?.afterAdd ? null : foundPending;
       if (input.productId && (!old || old.id !== input.productId)) return json(404, { error: 'This food no longer exists. Refresh and try again.' });
       if (fromExpiration && prompt?.id !== expirationRequestId) return json(409, { error: 'This expiration prompt has already been handled.' });
       if (fromExpiration && !prompt.afterAdd && !expirationDate) return json(400, { error: 'Enter a valid expiration date.' });
@@ -549,7 +568,10 @@ exports.handler = async event => {
       if (old) {
         if (fromExpiration) return resolveExpirationRequest(write, {
           action: expirationDate ? 'save_expiration' : 'skip_expiration', barcode, requestId: expirationRequestId, expirationDate,
-        }, old);
+        }, old, expirationDate ? {
+          name: details.name, brand: details.brand, category: details.category,
+          unit: details.unit, updatedAt: now,
+        } : null);
         if (input.productId) {
           const fields = {
             name: details.name, brand: details.brand, category: details.category, unit: details.unit,
@@ -576,14 +598,14 @@ exports.handler = async event => {
         }));
         return json(201, { product: productRow(result.Attributes) });
       }
-      const startingQuantity = fromExpiration && input.pendingDelta === undefined
+      const startingQuantity = fromExpiration && prompt?.afterAdd && input.pendingDelta === undefined
         ? Math.max(requestedQuantity, pending?.delta ?? pending?.count ?? 0) : requestedQuantity;
       const product = {
         id, barcode, ...details, ...initialStock(pending, details.location, startingQuantity, input.pendingDelta), createdAt: now,
         ...(fromExpiration && expirationDate && { expirationDate }),
       };
       const operations = [{ Put: { TableName: tables.products, Item: { ...key, kind: 'product', ...product }, ConditionExpression: 'attribute_not_exists(pk)' } }];
-      if (barcode) operations.push(deletePending(pendingKey, pending));
+      if (pending) operations.push(deletePending(pendingKey, pending));
       if (fromExpiration) operations.push(deleteExpirationRequest(barcode, expirationRequestId));
       operations.push(...initialEvents(product, 'setup', now).map(writeEvent));
       try { await write(operations); }

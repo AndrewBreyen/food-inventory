@@ -62,8 +62,10 @@ function localAdmin(req) {
 
 function queueExpiration(state, barcode, product, afterAdd = false) {
   const existing = state.expirationRequests.find(item => item.barcode === barcode);
+  const now = new Date().toISOString();
   const request = makeExpirationRequest(existing?.id || randomUUID(), barcode, product,
-    existing?.requestedAt || new Date().toISOString(), afterAdd || existing?.afterAdd);
+    existing?.requestedAt || now, afterAdd || existing?.afterAdd);
+  request.lastScannedAt = now;
   state.expirationRequests = [...state.expirationRequests.filter(item => item.barcode !== barcode), request];
   return request;
 }
@@ -127,13 +129,19 @@ const server = createServer(async (req, res) => {
           ? state.products.find(item => item.id === input.productId)
           : barcode && state.products.find(item => item.barcode === barcode);
         if (input.productId && !existing) return { error: 'This food no longer exists. Refresh and try again.' };
+        let expirationRequest;
         if (fromExpiration) {
-          const request = state.expirationRequests.find(item => item.barcode === barcode && item.id === expirationRequestId);
-          if (!request) return null;
-          if (!request.afterAdd && !expirationDate) return { error: 'Enter a valid expiration date.' };
-          state.expirationRequests = state.expirationRequests.filter(item => item.id !== request.id);
+          expirationRequest = state.expirationRequests.find(item => item.barcode === barcode && item.id === expirationRequestId);
+          if (!expirationRequest) return null;
+          if (!expirationRequest.afterAdd && !expirationDate) return { error: 'Enter a valid expiration date.' };
+          state.expirationRequests = state.expirationRequests.filter(item => item.id !== expirationRequest.id);
           if (existing) {
+            existing.name = input.name.trim();
+            existing.brand = (input.brand || '').trim();
+            existing.category = input.category || existing.category || 'Other';
+            existing.unit = input.unit || existing.unit || 'item';
             if (expirationDate) existing.expirationDate = expirationDate;
+            existing.updatedAt = new Date().toISOString();
             return existing;
           }
         }
@@ -146,8 +154,9 @@ const server = createServer(async (req, res) => {
           existing.updatedAt = new Date().toISOString();
           return existing;
         }
-        const pending = state.pendingScans.find(scan => scan.barcode === barcode);
-        const startingQuantity = fromExpiration && input.pendingDelta === undefined
+        const pending = !fromExpiration || expirationRequest?.afterAdd
+          ? state.pendingScans.find(scan => scan.barcode === barcode) : null;
+        const startingQuantity = fromExpiration && expirationRequest?.afterAdd && input.pendingDelta === undefined
           ? Math.max(requestedQuantity, pending?.delta ?? pending?.count ?? 0) : requestedQuantity;
         const stock = initialStock(pending, input.location || 'Pantry', startingQuantity, input.pendingDelta);
         const created = {
@@ -161,7 +170,7 @@ const server = createServer(async (req, res) => {
         for (const [location, delta] of Object.entries(created.stockByLocation)) {
           if (delta > 0) state.events.unshift({ id: randomUUID(), productId: created.id, barcode, productName: created.name, delta, location, source: 'setup', at: created.createdAt });
         }
-        state.pendingScans = state.pendingScans.filter(scan => scan.barcode !== barcode);
+        if (pending) state.pendingScans = state.pendingScans.filter(scan => scan.barcode !== barcode);
         return created;
       });
       if (product?.error) return json(res, input.productId ? 404 : 400, product);

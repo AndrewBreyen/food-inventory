@@ -151,6 +151,23 @@ event with its own context ID. Retries using the same ID within seven days
 do not change stock or audit counts twice. Unknown barcodes scanned in Add mode appear in the pending setup list.
 The hosted scanner looks up the barcode in [Open Food Facts](https://world.openfoodfacts.org/) after recording the scan. An exact match creates the product and applies the accumulated scans in one transaction. The inventory keeps the barcode exactly as scanned, including any leading zeros. Scans without a match or received during an outage remain available for manual entry.
 
+To announce a barcode that Open Food Facts does not recognize, keep `response_variable: scan_result` on the REST command in the Eyoyo forwarding automation and add this action after it:
+
+```yaml
+- if:
+    - condition: template
+      value_template: >-
+        {{ scan_result.status == 200 and scan_result.content is mapping
+           and scan_result.content.get('status') == 'needs_product'
+           and scan_result.content.get('lookupStatus') == 'not_found' }}
+  then:
+    - event: food_inventory_unknown_product
+      event_data:
+        barcode: "{{ scan_result.content.get('barcode') }}"
+```
+
+This event fires only when the lookup completed and returned no product. It does not announce when Open Food Facts is unavailable or the lookup is deferred. Duplicate your existing kitchen announcement automation, trigger it on `food_inventory_unknown_product`, and use a message such as **Unknown barcode, please add product details**. The barcode is available in the event data as `barcode`.
+
 ### Eyoyo mode labels
 
 Choose a destination from **Quick scan** or scan a destination code before your first add batch. These commands can be encoded as QR codes or Code 128 labels. The last destination survives Remove and Audit mode and restarts of the scanner and Home Assistant. Forward the scanner events in order by using queued mode in the Home Assistant automation.
