@@ -498,7 +498,9 @@ export function App({ signedInEmail, onSignOut }) {
     applyAudit({ auditId: cleared.auditId, auditMisses: [], auditScans: [] }, auditIdRef.current);
     setScannerSettings({ mode: 'add', location: cloudAuth ? cleared.location : rememberedLocation });
     setExpirationRequests([]);
-    setDeferredExpirationIds(new Set());
+    resolvedExpirationIds.current = new Set();
+    expirationScanVersions.current = new Map();
+    expirationQueueInitialized.current = false;
     setExpirationQueueError(false);
     setAuditFeedError(false);
     setData({ products: [], events: [], pendingScans: [], inventoryReset: { id: cloudAuth ? request.id : null, active: false } });

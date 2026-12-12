@@ -731,12 +731,13 @@ export const handler = async event => {
       return await applyStock(write, product, change, source, now, receipt, location);
     }
     if (method === 'POST' && path === '/api/stock') {
-      const products = await rows('PRODUCT#');
-      const product = products.find(item => item.id === input.productId);
-      if (!product) return json(404, { error: 'Product not found.' });
+      // Products are keyed by their ID, so one GetItem replaces a read of every product.
+      const productId = typeof input.productId === 'string' ? input.productId : '';
+      const item = productId ? await getItem({ pk: home, sk: `PRODUCT#${productId}` }) : null;
+      if (!item || item.id !== productId) return json(404, { error: 'Product not found.' });
       const delta = Math.trunc(Number(input.delta));
       if (!Number.isFinite(delta)) return json(400, { error: 'Enter a valid quantity.' });
-      return await applyStock(write, product, delta, 'app', new Date().toISOString(), null, locationName(input.location));
+      return await applyStock(write, item, delta, 'app', new Date().toISOString(), null, locationName(input.location));
     }
     return json(404, { error: 'Not found.' });
   } catch (error) {
