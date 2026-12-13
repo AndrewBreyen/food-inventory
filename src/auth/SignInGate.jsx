@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { Amplify } from 'aws-amplify';
-import { confirmResetPassword, confirmSignIn, getCurrentUser, resetPassword, signIn, signOut } from 'aws-amplify/auth';
+import { confirmResetPassword, confirmSignIn, fetchAuthSession, getCurrentUser, resetPassword, signIn, signOut } from 'aws-amplify/auth';
 import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { defaultStorage, sessionStorage } from 'aws-amplify/utils';
 import { Brand } from '../components/Brand.jsx';
 import { cloudAuth, configureApi } from '../services/api.js';
-import { clearCachedInventory } from '../hooks/useInventory.js';
+import { clearCachedInventory, startInventoryPrefetch } from '../hooks/useInventory.js';
+import { fetchRuntimeConfig } from './runtime-config.js';
 
-export function SignInGate({ children }) {
+export function SignInGate({ children, runtimeConfig }) {
   const [user, setUser] = useState(undefined);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -19,16 +20,22 @@ export function SignInGate({ children }) {
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   useEffect(() => {
-    fetch('/runtime-config.json').then(response => response.ok ? response.json() : null).catch(() => null).then(config => {
-      if (config?.userPoolId && config?.userPoolClientId) {
-        configureApi({ authenticated: true, baseUrl: config.apiBaseUrl || '' });
-        Amplify.configure({ Auth: { Cognito: { userPoolId: config.userPoolId, userPoolClientId: config.userPoolClientId, loginWith: { email: true } } } });
-        cognitoUserPoolsTokenProvider.setKeyValueStorage(import.meta.env.MODE === 'ios' ? defaultStorage : sessionStorage);
-        return getCurrentUser().then(setUser).catch(() => setUser(null));
+    Promise.resolve(runtimeConfig || fetchRuntimeConfig()).then(async config => {
+      if (!config?.userPoolId || !config?.userPoolClientId) return setUser(null);
+      configureApi({ authenticated: true, baseUrl: config.apiBaseUrl || '' });
+      Amplify.configure({ Auth: { Cognito: { userPoolId: config.userPoolId, userPoolClientId: config.userPoolClientId, loginWith: { email: true } } } });
+      cognitoUserPoolsTokenProvider.setKeyValueStorage(import.meta.env.MODE === 'ios' ? defaultStorage : sessionStorage);
+      try {
+        // The inventory request needs the session, so it starts as soon as the
+        // session exists and runs beside the sign-in check, not after it.
+        const session = await fetchAuthSession();
+        if (session?.tokens?.idToken) startInventoryPrefetch();
+        setUser(await getCurrentUser());
+      } catch {
+        setUser(null);
       }
-      setUser(null);
     }).catch(() => setUser(null));
-  }, []);
+  }, [runtimeConfig]);
   if (user === undefined) return <div className="auth-loading">Opening your inventory…</div>;
   if (!cloudAuth) return children;
 

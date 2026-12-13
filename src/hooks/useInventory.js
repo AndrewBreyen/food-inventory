@@ -27,9 +27,30 @@ export function clearCachedInventory() {
   try { window.localStorage.removeItem(cacheKey()); } catch { /* Nothing to clear. */ }
 }
 
+// The sign-in gate starts the first inventory request as soon as the session is
+// known, so it runs while the app renders. The hook below reuses that request
+// instead of making a second one.
+let prefetched = null;
+let prefetchedAt = 0;
+
+export function startInventoryPrefetch() {
+  if (prefetched) return;
+  prefetchedAt = Date.now();
+  prefetched = api('/api/state?recentActivity=1');
+  prefetched.catch(() => {}); // The inventory hook reports a failed load.
+}
+
+// Hands the started request over once. An old one is dropped, so the hook asks again.
+export function takeInventoryPrefetch() {
+  const request = prefetched && Date.now() - prefetchedAt < 30_000 ? prefetched : null;
+  prefetched = null;
+  return request;
+}
+
 // Loads the inventory, retries a busy server, and follows an inventory reset.
 export function useInventory({ applyAudit, auditIdRef }) {
   const [cachedData] = useState(readCachedData);
+  const [prefetchedRequest] = useState(takeInventoryPrefetch);
   const [data, setData] = useState(() => cachedData || { products: [], events: [], pendingScans: [] });
   const [inventoryReady, setInventoryReady] = useState(Boolean(cachedData));
   const [initialLoadError, setInitialLoadError] = useState('');
@@ -40,7 +61,9 @@ export function useInventory({ applyAudit, auditIdRef }) {
     const expectedAuditId = auditIdRef.current;
     for (let attempt = 0; requestId === stateRequestId.current; attempt++) {
       try {
-        const state = await api('/api/state?recentActivity=1');
+        const state = attempt === 0 && prefetchedRequest
+          ? await prefetchedRequest
+          : await api('/api/state?recentActivity=1');
         if (requestId === stateRequestId.current) {
           setData(state);
           cacheInventory(state);
@@ -55,7 +78,7 @@ export function useInventory({ applyAudit, auditIdRef }) {
         await wait(750 * 2 ** attempt);
       }
     }
-  }, [applyAudit, auditIdRef]);
+  }, [applyAudit, auditIdRef, prefetchedRequest]);
 
   const loadError = error => cloudAuth
     ? `Could not load inventory. ${error.message}`
