@@ -1,0 +1,34 @@
+import { useCallback, useRef } from 'react';
+import { api, cloudAuth } from '../services/api.js';
+import { scanOutcome } from '../app/scan-outcome.js';
+
+// Sends one scan and acts on the answer. Scans run one at a time, in order.
+export function useScanAction({ refresh, applyAudit, auditIdRef, remember, hasResolved, openExpirationRequest, announce, setError, setDialog }) {
+  const scanQueue = useRef(Promise.resolve());
+
+  const scan = useCallback((code, mode, location) => {
+    const clean = String(code || '').replace(/\s/g, '');
+    if (!clean) return;
+    const auditId = mode === 'audit' ? auditIdRef.current : undefined;
+    scanQueue.current = scanQueue.current.then(async () => {
+      if (auditId && auditId !== auditIdRef.current) return;
+      try {
+        const result = await api('/api/scans', { method: 'POST', body: JSON.stringify({ barcode: clean, action: mode, location: location || undefined, source: 'app', auditId }) });
+        if (auditId && auditId !== auditIdRef.current) return;
+        const outcome = scanOutcome(result, { barcode: clean, location, mode, cloudAuth });
+        if (outcome.prompt && !hasResolved(outcome.prompt.id)) {
+          remember(outcome.prompt);
+          if (mode === 'expiration' || outcome.prompt.afterAdd) openExpirationRequest(outcome.prompt);
+        }
+        if (outcome.auditScan) applyAudit({ auditScans: [outcome.auditScan] }, auditId);
+        if (outcome.refresh) await refresh();
+        if (outcome.dialog) setDialog(outcome.dialog);
+        if (outcome.toast) announce(outcome.toast);
+      } catch (e) {
+        if (!auditId || auditId === auditIdRef.current) setError(`Scan ${clean}: ${e.message}`);
+      }
+    });
+  }, [refresh, applyAudit, auditIdRef, remember, hasResolved, openExpirationRequest, announce, setError, setDialog]);
+
+  return { scan, scanQueue };
+}

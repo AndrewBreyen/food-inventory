@@ -4,14 +4,18 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { InventoryGate } from '../src/inventory-gate.js';
 
-test('inventory gate keeps content hidden while loading and reveals it when ready', () => {
-  const loading = renderToStaticMarkup(React.createElement(InventoryGate, { ready: false }, 'Inventory content'));
-  assert.match(loading, /Opening your inventory/);
+test('inventory gate shows the loading view until the inventory is ready', () => {
+  const loading = renderToStaticMarkup(React.createElement(InventoryGate, {
+    ready: false, loading: React.createElement('p', null, 'Loading cards'),
+  }, 'Inventory content'));
+  assert.match(loading, /Loading cards/);
   assert.doesNotMatch(loading, /Inventory content/);
 
-  const ready = renderToStaticMarkup(React.createElement(InventoryGate, { ready: true }, 'Inventory content'));
+  const ready = renderToStaticMarkup(React.createElement(InventoryGate, {
+    ready: true, loading: React.createElement('p', null, 'Loading cards'),
+  }, 'Inventory content'));
   assert.match(ready, /Inventory content/);
-  assert.doesNotMatch(ready, /Opening your inventory/);
+  assert.doesNotMatch(ready, /Loading cards/);
 });
 
 test('inventory gate offers retry after an initial load error', () => {

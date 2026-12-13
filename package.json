@@ -9,6 +9,8 @@
     "setup:dev-https": "bash scripts/setup-dev-https.sh",
     "dev:api": "node server/index.mjs",
     "dev:web": "vite --host 0.0.0.0",
+    "lint": "eslint .",
+    "test:coverage:server": "node --experimental-test-coverage --test-coverage-include='server/**/*.mjs' --test-coverage-include='server/**/*.cjs' --test",
     "build": "vite build",
     "build:pages": "vite build --mode github-pages",
     "build:ios": "vite build --mode ios",
@@ -16,6 +18,7 @@
     "ios:open": "cap open ios",
     "ios:install": "./ios-build-install.sh",
     "start": "node server/index.mjs",
+    "check:dynamo": "node scripts/dynamo-driver-check.mjs",
     "migrate:dynamo": "node scripts/migrate-dynamodb-tables.mjs",
     "restore:dynamo": "node scripts/restore-dynamodb-table.mjs",
     "package:lambda": "rm -rf .build/lambda/site && mkdir -p .build/lambda/site && esbuild server/aws-handler.mjs --bundle --platform=node --target=node22 --format=cjs --outfile=.build/lambda/index.js && cp server/lambda-package.json .build/lambda/package.json && cp -R dist/. .build/lambda/site/ && cd .build/lambda && rm -f ../../inventory-api.zip && zip -q -r ../../inventory-api.zip ."
@@ -32,9 +35,14 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.2",
+    "@eslint/js": "^9.39.5",
     "@vitejs/plugin-react": "6.1.2",
     "concurrently": "10.0.6",
     "esbuild": "0.28.2",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react": "^7.37.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "globals": "^16.5.0",
     "vite": "8.3.5"
   },
   "engines": {

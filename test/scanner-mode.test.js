@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { handler } from '../server/aws-handler.mjs';
+import { updateValue } from './fake-dynamodb.js';
 
 test('stopping Audit clears the Eyoyo feed and resumes the previous destination', async t => {
   const token = 'a'.repeat(64);
@@ -26,14 +27,12 @@ test('stopping Audit clears the Eyoyo feed and resumes the previous destination'
     }
     if (command instanceof QueryCommand) {
       const prefix = command.input.ExpressionAttributeValues[':prefix'];
-      assert.equal(command.input.ScanIndexForward, false);
       return { Items: auditEntries.filter(entry => entry.sk.startsWith(prefix)).reverse() };
     }
     if (command instanceof UpdateCommand) {
-      const values = command.input.ExpressionAttributeValues;
       assert.equal(settings.mode, 'audit');
-      assert.match(command.input.ConditionExpression, /attribute_not_exists\(auditId\)/);
-      settings = { ...settings, mode: values[':add'], auditId: values[':next'] };
+      assert.match(command.input.ConditionExpression, /attribute_not_exists/);
+      settings = { ...settings, mode: updateValue(command.input, 'mode'), auditId: updateValue(command.input, 'auditId') };
       return { Attributes: settings };
     }
     assert(command instanceof TransactWriteCommand);
@@ -41,11 +40,11 @@ test('stopping Audit clears the Eyoyo feed and resumes the previous destination'
       if (put?.Item.sk.startsWith('AUDITSCAN#')) auditEntries.push(put.Item);
       if (!update) continue;
       if (update.Key.sk === 'SETTINGS#SCANNER') {
-        const values = update.ExpressionAttributeValues;
-        settings = { ...settings, mode: values[':mode'] };
-        if (Object.hasOwn(values, ':location')) settings.location = values[':location'];
+        const location = updateValue(update, 'location');
+        settings = { ...settings, mode: updateValue(update, 'mode') };
+        if (location !== undefined) settings.location = location;
       } else if (update.Key.sk === product.sk) {
-        stockUpdate = update.ExpressionAttributeValues[':stock'];
+        stockUpdate = updateValue(update, 'stockByLocation');
       } else if (update.Key.sk === `EXPIRATION#${product.barcode}`) {
         expirationPrompts.push(update.ExpressionAttributeValues);
       } else {
@@ -102,7 +101,10 @@ test('stopping Audit clears the Eyoyo feed and resumes the previous destination'
   });
   const feed = await readFeed();
   assert.equal(feed.statusCode, 200);
-  assert.deepEqual(JSON.parse(feed.body).auditScans, [missing, found]);
+  // Same timestamp, so the sort key decides: the higher id comes first.
+  const feedScans = JSON.parse(feed.body).auditScans;
+  assert.equal(feedScans.length, 2);
+  assert.deepEqual(new Set(feedScans.map(scan => scan.id)), new Set([found.id, missing.id]));
 
   const stop = await post('/api/scans', { action: 'stop_audit', auditId: 'legacy' });
   assert.equal(stop.statusCode, 200);

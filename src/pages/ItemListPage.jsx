@@ -1,12 +1,12 @@
-export function ItemListPage({
-  data, filtered, hasFilters, query, setQuery, category, setCategory, categories,
-  locationFilter, setLocationFilter, locationOptions, sortOrder, setSortOrder,
-  clearingPendingScans, clearPendingScans, setDialog, stockSummary, foodEmoji,
-  daysUntilExpiration, expirationDateFormat, changeStock,
-}) {
+export function ItemListPage({ data, list, filters, actions, format }) {
+  const { rows: filtered, hasFilters } = list;
+  const { query, setQuery, category, setCategory, categories, locationFilter, setLocationFilter, locationOptions, sortOrder, setSortOrder } = filters;
+  const { clearingPendingScans, clearPendingScans, openDialog, changeStock } = actions;
+  const { stockSummary, foodEmoji, daysUntilExpiration, expirationDateFormat } = format;
+
   return <>
 <section className="inventory-section">
-          <div className="section-head"><div><div className="eyebrow">THE SHELVES</div><h2>Your foods <span className="count-pill">{new Set(filtered.map(product => product.id)).size}</span></h2></div><button className="button button-primary" onClick={() => setDialog({ type: 'product', barcode: '' })}><span>＋</span> Add food</button></div>
+          <div className="section-head"><div><div className="eyebrow">THE SHELVES</div><h2>Your foods <span className="count-pill">{new Set(filtered.map(product => product.id)).size}</span></h2></div><button className="button button-primary" onClick={() => openDialog({ type: 'product', barcode: '' })}><span>＋</span> Add food</button></div>
           <div className="toolbar">
             <div className="search-wrap"><span>⌕</span><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search your inventory" /></div>
             <label className="filter-wrap"><span>Category</span><select aria-label="Filter by category" value={category} onChange={e => setCategory(e.target.value)}><option>All foods</option>{categories.map(c => <option key={c}>{c}</option>)}</select></label>
@@ -15,7 +15,7 @@ export function ItemListPage({
           </div>
           {data.pendingScans.length > 0 && <div className="pending-box">
             <div className="pending-box-heading"><div><strong>{data.pendingScans.length} pending scan{data.pendingScans.length > 1 ? 's' : ''}</strong><p>Add details for barcodes that haven’t been matched automatically.</p></div><button type="button" className="button button-light" disabled={clearingPendingScans} onClick={clearPendingScans}>{clearingPendingScans ? 'Clearing…' : 'Clear pending scans'}</button></div>
-            <div className="pending-list">{data.pendingScans.map(item => <button key={item.id} onClick={() => setDialog({
+            <div className="pending-list">{data.pendingScans.map(item => <button key={item.id} onClick={() => openDialog({
               type: 'product', barcode: item.barcode, pendingCount: item.count, pendingDelta: item.delta,
               pendingStock: item.stockByLocation, details: item.productDetails, lookUpOnOpen: !item.lookupAfter || item.lookupAfter <= Date.now(),
             })}>
@@ -23,24 +23,24 @@ export function ItemListPage({
               <span>{item.count} scan{item.count === 1 ? '' : 's'}{Object.keys(item.stockByLocation || {}).length > 0 && ` · ${stockSummary(item.stockByLocation)}`} · {item.productDetails ? 'Review match' : 'Add details'} →</span>
             </button>)}</div>
           </div>}
-          {filtered.length === 0 ? <div className="empty-state"><div className="empty-illustration">🥣</div><h3>{hasFilters ? 'No foods found' : 'Your inventory is ready'}</h3><p>{hasFilters ? 'Try another search or change the filters.' : 'Add your first food, or scan a barcode to get started.'}</p>{!data.products.length && <button className="button button-primary" onClick={() => setDialog({ type: 'product', barcode: '' })}>＋ Add your first food</button>}</div>
+          {filtered.length === 0 ? <div className="empty-state"><div className="empty-illustration">🥣</div><h3>{hasFilters ? 'No foods found' : 'Your inventory is ready'}</h3><p>{hasFilters ? 'Try another search or change the filters.' : 'Add your first food, or scan a barcode to get started.'}</p>{!data.products.length && <button className="button button-primary" onClick={() => openDialog({ type: 'product', barcode: '' })}>＋ Add your first food</button>}</div>
             : <div className="product-list">
               {filtered.map((product, i) => <article className="product-row" key={JSON.stringify([product.id, product.location])}>
                 <div className="food-cell">
                   <div className={`food-emoji tone-${i % 5}`}>{foodEmoji(product.category)}</div>
                   <div className="food-content">
                     <div className="food-heading">
-                      <button type="button" className="food-edit-button" aria-label={`Edit ${product.name}`} onClick={() => setDialog({ type: 'product', product })}>
+                      <button type="button" className="food-edit-button" aria-label={`Edit ${product.name}`} onClick={() => openDialog({ type: 'product', product })}>
                         <strong>{product.name}</strong><span aria-hidden="true">✎</span>
                       </button>
-                      <button type="button" className="info-button" aria-label={`More information about ${product.name}`} title="More product information" onClick={() => setDialog({ type: 'info', product })}>
+                      <button type="button" className="info-button" aria-label={`More information about ${product.name}`} title="More product information" onClick={() => openDialog({ type: 'info', product })}>
                         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M8 7v4M8 4.7h.01"/></svg>
                       </button>
                     </div>
                     <div className="food-meta"><small>{[product.brand, product.category].filter(Boolean).join(' · ')}</small></div>
                     {product.expirationDate
                       ? <small className={daysUntilExpiration(product.expirationDate) < 0 ? 'expiration-date expired' : 'expiration-date'}>Expires <time dateTime={product.expirationDate}>{expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`))}</time></small>
-                      : filtered.findIndex(item => item.id === product.id) === i && <button type="button" className="expiration-add" aria-label={`Add expiration date for ${product.name}`} onClick={() => setDialog({ type: 'product', product })}>Add expiration date</button>}
+                      : filtered.findIndex(item => item.id === product.id) === i && <button type="button" className="expiration-add" aria-label={`Add expiration date for ${product.name}`} onClick={() => openDialog({ type: 'product', product })}>Add expiration date</button>}
                   </div>
                 </div>
                 <div className="product-row-details">
@@ -59,7 +59,7 @@ export function ItemListPage({
         {data.inventoryReset && <section className="inventory-admin" aria-labelledby="inventory-admin-heading">
           <h2 id="inventory-admin-heading">Admin</h2>
           <button type="button" className="button button-light" onClick={() => {
-            setDialog({ type: 'delete-inventory', reset: data.inventoryReset });
+            openDialog({ type: 'delete-inventory', reset: data.inventoryReset });
           }}>{data.inventoryReset.active ? 'Finish clearing inventory' : 'Delete all inventory'}</button>
         </section>}
   </>;

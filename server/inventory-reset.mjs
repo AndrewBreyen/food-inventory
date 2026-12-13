@@ -47,19 +47,6 @@ function inventoryReset(db, tables, pk, scannerKey) {
     }
   }
 
-  // A writer must use the reset ID it read before touching inventory. This also fences writers
-  // that started before a reset and only reach their transaction after deletion finishes.
-  function writer(reset) {
-    const condition = reset ? {
-      ConditionExpression: 'id = :id AND #active = :inactive',
-      ExpressionAttributeNames: { '#active': 'active' },
-      ExpressionAttributeValues: { ':id': reset.id, ':inactive': false },
-    } : { ConditionExpression: 'attribute_not_exists(pk)' };
-    return operations => db.send(new TransactWriteCommand({
-      TransactItems: [...operations, { ConditionCheck: { ...resetItem, ...condition } }],
-    }));
-  }
-
   async function advance(input, json) {
     const { confirmation, id, previousId } = input;
     if (confirmation !== deleteAllConfirmation || typeof id !== 'string' || !operationId.test(id) ||
@@ -149,7 +136,7 @@ function inventoryReset(db, tables, pk, scannerKey) {
     return json(200, { status: 'inventory_deleted', mode: 'add', location: location ?? undefined, auditId: id });
   }
 
-  return { read, beforeWrite, writer, advance };
+  return { read, beforeWrite, advance };
 }
 
 export { inventoryReset, isInventoryAdmin, resetInProgress };

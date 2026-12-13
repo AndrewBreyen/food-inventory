@@ -7,12 +7,14 @@ export const appPages = [
   { id: 'profile', label: 'Profile', icon: '◉' },
 ];
 
-const appBasePath = import.meta.env.BASE_URL.endsWith('/') ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+// Vite supplies the base URL; Node reads the fallback so tests can load this module.
+const baseUrl = import.meta.env?.BASE_URL ?? '/';
+const appBasePath = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
 
 export const pageUrl = page => `${appBasePath}${page}`;
 
-export function pageFromPath(pathname) {
-  const relativePath = pathname.startsWith(appBasePath) ? pathname.slice(appBasePath.length) : pathname.replace(/^\/+/, '');
+export function pageFromPath(pathname, basePath = appBasePath) {
+  const relativePath = pathname.startsWith(basePath) ? pathname.slice(basePath.length) : pathname.replace(/^\/+/, '');
   const page = relativePath.split('/')[0];
   return appPages.some(item => item.id === page) ? page : 'dashboard';
 }

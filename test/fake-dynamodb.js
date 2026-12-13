@@ -1,0 +1,129 @@
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+
+const clone = value => (value === undefined ? undefined : structuredClone(value));
+
+export function fakeDb(items = {}, { pageSize } = {}) {
+  const store = new Map(Object.entries(items));
+  const calls = [];
+  const transactions = [];
+  const failures = [];
+
+  function read(sk) {
+    return clone(store.get(sk));
+  }
+
+  function write(sk, item) {
+    if (item === undefined) store.delete(sk);
+    else store.set(sk, clone(item));
+  }
+
+  function applyOperation(operation) {
+    const { Put, Delete, Update } = operation;
+    if (Put) return write(Put.Item.sk, Put.Item);
+    if (Delete) return write(Delete.Key.sk, undefined);
+    if (!Update) return undefined;
+    const current = store.get(Update.Key.sk) ?? { ...Update.Key };
+    const next = clone(current);
+    const names = Update.ExpressionAttributeNames ?? {};
+    const values = Update.ExpressionAttributeValues ?? {};
+    const field = name => names[name] ?? name;
+    const expression = Update.UpdateExpression ?? '';
+    const sections = expression.match(/(?:SET|ADD|REMOVE|DELETE)[^]*?(?=\s+(?:SET|ADD|REMOVE|DELETE)\s+|$)/g) ?? [];
+    for (const section of sections) {
+      const [keyword, ...rest] = section.trim().split(/\s+/);
+      const body = rest.join(' ');
+      if (keyword === 'SET') {
+        for (const assignment of body.split(/,\s*(?![^()]*\))/)) {
+          const [left, right] = assignment.split('=').map(part => part.trim());
+          const target = field(left);
+          const ifNotExists = /^if_not_exists\(([^,]+),\s*(:\w+)\)$/.exec(right);
+          if (ifNotExists) {
+            if (next[field(ifNotExists[1])] === undefined) next[target] = values[ifNotExists[2]];
+          } else {
+            next[target] = values[right];
+          }
+        }
+      } else if (keyword === 'ADD') {
+        const [left, value] = body.split(/\s+/);
+        next[field(left)] = (next[field(left)] ?? 0) + values[value];
+      } else if (keyword === 'REMOVE') {
+        for (const name of body.split(',').map(part => part.trim())) delete next[field(name)];
+      }
+    }
+    return write(next.sk, next);
+  }
+
+  const db = {
+    store, calls, transactions, failures,
+    item: read,
+    put(sk, item) { write(sk, item); },
+    remove(sk) { write(sk, undefined); },
+    failNext(error) { failures.push({ error, when: () => true }); },
+    failNextWrite(error) { failures.push({ error, when: command => command instanceof TransactWriteCommand }); },
+    failNextQuery(error) { failures.push({ error, when: command => command instanceof QueryCommand }); },
+    failNextUpdate(error) { failures.push({ error, when: command => command instanceof UpdateCommand }); },
+    async send(command) {
+      const index = failures.findIndex(failure => failure.when(command));
+      if (index >= 0) throw failures.splice(index, 1)[0].error;
+      if (command instanceof GetCommand) {
+        calls.push({ kind: 'get', key: command.input.Key.sk });
+        return { Item: read(command.input.Key.sk) };
+      }
+      if (command instanceof QueryCommand) {
+        const { ExpressionAttributeValues = {}, Limit, ScanIndexForward = true } = command.input;
+        const { ':prefix': prefix, ':start': start, ':end': end } = ExpressionAttributeValues;
+        calls.push({ kind: 'query', key: prefix ?? command.input.KeyConditionExpression });
+        const after = command.input.ExclusiveStartKey?.sk;
+        const matches = [...store.values()]
+          .filter(item => (prefix ? String(item.sk).startsWith(prefix) : true)
+            && (start === undefined || (item.sk >= start && item.sk <= end))
+            && (after === undefined || item.sk > after))
+          .sort((a, b) => (ScanIndexForward ? 1 : -1) * a.sk.localeCompare(b.sk));
+        const size = Limit ?? pageSize;
+        const items = size ? matches.slice(0, size) : matches;
+        return {
+          Items: clone(items),
+          LastEvaluatedKey: size && matches.length > size ? { pk: items.at(-1).pk, sk: items.at(-1).sk } : undefined,
+        };
+      }
+      if (command instanceof UpdateCommand) {
+        calls.push({ kind: 'update', key: command.input.Key.sk });
+        const before = store.get(command.input.Key.sk);
+        applyOperation({ Update: command.input });
+        return { Attributes: read(command.input.Key.sk) ?? before };
+      }
+      if (command instanceof TransactWriteCommand) {
+        transactions.push(command.input.TransactItems);
+        for (const operation of command.input.TransactItems) {
+          if (operation.ConditionCheck) continue;
+          applyOperation(operation);
+        }
+        return {};
+      }
+      throw new Error(`Unsupported command in fake database: ${command.constructor.name}`);
+    },
+    install(t) {
+      t.mock.method(DynamoDBDocumentClient.prototype, 'send', command => db.send(command));
+    },
+  };
+  return db;
+}
+
+// Reads the value an update gives a field, whatever placeholder names it used.
+export function updateValue(update, field) {
+  const names = update.ExpressionAttributeNames || {};
+  const expression = update.UpdateExpression || '';
+  for (const [placeholder, name] of Object.entries(names)) {
+    if (name !== field) continue;
+    const match = expression.match(new RegExp(`${placeholder} = (:[A-Za-z0-9]+)`));
+    if (match) return update.ExpressionAttributeValues[match[1]];
+  }
+  return undefined;
+}
+
+export function conditionalFailure(reason = 'ConditionalCheckFailed') {
+  return Object.assign(new Error('Transaction cancelled'), {
+    name: 'TransactionCanceledException',
+    CancellationReasons: [{ Code: reason }],
+  });
+}

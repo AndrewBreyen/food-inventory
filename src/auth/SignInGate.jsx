@@ -16,6 +16,7 @@ export function SignInGate({ children }) {
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   useEffect(() => {
     fetch('/runtime-config.json').then(response => response.ok ? response.json() : null).catch(() => null).then(config => {
       if (config?.userPoolId && config?.userPoolClientId) {
@@ -37,6 +38,7 @@ export function SignInGate({ children }) {
     setResetCode('');
     setError('');
     setNotice('');
+    setShowPassword(false);
   }
 
   async function sendResetCode(event) {
@@ -96,7 +98,10 @@ export function SignInGate({ children }) {
         <input name="email" type="email" required autoComplete="username" value={email} onChange={event => setEmail(event.target.value)} />
       </label>}
       {signingIn && <label>Password
-        <input type="password" required autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} />
+        <span className="password-field">
+          <input type={showPassword ? 'text' : 'password'} required autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} />
+          <button type="button" className="password-toggle" aria-pressed={showPassword} aria-label={showPassword ? 'Hide password' : 'Show password'} onClick={() => setShowPassword(shown => !shown)}>{showPassword ? 'Hide' : 'Show'}</button>
+        </span>
       </label>}
       {resetting && <label>Email code
         <input required inputMode="numeric" autoComplete="one-time-code" value={resetCode} onChange={event => setResetCode(event.target.value)} />

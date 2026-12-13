@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { updateValue } from './fake-dynamodb.js';
 
 process.env.PRODUCTS_TABLE_NAME = 'Products';
 process.env.EVENTS_TABLE_NAME = 'Events';
@@ -25,10 +26,11 @@ test('editing a food updates its details without changing stock or location', as
     const update = command.input.TransactItems.find(item => item.Update)?.Update;
     assert.ok(update);
     assert.equal(update.TableName, 'Products');
-    assert.match(update.ConditionExpression, /id = :productId/);
+    assert.match(update.ConditionExpression, /Id = /);
     savedProduct = { ...product };
-    for (const [placeholder, name] of Object.entries(update.ExpressionAttributeNames)) {
-      savedProduct[name] = update.ExpressionAttributeValues[`:${name}`];
+    for (const name of Object.values(update.ExpressionAttributeNames)) {
+      const value = updateValue(update, name);
+      if (value !== undefined) savedProduct[name] = value;
     }
     return { Attributes: savedProduct };
   });

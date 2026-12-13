@@ -445,3 +445,21 @@
   .content { padding-bottom: 25px; }
   .toast { bottom: 25px; }
 }
+
+.inventory-loading{display:grid;place-items:center;gap:14px;padding:70px 0;color:#77796f;text-align:center}
+.loading-cards{display:grid;gap:22px}
+.loading-note{margin:0;color:#77796f;font-size:14px;text-align:center}
+.loading-card{display:grid;gap:12px;align-content:start}
+.loading-row{display:flex;align-items:center;justify-content:space-between;gap:16px;opacity:.65;pointer-events:none}
+.loading-row .food-cell{display:flex;align-items:center;gap:14px;min-width:0}
+.loading-bar{display:block;height:12px;border-radius:6px;background:#eceee8}
+.loading-bar.short{width:52%}
+.loading-bar.small{width:72px}
+.loading-bar.wide{width:78%}
+.loading-bar.tall{width:60%;height:26px}
+.loading-bar.square{width:44px;height:44px;border-radius:12px;flex:none}
+.password-field{position:relative;display:block}
+.password-field input{padding-right:70px}
+.password-toggle{position:absolute;right:7px;top:50%;transform:translateY(-50%);border:0;border-radius:6px;background:none;color:#77796f;font:600 12px 'DM Sans',sans-serif;padding:6px 8px;cursor:pointer}
+.password-toggle:hover{background:#f2f4ee;color:#3f4a3f}
+.password-toggle:focus-visible{outline:2px solid #9db59a;outline-offset:1px}
