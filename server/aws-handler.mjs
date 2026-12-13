@@ -3,7 +3,7 @@ import { productLookupRoute, productsRoute } from './routes/products.mjs';
 import { scansRoute, stockRoute } from './routes/scans.mjs';
 import { stateRoute } from './routes/state.mjs';
 import { isSitePath, serveWebsite } from './routes/site.mjs';
-import { authorizedScanner, json, reset, scannerPath } from './routes/shared.mjs';
+import { authorizedScanner, json, reset, scannerPath, storeWriter } from './routes/shared.mjs';
 
 export const handler = async event => {
   if (event.type === 'REQUEST') {
@@ -26,7 +26,7 @@ export const handler = async event => {
     const writesInventory = method === 'POST' && (scannerRequest || ['/api/products', '/api/scans', '/api/stock'].includes(path));
     const resetState = writesInventory ? await reset.beforeWrite() : null;
     if (resetState?.active) return json(409, { error: 'Inventory is being cleared. Wait for the reset to finish before trying again.' });
-    const write = writesInventory && reset.writer(resetState);
+    const write = writesInventory && storeWriter(resetState);
 
     if (method === 'POST' && path === '/api/products') return await productsRoute(input, write);
     if (scannerRequest || (method === 'POST' && path === '/api/scans')) return await scansRoute({ input, scannerRequest, write });

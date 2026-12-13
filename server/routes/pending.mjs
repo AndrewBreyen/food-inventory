@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import foodFacts from '../open-food-facts.cjs';
 import { initialStock, pendingChange } from '../../src/locations.js';
 import { applyStock } from './stock.mjs';
 import { deleteExpirationRequest, deletePending, expirationKey, initialEvents, pendingCondition, writeEvent } from './writes.mjs';
-import { db, getItem, home, json, pendingRow, productRow, tables } from './shared.mjs';
+import { getItem, home, json, pendingRow, productRow, store } from './shared.mjs';
 import { canRetryTransaction, isConditionalFailure, isDuplicateScan } from './transactions.mjs';
 
 const { canLookUpBarcode, lookUpBarcode } = foodFacts;
@@ -13,33 +12,31 @@ const { canLookUpBarcode, lookUpBarcode } = foodFacts;
 // turns it into a product as soon as the name is known.
 export async function applyPendingScan(write, productKey, barcode, amount, source, now, receipt, location) {
   const key = { pk: home, sk: `PENDING#${barcode}` };
-  const productAbsent = { ConditionCheck: { TableName: tables.products, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
+  const productAbsent = { type: 'check', sk: productKey.sk, if: { exists: false } };
   const removing = amount < 0;
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const pending = await getItem(key);
     const next = pendingChange(pending, removing ? -1 : 1, location);
-    const condition = pendingCondition(key, pending);
-    let change = { ConditionCheck: condition };
+    const condition = pendingCondition(pending);
+    let change = { type: 'check', sk: key.sk, if: condition };
     if (!removing || next.delta > 0) {
-      change = { Update: {
-        ...condition,
-        UpdateExpression: 'SET id = if_not_exists(id, :newId), barcode = if_not_exists(barcode, :barcode), firstSeenAt = if_not_exists(firstSeenAt, :now), lastSeenAt = :now, #kind = :kind, #count = :newCount, delta = :remaining, stockByLocation = :stock, revision = :revision',
-        ExpressionAttributeNames: { ...condition.ExpressionAttributeNames, '#count': 'count', '#kind': 'kind' },
-        ExpressionAttributeValues: {
-          ...condition.ExpressionAttributeValues,
-          ':newId': randomUUID(),
-          ':barcode': barcode,
-          ':newCount': next.count,
-          ':remaining': next.delta,
-          ':stock': next.stockByLocation,
-          ':revision': randomUUID(),
-          ':kind': 'pending',
-          ':now': now,
+      change = {
+        type: 'update',
+        sk: key.sk,
+        if: condition,
+        ifNotExists: { id: randomUUID(), barcode, firstSeenAt: now },
+        set: {
+          lastSeenAt: now,
+          kind: 'pending',
+          count: next.count,
+          delta: next.delta,
+          stockByLocation: next.stockByLocation,
+          revision: randomUUID(),
         },
-      } };
+      };
     } else if (pending) {
-      change = { Delete: condition };
+      change = { type: 'delete', sk: key.sk, if: condition };
     }
 
     const operations = [productAbsent, change];
@@ -86,14 +83,9 @@ export async function resolvePendingProduct(write, pending, source) {
   try {
     if (!pending.productDetails) {
       const now = Date.now();
+      if (pending.lookupAfter && pending.lookupAfter > now) return { status: 'needs_product', barcode, lookupStatus: 'deferred' };
       try {
-        await db.send(new UpdateCommand({
-          TableName: tables.scans,
-          Key: key,
-          UpdateExpression: 'SET lookupAfter = :later',
-          ConditionExpression: 'id = :id AND attribute_not_exists(productDetails) AND (attribute_not_exists(lookupAfter) OR lookupAfter <= :now)',
-          ExpressionAttributeValues: { ':id': id, ':now': now, ':later': now + 15 * 60 * 1000 },
-        }));
+        pending = await store.update(key, { set: { lookupAfter: now + 15 * 60 * 1000 }, if: { id } });
       } catch (error) {
         if (isConditionalFailure(error)) return { status: 'needs_product', barcode, lookupStatus: 'deferred' };
         throw error;
@@ -103,15 +95,7 @@ export async function resolvePendingProduct(write, pending, source) {
       catch { return { status: 'needs_product', barcode, lookupStatus: 'unavailable' }; }
       if (!details) return { status: 'needs_product', barcode, lookupStatus: 'not_found' };
 
-      const updated = await db.send(new UpdateCommand({
-        TableName: tables.scans,
-        Key: key,
-        UpdateExpression: 'SET productDetails = :details',
-        ConditionExpression: 'id = :id AND attribute_not_exists(productDetails)',
-        ExpressionAttributeValues: { ':id': id, ':details': details },
-        ReturnValues: 'ALL_NEW',
-      }));
-      pending = updated.Attributes;
+      pending = await store.update(key, { set: { productDetails: details }, if: { id } });
     }
     for (let attempt = 0; attempt < 3; attempt++) {
       if (pending?.id !== id) return null;
@@ -124,16 +108,17 @@ export async function resolvePendingProduct(write, pending, source) {
       };
       const events = initialEvents(product, source, at);
       const operations = [
-        { Put: { TableName: tables.products, Item: { ...productKey, kind: 'product', ...product }, ConditionExpression: 'attribute_not_exists(pk)' } },
+        { type: 'put', sk: productKey.sk, item: { kind: 'product', ...product }, if: { exists: false } },
         deletePending(key, pending),
         ...events.map(writeEvent),
       ];
       const prompt = await getItem(expirationKey(barcode));
-      if (prompt) operations.push({ Update: {
-        TableName: tables.scans, Key: expirationKey(barcode),
-        UpdateExpression: 'SET productName = :name', ConditionExpression: 'id = :id',
-        ExpressionAttributeValues: { ':name': product.name, ':id': prompt.id },
-      } });
+      if (prompt) operations.push({
+        type: 'update',
+        sk: expirationKey(barcode).sk,
+        set: { productName: product.name },
+        if: { id: prompt.id },
+      });
       try {
         await write(operations);
         return { product, event: events.length === 1 ? events[0] : undefined, status: 'recorded' };

@@ -1,28 +1,28 @@
 import { randomUUID } from 'node:crypto';
 import { makeExpirationRequest, validExpirationDate } from '../../src/expiration.js';
-import { home, tables, clean, getItem, json, pendingRow, productRow } from './shared.mjs';
+import { clean, getItem, home, json, pendingRow, productRow } from './shared.mjs';
 import { canRetryTransaction, commitScan } from './transactions.mjs';
 
 export const expirationKey = barcode => ({ pk: home, sk: `EXPIRATION#${barcode}` });
 
 export function deleteExpirationRequest(barcode, requestId) {
-  return { Delete: {
-    TableName: tables.scans, Key: expirationKey(barcode),
-    ConditionExpression: 'id = :id',
-    ExpressionAttributeValues: { ':id': requestId },
-  } };
+  return { type: 'delete', sk: `EXPIRATION#${barcode}`, if: { id: requestId } };
 }
 
 export function expirationPrompt(product, barcode, at, afterAdd = false) {
   const request = makeExpirationRequest(randomUUID(), barcode, product, at, afterAdd);
-  return { Update: {
-    TableName: tables.scans, Key: expirationKey(barcode),
-    UpdateExpression: `SET id = if_not_exists(id, :id), barcode = :barcode, requestedAt = if_not_exists(requestedAt, :at), lastScannedAt = :at, productName = :productName, expirationDate = :date, afterAdd = ${afterAdd ? ':afterAdd' : 'if_not_exists(afterAdd, :afterAdd)'}`,
-    ExpressionAttributeValues: {
-      ':id': request.id, ':barcode': barcode, ':at': at,
-      ':productName': request.productName, ':date': request.expirationDate, ':afterAdd': afterAdd,
+  return {
+    type: 'update',
+    sk: `EXPIRATION#${barcode}`,
+    ifNotExists: { id: request.id, requestedAt: at, afterAdd: false },
+    set: {
+      barcode,
+      lastScannedAt: at,
+      productName: request.productName,
+      expirationDate: request.expirationDate,
+      ...(afterAdd ? { afterAdd: true } : {}),
     },
-  } };
+  };
 }
 
 export async function queueExpirationRequest(write, product, barcode, at, receipt) {
@@ -45,13 +45,7 @@ export async function resolveExpirationRequest(write, input, savedProduct, produ
   if (saving) {
     const fields = { expirationDate };
     if (productDetails) Object.assign(fields, productDetails, { revision: randomUUID() });
-    operations.push({ Update: {
-      TableName: tables.products, Key: { pk: home, sk: `PRODUCT#${barcode}` },
-      ConditionExpression: 'attribute_exists(pk)',
-      UpdateExpression: `SET ${Object.keys(fields).map(field => `#${field} = :${field}`).join(', ')}`,
-      ExpressionAttributeNames: Object.fromEntries(Object.keys(fields).map(field => [`#${field}`, field])),
-      ExpressionAttributeValues: Object.fromEntries(Object.entries(fields).map(([field, value]) => [`:${field}`, value])),
-    } });
+    operations.push({ type: 'update', sk: `PRODUCT#${barcode}`, set: fields, if: { exists: true } });
   }
   try {
     if (savedProduct) {
@@ -67,22 +61,15 @@ export async function resolveExpirationRequest(write, input, savedProduct, produ
   }
 }
 
-export function pendingCondition(key, pending) {
-  const item = { TableName: tables.scans, Key: key };
-  if (!pending) return { ...item, ConditionExpression: 'attribute_not_exists(pk)' };
-  if (pending.revision) {
-    return { ...item, ConditionExpression: 'revision = :previousRevision', ExpressionAttributeValues: { ':previousRevision': pending.revision } };
-  }
-  return {
-    ...item,
-    ConditionExpression: 'attribute_not_exists(revision) AND id = :id AND #count = :count AND lastSeenAt = :lastSeenAt',
-    ExpressionAttributeNames: { '#count': 'count' },
-    ExpressionAttributeValues: { ':id': pending.id, ':count': pending.count, ':lastSeenAt': pending.lastSeenAt },
-  };
+// A pending record only changes when the caller saw the same version.
+export function pendingCondition(pending) {
+  if (!pending) return { exists: false };
+  if (pending.revision) return { revision: pending.revision };
+  return { noRevision: true, id: pending.id, count: pending.count, lastSeenAt: pending.lastSeenAt };
 }
 
 export function deletePending(key, pending) {
-  return { Delete: pendingCondition(key, pending) };
+  return { type: 'delete', sk: key.sk, if: pendingCondition(pending) };
 }
 
 export function stockEvent(product, location, delta, source, at) {
@@ -90,7 +77,7 @@ export function stockEvent(product, location, delta, source, at) {
 }
 
 export function writeEvent(event) {
-  return { Put: { TableName: tables.events, Item: { pk: home, sk: `EVENT#${event.at}#${event.id}`, kind: 'event', ...event } } };
+  return { type: 'put', sk: `EVENT#${event.at}#${event.id}`, item: { kind: 'event', ...event } };
 }
 
 export function initialEvents(product, source, now) {

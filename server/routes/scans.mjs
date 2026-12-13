@@ -5,7 +5,7 @@ import { applyPendingScan } from './pending.mjs';
 import { applyStock } from './stock.mjs';
 import { scannerModeLabels, setScannerMode, stopAudit } from './scanner.mjs';
 import { queueExpirationRequest, resolveExpirationRequest } from './writes.mjs';
-import { clean, currentScannerMode, getItem, home, json, rows, tables } from './shared.mjs';
+import { clean, currentScannerMode, getItem, home, json, rows } from './shared.mjs';
 import { commitScan, scanReceipt } from './transactions.mjs';
 
 // POST /api/scans and the Home Assistant scanner route.
@@ -14,15 +14,11 @@ export async function scansRoute({ input, scannerRequest, write }) {
     const pending = await rows('PENDING#');
     let deleted = 0;
     for (const item of pending) {
-      const revisionCondition = item.revision ? 'revision = :revision' : 'lastSeenAt = :lastSeenAt';
-      const values = item.revision ? { ':revision': item.revision } : { ':lastSeenAt': item.lastSeenAt };
       try {
-        await write([{ Delete: {
-          TableName: tables.scans,
-          Key: { pk: item.pk, sk: item.sk },
-          ConditionExpression: revisionCondition,
-          ExpressionAttributeValues: values,
-        } }]);
+        await write([{
+          type: 'delete', sk: item.sk,
+          if: item.revision ? { revision: item.revision } : { lastSeenAt: item.lastSeenAt },
+        }]);
         deleted++;
       } catch (error) {
         if (error.name !== 'TransactionCanceledException' || error.CancellationReasons?.[0]?.Code !== 'ConditionalCheckFailed') throw error;

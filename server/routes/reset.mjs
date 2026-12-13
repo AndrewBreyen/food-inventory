@@ -1,5 +1,4 @@
-import { isInventoryAdmin } from '../inventory-reset.mjs';
-import { json, reset } from './shared.mjs';
+import { isInventoryAdmin, json, reset } from './shared.mjs';
 
 // POST /api/scans with action delete_all_inventory: run one batch of the reset.
 export async function inventoryResetRoute(event, input) {

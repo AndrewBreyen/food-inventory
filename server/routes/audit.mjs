@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { auditFeedLimit, auditScanLifetimeMs, auditScanResult, legacyAuditId } from '../../src/scan-commands.js';
-import { db, getItem, home, json, rows, tables } from './shared.mjs';
+import { getItem, json, rows, store } from './shared.mjs';
 import { canRetryTransaction, commitScan } from './transactions.mjs';
 
 export const auditMissPrefix = auditId => auditId === legacyAuditId ? 'AUDIT#' : `AUDITMISS#${auditId}#`;
@@ -14,33 +13,31 @@ export async function auditMisses(auditId) {
 }
 
 export async function recentAuditScans(auditId) {
-  const { Items = [] } = await db.send(new QueryCommand({
-    TableName: tables.scans,
-    KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
-    ExpressionAttributeValues: { ':pk': home, ':prefix': auditFeedPrefix(auditId) },
-    ScanIndexForward: false,
-    Limit: auditFeedLimit,
-  }));
+  const items = await store.readMany(auditFeedPrefix(auditId));
   const now = Math.floor(Date.now() / 1000);
-  return Items.filter(item => item.expiresAt > now).map(({ pk, sk, expiresAt, ...scan }) => scan);
+  return items
+    .filter(item => item.expiresAt === undefined || item.expiresAt > now)
+    .sort((a, b) => b.sk.localeCompare(a.sk))
+    .slice(0, auditFeedLimit)
+    .map(({ pk, sk, expiresAt, auditId, ...scan }) => scan);
 }
 
 // One barcode check. It writes the result, the miss counter and the feed entry together.
 export async function auditScan(write, productKey, product, barcode, now, receipt, auditId) {
   const id = randomUUID();
   const expiresAt = Math.floor((Date.parse(now) + auditScanLifetimeMs) / 1000);
-  const absent = { ConditionCheck: { TableName: tables.products, Key: productKey, ConditionExpression: 'attribute_not_exists(pk)' } };
+  const absent = { type: 'check', sk: productKey.sk, if: { exists: false } };
   const missKey = auditId === legacyAuditId ? barcode : createHash('sha256').update(barcode).digest('hex');
-  const reportMiss = { Update: {
-    TableName: tables.scans, Key: { pk: home, sk: auditMissPrefix(auditId) + missKey },
-    UpdateExpression: 'SET barcode = :barcode, lastSeenAt = :now ADD #count :one',
-    ExpressionAttributeNames: { '#count': 'count' },
-    ExpressionAttributeValues: { ':barcode': barcode, ':now': now, ':one': 1 },
-  } };
+  const reportMiss = {
+    type: 'update',
+    sk: auditMissPrefix(auditId) + missKey,
+    set: { barcode, lastSeenAt: now },
+    add: { count: 1 },
+  };
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const result = auditScanResult(id, now, barcode, product);
-    const entry = { Put: { TableName: tables.scans, Item: { pk: home, sk: `${auditFeedPrefix(auditId)}${now}#${id}`, expiresAt, ...result.auditScan } } };
+    const entry = { type: 'put', sk: `${auditFeedPrefix(auditId)}${now}#${id}`, item: { expiresAt, ...result.auditScan } };
     try {
       if (product) return await commitScan(write, receipt, result, entry);
       return await commitScan(write, receipt, result, absent, reportMiss, entry);

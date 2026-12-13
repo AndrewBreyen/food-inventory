@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { updateValue } from './fake-dynamodb.js';
 
 process.env.PRODUCTS_TABLE_NAME = 'Products';
 process.env.EVENTS_TABLE_NAME = 'Events';
@@ -44,8 +45,8 @@ test('adding a scan writes stock and one event for the chosen location', async t
   assert.equal(body.event.location, 'Fridge');
 
   const update = written.find(item => item.Update?.TableName === 'Products')?.Update;
-  assert.equal(update.ExpressionAttributeValues[':quantity'], 4);
-  assert.match(update.ConditionExpression, /revision = :previousRevision/);
+  assert.equal(updateValue(update, 'quantity'), 4);
+  assert.match(update.ConditionExpression, /Revision/);
   const event = written.find(item => item.Put?.TableName === 'Events')?.Put;
   assert.equal(event.Item.delta, 2);
   assert.match(event.Item.sk, /^EVENT#.+#[0-9a-f-]+$/);
@@ -167,7 +168,7 @@ test('an audit scan reports a miss and counts it', async t => {
   assert.ok(absent, 'the product must still be absent when the miss is recorded');
   const miss = written.find(item => item.Update?.TableName === 'Scans')?.Update;
   assert.equal(miss.Key.sk, 'AUDIT#0009');
-  assert.match(miss.UpdateExpression, /ADD #count :one/);
+  assert.match(miss.UpdateExpression, /ADD #uCount/);
   assert.ok(written.find(item => item.Put?.TableName === 'Scans')?.Put.Item.sk.startsWith('AUDITSCAN#'));
 });
 

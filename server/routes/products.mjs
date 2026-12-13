@@ -1,9 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import foodFacts from '../open-food-facts.cjs';
 import { validExpirationDate } from '../../src/expiration.js';
 import { initialStock, locationName } from '../../src/locations.js';
-import { clean, db, getItem, home, json, productRow, tables } from './shared.mjs';
+import { clean, getItem, home, json, productRow, store } from './shared.mjs';
 import { deleteExpirationRequest, deletePending, expirationKey, initialEvents, resolveExpirationRequest, stockEvent, writeEvent } from './writes.mjs';
 
 const { canLookUpBarcode, lookUpBarcode } = foodFacts;
@@ -53,16 +52,8 @@ export async function productsRoute(input, write) {
       unit: details.unit, updatedAt: now,
     } : null);
     if (input.productId) return await editProduct(input, old, details, key, expirationDate, now, write);
-    const fields = Object.entries(details);
-    const result = await db.send(new UpdateCommand({
-      TableName: tables.products, Key: key,
-      UpdateExpression: `SET ${fields.map(([field]) => `#${field} = :${field}`).join(', ')}`,
-      ConditionExpression: 'createdAt = :createdAt',
-      ExpressionAttributeNames: Object.fromEntries(fields.map(([field]) => [`#${field}`, field])),
-      ExpressionAttributeValues: { ...Object.fromEntries(fields.map(([field, value]) => [`:${field}`, value])), ':createdAt': old.createdAt },
-      ReturnValues: 'ALL_NEW',
-    }));
-    return json(201, { product: productRow(result.Attributes) });
+    const saved = await store.update({ sk: key.sk }, { set: details, if: { createdAt: old.createdAt } });
+    return json(201, { product: productRow(saved) });
   }
   const startingQuantity = fromExpiration && prompt?.afterAdd && input.pendingDelta === undefined
     ? Math.max(requestedQuantity, pending?.delta ?? pending?.count ?? 0) : requestedQuantity;
@@ -70,7 +61,7 @@ export async function productsRoute(input, write) {
     id, barcode, ...details, ...initialStock(pending, details.location, startingQuantity, input.pendingDelta), createdAt: now,
     ...(fromExpiration && expirationDate && { expirationDate }),
   };
-  const operations = [{ Put: { TableName: tables.products, Item: { ...key, kind: 'product', ...product }, ConditionExpression: 'attribute_not_exists(pk)' } }];
+  const operations = [{ type: 'put', sk: key.sk, item: { kind: 'product', ...product }, if: { exists: false } }];
   if (pending) operations.push(deletePending(pendingKey, pending));
   if (fromExpiration) operations.push(deleteExpirationRequest(barcode, expirationRequestId));
   operations.push(...initialEvents(product, 'setup', now).map(writeEvent));
@@ -115,17 +106,8 @@ async function editProduct(input, old, details, key, expirationDate, now, write)
       operations.push(writeEvent(stockEvent(movedProduct, target, moving, 'app', now)));
     }
   }
-  const names = Object.fromEntries(Object.keys(fields).map(field => [`#${field}`, field]));
-  const values = Object.fromEntries(Object.entries(fields).map(([field, value]) => [`:${field}`, value]));
-  const revisionCondition = old.revision ? 'revision = :savedRevision' : 'attribute_not_exists(revision)';
-  if (old.revision) values[':savedRevision'] = old.revision;
-  operations.unshift({ Update: {
-    TableName: tables.products, Key: key,
-    UpdateExpression: `SET ${Object.keys(fields).map(field => `#${field} = :${field}`).join(', ')}`,
-    ConditionExpression: `id = :productId AND ${revisionCondition}`,
-    ExpressionAttributeNames: names,
-    ExpressionAttributeValues: { ...values, ':productId': input.productId },
-  } });
+  const condition = { id: input.productId, ...(old.revision ? { revision: old.revision } : { noRevision: true }) };
+  operations.unshift({ type: 'update', sk: key.sk, set: fields, if: condition });
   try {
     await write(operations);
   } catch (error) {

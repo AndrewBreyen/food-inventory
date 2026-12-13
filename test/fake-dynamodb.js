@@ -109,6 +109,18 @@ export function fakeDb(items = {}, { pageSize } = {}) {
   return db;
 }
 
+// Reads the value an update gives a field, whatever placeholder names it used.
+export function updateValue(update, field) {
+  const names = update.ExpressionAttributeNames || {};
+  const expression = update.UpdateExpression || '';
+  for (const [placeholder, name] of Object.entries(names)) {
+    if (name !== field) continue;
+    const match = expression.match(new RegExp(`${placeholder} = (:[A-Za-z0-9]+)`));
+    if (match) return update.ExpressionAttributeValues[match[1]];
+  }
+  return undefined;
+}
+
 export function conditionalFailure(reason = 'ConditionalCheckFailed') {
   return Object.assign(new Error('Transaction cancelled'), {
     name: 'TransactionCanceledException',

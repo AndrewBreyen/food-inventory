@@ -1,7 +1,7 @@
 import { expirationQueueOrder } from '../../src/expiration.js';
-import { isInventoryAdmin, resetInProgress } from '../inventory-reset.mjs';
+import { resetInProgress } from '../inventory-reset.mjs';
 import { auditMisses, recentAuditScans } from './audit.mjs';
-import { currentScannerMode, eventRow, json, pendingRow, productRow, recentEvents, reset, rows } from './shared.mjs';
+import { currentScannerMode, eventRow, isInventoryAdmin, json, pendingRow, productRow, recentEvents, reset, rows } from './shared.mjs';
 
 // GET /api/state: one route with a few read shapes, picked by query string.
 export async function stateRoute(event) {

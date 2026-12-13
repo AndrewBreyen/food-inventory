@@ -1,4 +1,4 @@
-import { home, json, tables } from './shared.mjs';
+import { json } from './shared.mjs';
 
 // A conditional write failed because another writer got there first.
 export const isConditionalFailure = error =>
@@ -10,12 +10,14 @@ export const canRetryTransaction = error =>
     reason => reason.Code === 'ConditionalCheckFailed' || reason.Code === 'TransactionConflict',
   );
 
+// The one-week record that makes a repeated scanner event a duplicate.
 export function scanReceipt(eventId) {
-  return { Put: {
-    TableName: tables.scans,
-    Item: { pk: home, sk: `SCAN#${eventId}`, expiresAt: Math.floor(Date.now() / 1000) + 7 * 86400 },
-    ConditionExpression: 'attribute_not_exists(pk)',
-  } };
+  return {
+    type: 'put',
+    sk: `SCAN#${eventId}`,
+    item: { expiresAt: Math.floor(Date.now() / 1000) + 7 * 86400 },
+    if: { exists: false },
+  };
 }
 
 export function isDuplicateScan(error, receipt) {

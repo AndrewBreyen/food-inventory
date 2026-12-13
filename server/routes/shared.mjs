@@ -1,7 +1,8 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
-import { inventoryReset } from '../inventory-reset.mjs';
+import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { inventoryReset, isInventoryAdmin as dynamoAdminCheck } from '../inventory-reset.mjs';
+import { dynamoStore } from '../store/dynamo-store.mjs';
 import { scanLocation } from '../../src/locations.js';
 import { legacyAuditId, scanModes } from '../../src/scan-commands.js';
 
@@ -17,52 +18,45 @@ export const tables = {
 };
 
 export const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
-export const reset = inventoryReset(db, tables, home, scannerModeKey);
+const dynamoReset = inventoryReset(db, tables, home, scannerModeKey);
+
+// A process uses one backend. Lambda keeps DynamoDB and the DynamoDB reset;
+// the local server swaps in the JSON file driver before it starts to serve.
+let backend = dynamoStore(db, tables, home);
+let resetBackend = dynamoReset;
+let adminCheck = dynamoAdminCheck;
+export function setStore(next) { backend = next; }
+export function setReset(next) { resetBackend = next; }
+export function setAdminCheck(next) { adminCheck = next; }
+export const reset = {
+  read: (...args) => resetBackend.read(...args),
+  beforeWrite: (...args) => resetBackend.beforeWrite(...args),
+  advance: (...args) => resetBackend.advance(...args),
+};
+export const isInventoryAdmin = event => adminCheck(event);
+export const store = {
+  readOne: (...args) => backend.readOne(...args),
+  readMany: (...args) => backend.readMany(...args),
+  recentEvents: (...args) => backend.recentEvents(...args),
+  write: (...args) => backend.write(...args),
+  update: (...args) => backend.update(...args),
+};
+
+// The transaction executor the routes write with. When a reset exists, every
+// batch carries one check on the reset record, so a write that started before
+// the reset cannot land after it.
+export function storeWriter(resetState) {
+  const fence = { type: 'check', sk: 'SETTINGS#RESET', if: resetState ? { id: resetState.id, active: false } : { exists: false } };
+  return operations => store.write([fence, ...operations]);
+}
 
 export const json = (statusCode, value) => ({ statusCode, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify(value) });
 export const clean = value => String(value || '').replace(/\s/g, '');
 
-// One record lives in one table, so the SK prefix picks the table.
-export function tableFor(skOrPrefix) {
-  if (skOrPrefix.startsWith('PRODUCT#')) return tables.products;
-  if (skOrPrefix.startsWith('EVENT#')) return tables.events;
-  if (skOrPrefix.startsWith('SETTINGS#')) return tables.settings;
-  return tables.scans;
-}
-
-export const getItem = async (key, consistentRead = true) =>
-  (await db.send(new GetCommand({ TableName: tableFor(key.sk), Key: key, ConsistentRead: consistentRead }))).Item;
-
-export async function rows(prefix, consistentRead = true) {
-  const Items = [];
-  let ExclusiveStartKey;
-  do {
-    const page = await db.send(new QueryCommand({
-      TableName: tableFor(prefix),
-      KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
-      ExpressionAttributeValues: { ':pk': home, ':prefix': prefix },
-      ConsistentRead: consistentRead,
-      ExclusiveStartKey,
-    }));
-    Items.push(...(page.Items || []));
-    ExclusiveStartKey = page.LastEvaluatedKey;
-  } while (ExclusiveStartKey);
-  return Items;
-}
-
-export async function recentEvents(limit, since) {
-  const cursor = Date.parse(since);
-  const start = Number.isFinite(cursor) ? new Date(Math.max(0, Math.min(cursor, Date.now()) - 20_000)).toISOString() : null;
-  const { Items = [] } = await db.send(new QueryCommand({
-    TableName: tables.events,
-    KeyConditionExpression: start ? 'pk = :pk AND sk BETWEEN :start AND :end' : 'pk = :pk AND begins_with(sk, :prefix)',
-    ExpressionAttributeValues: start ? { ':pk': home, ':start': `EVENT#${start}#`, ':end': 'EVENT$' } : { ':pk': home, ':prefix': 'EVENT#' },
-    ConsistentRead: false,
-    ScanIndexForward: false,
-    Limit: limit,
-  }));
-  return Items;
-}
+// Reads go through the storage layer. Both drivers answer the same calls.
+export const getItem = (key, options) => store.readOne(key, options);
+export const rows = (prefix, consistentRead = true) => store.readMany(prefix, { consistentRead });
+export const recentEvents = (limit, since) => store.recentEvents(limit, since);
 
 export const productRow = item => { const { pk, sk, kind, revision, ...product } = item; return product; };
 export const eventRow = item => { const { pk, sk, kind, ...event } = item; return event; };
