@@ -5,8 +5,10 @@ import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { Hub, sessionStorage } from 'aws-amplify/utils';
 import { Brand } from '../components/Brand.jsx';
 import { configureApi } from '../services/api.js';
+import { clearCachedInventory, startInventoryPrefetch } from '../hooks/useInventory.js';
+import { fetchRuntimeConfig } from './runtime-config.js';
 
-export function PagesSignInGate({ children }) {
+export function PagesSignInGate({ children, runtimeConfig }) {
   const [session, setSession] = useState(undefined);
   const [configured, setConfigured] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -22,7 +24,12 @@ export function PagesSignInGate({ children }) {
     async function readSession() {
       try {
         const auth = await fetchAuthSession();
-        if (!controller.signal.aborted) setSession(auth.tokens?.idToken ?? null);
+        if (controller.signal.aborted) return;
+        const token = auth.tokens?.idToken ?? null;
+        // The inventory request needs the session, so it starts here and runs
+        // while the app renders its first screen.
+        if (token) startInventoryPrefetch();
+        setSession(token);
       } catch {
         fail('Could not load your sign-in session. Try signing in again.');
       }
@@ -33,10 +40,9 @@ export function PagesSignInGate({ children }) {
     });
     async function initialize() {
       try {
-        const response = await fetch(`${import.meta.env.BASE_URL}runtime-config.json`, { signal: controller.signal });
-        if (!response.ok) throw new Error('Missing runtime configuration');
-        const config = await response.json();
+        const config = await (runtimeConfig || fetchRuntimeConfig());
         if (controller.signal.aborted) return;
+        if (!config) throw new Error('Missing runtime configuration');
         const apiUrl = new URL(config.apiBaseUrl);
         const siteUrl = new URL(config.siteUrl);
         if (apiUrl.protocol !== 'https:' || siteUrl.href !== new URL(import.meta.env.BASE_URL, window.location.origin).href ||
@@ -67,7 +73,7 @@ export function PagesSignInGate({ children }) {
       controller.abort();
       stopListening();
     };
-  }, []);
+  }, [runtimeConfig]);
 
   async function openSignIn() {
     setError('');
@@ -83,7 +89,7 @@ export function PagesSignInGate({ children }) {
   if (session === undefined) return <div className="auth-loading">Opening your inventory…</div>;
   if (session) return React.cloneElement(children, {
     signedInEmail: session.payload.email || 'Household account',
-    onSignOut: async () => { await signOut(); setSession(null); },
+    onSignOut: async () => { await signOut(); clearCachedInventory(); setSession(null); },
   });
   return <main className="auth-screen">
     <section className="auth-card">

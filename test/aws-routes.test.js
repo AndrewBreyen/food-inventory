@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { fakeDb } from './fake-dynamodb.js';
 
@@ -21,49 +18,6 @@ test('the health route answers without touching the database', async t => {
   assert.equal(response.statusCode, 200);
   assert.deepEqual(JSON.parse(response.body), { ok: true });
   assert.deepEqual(db.calls, []);
-});
-
-test('the hosted site serves pages, immutable assets, and the runtime config', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'inventory-site-'));
-  mkdirSync(join(root, 'site', 'assets'), { recursive: true });
-  writeFileSync(join(root, 'site', 'index.html'), '<!doctype html><title>Inventory</title>');
-  writeFileSync(join(root, 'site', 'assets', 'app.js'), 'console.log("app")');
-  writeFileSync(join(root, 'site', 'assets', 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
-  globalThis.__dirname = root;
-  process.env.WEB_USER_POOL_ID = 'pool-1';
-  process.env.WEB_USER_POOL_CLIENT_ID = 'client-1';
-  t.after(() => {
-    delete globalThis.__dirname;
-    delete process.env.WEB_USER_POOL_ID;
-    delete process.env.WEB_USER_POOL_CLIENT_ID;
-    rmSync(root, { recursive: true, force: true });
-  });
-
-  const page = await get('/items');
-  assert.equal(page.statusCode, 200);
-  assert.match(page.body, /Inventory/);
-  assert.equal(page.headers['cache-control'], 'no-store');
-  assert.equal(page.headers['x-content-type-options'], 'nosniff');
-  assert.equal(page.headers['content-type'], 'text/html; charset=utf-8');
-
-  const script = await get('/assets/app.js');
-  assert.equal(script.statusCode, 200);
-  assert.equal(script.headers['cache-control'], 'public, max-age=31536000, immutable');
-  assert.equal(script.headers['content-type'], 'text/javascript; charset=utf-8');
-
-  const icon = await get('/assets/icon.svg');
-  assert.equal(icon.headers['content-type'], 'image/svg+xml');
-
-  const config = await get('/runtime-config.json');
-  assert.deepEqual(JSON.parse(config.body), { userPoolId: 'pool-1', userPoolClientId: 'client-1' });
-
-  const missing = await get('/not-here.txt');
-  assert.equal(missing.statusCode, 404);
-  assert.deepEqual(JSON.parse(missing.body), { error: 'Not found.' });
-
-  delete process.env.WEB_USER_POOL_ID;
-  const noConfig = await get('/runtime-config.json');
-  assert.equal(noConfig.statusCode, 404);
 });
 
 test('the state route answers the scanner, audit feed, event, and queue requests', async t => {

@@ -356,48 +356,6 @@
       "Resource": "*"
     },
     {
-      "Sid": "CreateTaggedPantryLogKey",
-      "Effect": "Allow",
-      "Action": "kms:CreateKey",
-      "Resource": "*",
-      "Condition": {
-        "StringEquals": {
-          "aws:RequestTag/App": "pantry-food-inventory"
-        }
-      }
-    },
-    {
-      "Sid": "TagOnlyPantryLogKey",
-      "Effect": "Allow",
-      "Action": [
-        "kms:TagResource"
-      ],
-      "Resource": "arn:aws:kms:us-east-1:475693412214:key/*",
-      "Condition": {
-        "StringEquals": {
-          "aws:RequestTag/App": "pantry-food-inventory"
-        }
-      }
-    },
-    {
-      "Sid": "ManageTaggedPantryLogKey",
-      "Effect": "Allow",
-      "Action": [
-        "kms:DescribeKey",
-        "kms:GetKeyPolicy",
-        "kms:PutKeyPolicy",
-        "kms:EnableKeyRotation",
-        "kms:ListResourceTags",
-        "kms:UntagResource"
-      ],
-      "Resource": "arn:aws:kms:us-east-1:475693412214:key/*",
-      "Condition": {
-        "StringEquals": {
-          "aws:ResourceTag/App": "pantry-food-inventory"
-        }
-      }
-    },
-    {
       "Sid": "CreateOnlyPantryLambdaPolicies",
       "Effect": "Allow",
       "Action": "iam:CreatePolicy",

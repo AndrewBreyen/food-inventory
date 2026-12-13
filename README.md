@@ -16,14 +16,14 @@ For iPhone camera access over the local network, run `npm run setup:dev-https` o
 - Barcode camera support in browsers that provide `BarcodeDetector`, plus a manual field that works with keyboard-wedge USB/Bluetooth scanners.
 - Open Food Facts lookup that automatically adds matched products after a new barcode is scanned.
 - Local Node API and JSON persistence for development.
-- AWS SAM template for Cognito sign-in, API Gateway HTTP API, Lambda, DynamoDB, private S3 hosting, and CloudFront.
-- Cloud builds read Cognito configuration from a deployment-generated `/runtime-config.json`; local development doesn't require AWS credentials.
+- AWS SAM template for Cognito sign-in, API Gateway HTTP API, Lambda, and DynamoDB.
+- The GitHub Pages build reads its Cognito settings from `public-pages/runtime-config.json`; local development doesn't require AWS credentials.
 
 ## Product and cloud architecture
 
-The browser talks to one `/api` contract. Local development sends it to the local JSON server. The hosted app sends it through CloudFront to an authenticated API Gateway route and Lambda. Cognito provides household sign-in; browsers receive user tokens and never AWS credentials. A public app client uses Cognito's SRP flow, and self-registration is disabled so the household owner adds family accounts.
+The browser talks to one `/api` contract. Local development sends it to the local JSON server. The GitHub Pages app sends it to the authenticated API Gateway route and Lambda. Cognito provides household sign-in; browsers receive user tokens and never AWS credentials. A public app client uses Cognito's SRP flow, and self-registration is disabled so the household owner adds family accounts.
 
-The hosted app uses four DynamoDB tables, each keyed by the household partition (`HOME#primary`) and a sort key: `Products` stores food records, `Events` stores stock history, `Scans` stores pending scans, audit results, expiration requests, and scanner replay receipts, and `Settings` stores scanner and inventory-reset settings. Stock changes and event writes remain atomic across tables. Each table uses on-demand billing, point-in-time recovery, deletion protection, and a retain policy.
+The stack uses four DynamoDB tables, each keyed by the household partition (`HOME#primary`) and a sort key: `Products` stores food records, `Events` stores stock history, `Scans` stores pending scans, audit results, expiration requests, and scanner replay receipts, and `Settings` stores scanner and inventory-reset settings. Stock changes and event writes remain atomic across tables. Each table uses 5 provisioned read and 5 provisioned write units, which fits inside the AWS free tier's 25 units, plus deletion protection and a retain policy. Point-in-time recovery is off because it is not part of the free tier.
 
 For the existing deployment, the old combined table is retained as the migration source. Pause inventory changes during cutover. Deploy the stack to create and connect the four tables, then copy the records before resuming use. Read the four table names from the stack outputs and run:
 
@@ -59,15 +59,14 @@ This model suits a small household and key-based lookups. If expiration tracking
 
 `infra/food-inventory.yaml` is an AWS SAM template. SAM defines the Lambda function, authenticated HTTP API routes, and their connection; CloudFormation still creates and manages the stack and the remaining AWS resources. The function source is bundled locally, then SAM uploads the built package to the existing artifact bucket under the `inventory-api/` prefix.
 
-AWS requires account verification to create this account's CloudFront distribution, so deploy with `UseCloudFront=false` until that is resolved. The live `pantry-food-inventory-service` stack reuses its existing Cognito user pool and assets bucket. S3 access logging is configured for the stack-created bucket path; the reused external bucket is not managed by this stack and does not receive that setting.
+The stack creates only the API and its data. The app is hosted on GitHub Pages, so the stack creates no web bucket and no CloudFront distribution. The live `pantry-food-inventory-service` stack reuses its existing Cognito user pool.
 
-The CloudFormation execution role `PantryFoodInventoryCloudFormationExecution` and artifact bucket already exist. Use `infra/cloudformation-execution-policy.json` as the desired permission reference and merge changes into the existing API Gateway policies rather than replacing one policy with the entire file. The scoped permissions for the log key, managed Lambda policies, and bucket logging are in `infra/cloudformation-security-hardening-policy.json`; the live role has this document attached as the `PantryFoodInventorySecurityHardening` managed policy because IAM's inline-policy size limit was reached. API Gateway V2 `TagResource` requires `apigateway:PATCH`, `apigateway:POST`, and `apigateway:PUT` on the URL-encoded API ARN under `/tags/`. For the generated stage, this account also required the literal `apigateway:TagResource` action on `/apis/*/stages*`, conditioned on `App=pantry-food-inventory`.
+The CloudFormation execution role `PantryFoodInventoryCloudFormationExecution` and artifact bucket already exist. Use `infra/cloudformation-execution-policy.json` as the desired permission reference and merge changes into the existing API Gateway policies rather than replacing one policy with the entire file. The scoped permissions for the managed Lambda policies and bucket logging are in `infra/cloudformation-security-hardening-policy.json`; the live role has this document attached as the `PantryFoodInventorySecurityHardening` managed policy because IAM's inline-policy size limit was reached. API Gateway V2 `TagResource` requires `apigateway:PATCH`, `apigateway:POST`, and `apigateway:PUT` on the URL-encoded API ARN under `/tags/`. For the generated stage, this account also required the literal `apigateway:TagResource` action on `/apis/*/stages*`, conditioned on `App=pantry-food-inventory`.
 
 After updating the execution role permissions, build the Lambda bundle and deploy from a shell with AWS credentials that can upload to the artifact bucket and pass the execution role:
 
 ```sh
 npm install
-npm run build
 npm run package:lambda
 sam validate --template-file infra/food-inventory.yaml
 sam build --template-file infra/food-inventory.yaml
@@ -80,9 +79,6 @@ sam deploy \
   --role-arn arn:aws:iam::475693412214:role/PantryFoodInventoryCloudFormationExecution \
   --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
   --parameter-overrides \
-    UseCloudFront=false \
-    UseExistingInventoryWebBucket=true \
-    InventoryWebBucketName=pantry-food-inventory-service-webassetsbucket-zhlnwgixlpnw \
     ExistingHouseholdUserPoolId=us-east-1_b3ywbIS7E \
     GitHubPagesUserPoolClientId=30orj0saoq7m1qfmi9jriungi1 \
     ScannerTokenSha256="${SCANNER_TOKEN_SHA256:-}"
@@ -90,29 +86,21 @@ sam deploy \
 
 Set `SCANNER_TOKEN_SHA256` from a secure local environment variable when scanner access is enabled; do not store the digest in this file or in source control.
 
-SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained assets bucket and user pool; SAM creates a fresh API, Lambda, Cognito app client, and the four DynamoDB tables.
+SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained user pool; SAM creates a fresh API, Lambda, Cognito app client, and the four DynamoDB tables.
 
-The API Gateway-hosted app includes the public sign-in page and compiled assets. The Lambda package generates the public Cognito settings from its environment. Inventory requests still require Cognito sign-in, and Home Assistant uses its own credential.
+The Lambda package contains only the API and serves no site files. Inventory requests require Cognito sign-in, and Home Assistant uses its own credential.
 
-For CloudFront hosting, read the `AssetsBucketName`, `UserPoolId`, and `UserPoolClientId` stack outputs. Upload the frontend and runtime Cognito settings, then invalidate CloudFront so the new app appears:
-
-```sh
-aws s3 sync dist/ s3://YOUR-ASSETS-BUCKET --delete
-printf '{"userPoolId":"YOUR-USER-POOL-ID","userPoolClientId":"YOUR-CLIENT-ID"}\n' | aws s3 cp - s3://YOUR-ASSETS-BUCKET/runtime-config.json --content-type application/json
-aws cloudfront create-invalidation --distribution-id YOUR-DISTRIBUTION-ID --paths '/*'
-```
-
-Create the first user in the Cognito console; self-registration is disabled. Use the `AppUrl` output to open the app.
+Create the first user in the Cognito console; self-registration is disabled. Open the app at the GitHub Pages URL.
 
 ## GitHub Pages
 
-[food-inventory on GitHub Pages](https://andrewbreyen.github.io/food-inventory/) uses the same AWS API, household accounts, and inventory as the AWS site. The Pages deployment redirects password entry to AWS Cognito. Home Assistant sends scans directly to the AWS API.
+[food-inventory on GitHub Pages](https://andrewbreyen.github.io/food-inventory/) uses the AWS API, household accounts, and inventory. The Pages deployment redirects password entry to AWS Cognito. Home Assistant sends scans directly to the AWS API.
 
-The GitHub Actions workflow builds and publishes Pages from `main`. Use `npm run build:pages` to build locally into `dist-pages/`. The `/food-inventory/` asset path is set in the Vite configuration. The AWS and local builds continue to use `npm run build` and `dist/`.
+The GitHub Actions workflow builds and publishes Pages from `main`. Use `npm run build:pages` to build locally into `dist-pages/`. The `/food-inventory/` asset path is set in the Vite configuration. Local development uses `npm run dev`.
 
 Members of the Cognito `inventory-admins` group can open **Admin → Delete all inventory** at the bottom of the app. Typing `DELETE ALL` clears products, stock history, audit results, and pending scans from DynamoDB, then returns to inventory with the scanner in Add at its last destination. Clearing stops after one minute without progress so scanning can resume. Reopen Admin to start a new reset if needed. Sign out and back in after receiving group membership.
 
-`public-pages/runtime-config.json` contains public connection settings. The Pages Cognito client is in the same user pool as the AWS site and uses the authorization code flow with PKCE. Its sign-in and sign-out URLs match the Pages URL exactly. Set `GitHubPagesUserPoolClientId` to the Pages client ID when deploying the infrastructure so the inventory API accepts tokens from both clients.
+`public-pages/runtime-config.json` contains public connection settings. The Pages Cognito client is in the household user pool and uses the authorization code flow with PKCE. Its sign-in and sign-out URLs match the Pages URL exactly. Set `GitHubPagesUserPoolClientId` to the Pages client ID when deploying the infrastructure so the inventory API accepts tokens from both clients.
 
 ## Install on an iPhone
 
@@ -127,7 +115,7 @@ IOS_DEVICE_ID=YOUR_DEVICE_ID
 
 Find the device ID with `xcrun devicectl list devices`, then run `./ios-build-install.sh` to build, sign, and install the app. You can pass the device name or ID as an argument to override the local setting. To rebuild after web changes, run `npm run ios:sync`; open the native project with `npm run ios:open`.
 
-AWS usage can incur charges. DynamoDB uses on-demand capacity. S3, CloudFront, API Gateway, Lambda, Cognito, backups, logs, and data transfer also have account-specific pricing and free-tier rules. Check current pricing and billing alerts before deploying; free-tier eligibility and remaining credits could not be verified from the connected role.
+AWS usage can incur charges. DynamoDB uses 5 read and 5 write capacity units per table, so the four tables use 20 of the free-tier 25 units. API Gateway, Lambda, Cognito, logs, and data transfer also have account-specific pricing and free-tier rules. Check current pricing and billing alerts before deploying; free-tier eligibility and remaining credits could not be verified from the connected role.
 
 ## Scanner path
 

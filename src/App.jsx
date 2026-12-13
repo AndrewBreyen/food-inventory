@@ -48,6 +48,7 @@ export function App({ signedInEmail, onSignOut }) {
   const [toastKey, setToastKey] = useState(0);
   const [scannerPopup, setScannerPopup] = useState(null);
   const scanInput = useRef(null);
+  const edgeSwipe = useRef(null);
 
   const announce = useCallback(message => {
     setToast(message);
@@ -119,6 +120,26 @@ export function App({ signedInEmail, onSignOut }) {
     const timer = setTimeout(() => setScannerPopup(null), 5000);
     return () => clearTimeout(timer);
   }, [scannerPopup]);
+  // A swipe that starts at the left edge opens the menu on a touch screen.
+  function beginEdgeSwipe(event) {
+    if (menuOpen || dialog) return;
+    const touch = event.touches[0];
+    edgeSwipe.current = touch && touch.clientX <= 32 ? { x: touch.clientX, y: touch.clientY } : null;
+  }
+  function moveEdgeSwipe(event) {
+    const start = edgeSwipe.current;
+    const touch = event.touches[0];
+    if (!start || !touch) return;
+    const sideways = touch.clientX - start.x;
+    if (sideways > 55 && sideways > Math.abs(touch.clientY - start.y) * 1.4) {
+      edgeSwipe.current = null;
+      setMenuOpen(true);
+    }
+  }
+  function endEdgeSwipe() {
+    edgeSwipe.current = null;
+  }
+
   function navigatePage(event, targetPage) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -172,6 +193,7 @@ export function App({ signedInEmail, onSignOut }) {
     expiration.reset();
     feed.clearError();
     inventory.setData({ products: [], events: [], pendingScans: [], inventoryReset: { id: cloudAuth ? request.id : null, active: false } });
+    inventory.clearCached();
     setBarcode('');
     setError('');
     setScannerPopup(null);
@@ -249,7 +271,7 @@ export function App({ signedInEmail, onSignOut }) {
     },
   };
 
-  return <div className="app-shell">
+  return <div className="app-shell" onTouchStart={beginEdgeSwipe} onTouchMove={moveEdgeSwipe} onTouchEnd={endEdgeSwipe} onTouchCancel={endEdgeSwipe}>
     {menuOpen && <button type="button" className="menu-backdrop" aria-label="Close navigation menu" onClick={() => setMenuOpen(false)}/>}
     <aside id="main-navigation" className={`sidebar ${menuOpen ? 'is-open' : ''}`}><Brand/><div className="side-label">YOUR HOME</div>
       <nav className="side-navigation" aria-label="Main navigation">{appPages.map(item => <a key={item.id} href={pageUrl(item.id)} className={`nav-item ${page === item.id ? 'active' : ''}`} aria-current={page === item.id ? 'page' : undefined} onClick={event => navigatePage(event, item.id)}>

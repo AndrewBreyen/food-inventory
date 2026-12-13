@@ -463,3 +463,10 @@
 .password-toggle{position:absolute;right:7px;top:50%;transform:translateY(-50%);border:0;border-radius:6px;background:none;color:#77796f;font:600 12px 'DM Sans',sans-serif;padding:6px 8px;cursor:pointer}
 .password-toggle:hover{background:#f2f4ee;color:#3f4a3f}
 .password-toggle:focus-visible{outline:2px solid #9db59a;outline-offset:1px}
+
+/* iOS grows the page when a field under 16px takes focus, and the app window
+   cannot shrink it back. Keep every touch field at 16px so the page holds still. */
+@media (pointer: coarse) {
+  .app-shell input, .app-shell select, .app-shell textarea,
+  .auth-card input { font-size: 16px; }
+}
