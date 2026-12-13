@@ -10,6 +10,7 @@
     "dev:api": "node server/index.mjs",
     "dev:web": "vite --host 0.0.0.0",
     "lint": "eslint .",
+    "test:coverage:server": "node --experimental-test-coverage --test-coverage-include='server/**/*.mjs' --test-coverage-include='server/**/*.cjs' --test",
     "build": "vite build",
     "build:pages": "vite build --mode github-pages",
     "build:ios": "vite build --mode ios",
