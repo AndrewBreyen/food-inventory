@@ -24,4 +24,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: ./lint.sh
+      # test.sh gates src at 100% lines and server at 99% lines. The note in
+      # test.sh explains the two server lines that V8 misreports.
       - run: ./test.sh
