@@ -5,6 +5,7 @@ import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { defaultStorage, sessionStorage } from 'aws-amplify/utils';
 import { Brand } from '../components/Brand.jsx';
 import { cloudAuth, configureApi } from '../services/api.js';
+import { clearCachedInventory } from '../hooks/useInventory.js';
 
 export function SignInGate({ children }) {
   const [user, setUser] = useState(undefined);
@@ -85,7 +86,7 @@ export function SignInGate({ children }) {
       setBusy(false);
     }
   }
-  if (user) return <>{React.cloneElement(children, { signedInEmail: user.signInDetails?.loginId || user.username, onSignOut: async () => { await signOut(); setUser(null); } })}</>;
+  if (user) return <>{React.cloneElement(children, { signedInEmail: user.signInDetails?.loginId || user.username, onSignOut: async () => { await signOut(); clearCachedInventory(); setUser(null); } })}</>;
   const signingIn = step === 'sign-in';
   const resetting = step === 'reset';
   return <main className="auth-screen">

@@ -172,6 +172,7 @@ export function App({ signedInEmail, onSignOut }) {
     expiration.reset();
     feed.clearError();
     inventory.setData({ products: [], events: [], pendingScans: [], inventoryReset: { id: cloudAuth ? request.id : null, active: false } });
+    inventory.clearCached();
     setBarcode('');
     setError('');
     setScannerPopup(null);

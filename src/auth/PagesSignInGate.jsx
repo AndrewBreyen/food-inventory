@@ -5,6 +5,7 @@ import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { Hub, sessionStorage } from 'aws-amplify/utils';
 import { Brand } from '../components/Brand.jsx';
 import { configureApi } from '../services/api.js';
+import { clearCachedInventory } from '../hooks/useInventory.js';
 
 export function PagesSignInGate({ children }) {
   const [session, setSession] = useState(undefined);
@@ -83,7 +84,7 @@ export function PagesSignInGate({ children }) {
   if (session === undefined) return <div className="auth-loading">Opening your inventory…</div>;
   if (session) return React.cloneElement(children, {
     signedInEmail: session.payload.email || 'Household account',
-    onSignOut: async () => { await signOut(); setSession(null); },
+    onSignOut: async () => { await signOut(); clearCachedInventory(); setSession(null); },
   });
   return <main className="auth-screen">
     <section className="auth-card">

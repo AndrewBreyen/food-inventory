@@ -1,10 +1,37 @@
 import React, { useEffect, useState } from 'react';
 import { api, canRetryRequest, cloudAuth, wait } from '../services/api.js';
 
+// The last inventory stays in this browser, so a repeat visit has data to show
+// before the first server answer arrives. The mode is part of the key because
+// the local file and the shared household hold different data.
+const cacheKey = () => `food-inventory:inventory:${cloudAuth ? 'cloud' : 'local'}:v1`;
+
+function readCachedData() {
+  try {
+    const cached = JSON.parse(window.localStorage.getItem(cacheKey()));
+    return Array.isArray(cached?.products) ? cached : null;
+  } catch {
+    return null;
+  }
+}
+
+function cacheInventory(data) {
+  try {
+    window.localStorage.setItem(cacheKey(), JSON.stringify({
+      products: data.products || [], events: data.events || [], pendingScans: data.pendingScans || [],
+    }));
+  } catch { /* A full storage area only costs the shortcut, not the load. */ }
+}
+
+export function clearCachedInventory() {
+  try { window.localStorage.removeItem(cacheKey()); } catch { /* Nothing to clear. */ }
+}
+
 // Loads the inventory, retries a busy server, and follows an inventory reset.
 export function useInventory({ applyAudit, auditIdRef }) {
-  const [data, setData] = useState({ products: [], events: [], pendingScans: [] });
-  const [inventoryReady, setInventoryReady] = useState(false);
+  const [cachedData] = useState(readCachedData);
+  const [data, setData] = useState(() => cachedData || { products: [], events: [], pendingScans: [] });
+  const [inventoryReady, setInventoryReady] = useState(Boolean(cachedData));
   const [initialLoadError, setInitialLoadError] = useState('');
   const stateRequestId = React.useRef(0);
 
@@ -16,6 +43,7 @@ export function useInventory({ applyAudit, auditIdRef }) {
         const state = await api('/api/state?recentActivity=1');
         if (requestId === stateRequestId.current) {
           setData(state);
+          cacheInventory(state);
           applyAudit(state, expectedAuditId);
           setInventoryReady(true);
           setInitialLoadError('');
@@ -36,6 +64,8 @@ export function useInventory({ applyAudit, auditIdRef }) {
   useEffect(() => {
     refresh().catch(async error => {
       setInitialLoadError(loadError(error));
+      // Old cached rows wait behind the retry screen, so they are not shown as current.
+      setInventoryReady(false);
       if (!cloudAuth) return;
       const admin = await api('/api/state?inventoryAdmin=1').catch(() => null);
       if (admin?.inventoryReset) setData(current => ({ ...current, inventoryReset: current.inventoryReset || admin.inventoryReset }));
@@ -58,5 +88,5 @@ export function useInventory({ applyAudit, auditIdRef }) {
     stateRequestId.current += 1;
   }
 
-  return { data, setData, inventoryReady, initialLoadError, retryInitialLoad, refresh, cancel };
+  return { data, setData, inventoryReady, initialLoadError, retryInitialLoad, refresh, cancel, clearCached: clearCachedInventory };
 }
