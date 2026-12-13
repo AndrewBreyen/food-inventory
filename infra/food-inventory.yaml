@@ -83,9 +83,11 @@ Resources:
           KeyType: HASH
         - AttributeName: sk
           KeyType: RANGE
-      BillingMode: PAY_PER_REQUEST
+      ProvisionedThroughput:
+        ReadCapacityUnits: 5
+        WriteCapacityUnits: 5
       PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: true
+        PointInTimeRecoveryEnabled: false
       DeletionProtectionEnabled: true
       SSESpecification:
         SSEEnabled: true
@@ -107,9 +109,11 @@ Resources:
           KeyType: HASH
         - AttributeName: sk
           KeyType: RANGE
-      BillingMode: PAY_PER_REQUEST
+      ProvisionedThroughput:
+        ReadCapacityUnits: 5
+        WriteCapacityUnits: 5
       PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: true
+        PointInTimeRecoveryEnabled: false
       DeletionProtectionEnabled: true
       SSESpecification:
         SSEEnabled: true
@@ -131,9 +135,11 @@ Resources:
           KeyType: HASH
         - AttributeName: sk
           KeyType: RANGE
-      BillingMode: PAY_PER_REQUEST
+      ProvisionedThroughput:
+        ReadCapacityUnits: 5
+        WriteCapacityUnits: 5
       PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: true
+        PointInTimeRecoveryEnabled: false
       DeletionProtectionEnabled: true
       SSESpecification:
         SSEEnabled: true
@@ -158,9 +164,11 @@ Resources:
           KeyType: HASH
         - AttributeName: sk
           KeyType: RANGE
-      BillingMode: PAY_PER_REQUEST
+      ProvisionedThroughput:
+        ReadCapacityUnits: 5
+        WriteCapacityUnits: 5
       PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: true
+        PointInTimeRecoveryEnabled: false
       DeletionProtectionEnabled: true
       SSESpecification:
         SSEEnabled: true
@@ -228,49 +236,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: !Sub /aws/lambda/${InventoryRuntimeNamePrefix}-InventoryApi-live
-      KmsKeyId: !GetAtt InventoryLogKey.Arn
       RetentionInDays: 7
-      Tags:
-        - Key: App
-          Value: pantry-food-inventory
-  InventoryLogKey:
-    Type: AWS::KMS::Key
-    Metadata:
-      com.aws.cloudformation.Context:
-        why: Encrypts the inventory Lambda log group with a customer-managed key
-        must:
-          - Keep CloudWatch Logs access scoped to this log group's encryption context
-          - Retain the key while encrypted log events may still need to be read
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      Description: !Sub Customer-managed key for ${InventoryRuntimeNamePrefix} Lambda logs
-      EnableKeyRotation: true
-      KeySpec: SYMMETRIC_DEFAULT
-      KeyUsage: ENCRYPT_DECRYPT
-      KeyPolicy:
-        Version: '2012-10-17'
-        Statement:
-          - Sid: EnableAccountIAMPermissions
-            Effect: Allow
-            Principal:
-              AWS: !Sub arn:${AWS::Partition}:iam::${AWS::AccountId}:root
-            Action: kms:*
-            Resource: '*'
-          - Sid: AllowCloudWatchLogsEncryption
-            Effect: Allow
-            Principal:
-              Service: !Sub logs.${AWS::Region}.${AWS::URLSuffix}
-            Action:
-              - kms:Encrypt*
-              - kms:Decrypt*
-              - kms:ReEncrypt*
-              - kms:GenerateDataKey*
-              - kms:Describe*
-            Resource: '*'
-            Condition:
-              ArnEquals:
-                kms:EncryptionContext:aws:logs:arn: !Sub arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${InventoryRuntimeNamePrefix}-InventoryApi-live
       Tags:
         - Key: App
           Value: pantry-food-inventory
