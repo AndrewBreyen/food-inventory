@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { scanOutcome } from '../src/app/scan-outcome.js';
+
+const base = { barcode: '0001', location: 'Fridge', mode: 'add', cloudAuth: false };
+
+test('an expiration request opens no dialog and needs no refresh', () => {
+  const request = { id: 'req-1', barcode: '0001' };
+  const outcome = scanOutcome({ status: 'expiration_requested', request }, base);
+  assert.deepEqual(outcome, { prompt: request, auditScan: null, refresh: false, toast: null, dialog: null });
+});
+
+test('a test scan and an audit match only show a message', () => {
+  assert.equal(scanOutcome({ status: 'test_scan', message: 'Test scan worked' }, base).toast, 'Test scan worked');
+  const matched = scanOutcome({ status: 'audit_matched', productName: 'Milk', auditScan: { id: 'a1' } }, base);
+  assert.equal(matched.toast, 'Milk found in inventory');
+  assert.deepEqual(matched.auditScan, { id: 'a1' });
+  assert.equal(matched.refresh, false);
+});
+
+test('an unknown barcode without a location asks for the product details', () => {
+  const outcome = scanOutcome({
+    status: 'needs_product',
+    pending: { count: 2, delta: 2, stockByLocation: { Fridge: 2 }, productDetails: { name: 'Milk' } },
+  }, { ...base, location: undefined });
+  assert.equal(outcome.toast, 'Barcode 0001 saved for product setup');
+  assert.deepEqual(outcome.dialog, {
+    type: 'product', barcode: '0001', pendingCount: 2, pendingDelta: 2,
+    pendingStock: { Fridge: 2 }, details: { name: 'Milk' }, lookUpOnOpen: true,
+  });
+  assert.equal(outcome.refresh, true);
+});
+
+test('an unknown barcode with a location is only queued', () => {
+  const outcome = scanOutcome({ status: 'needs_product', pending: {} }, { ...base, cloudAuth: true });
+  assert.equal(outcome.toast, 'Barcode queued for Fridge');
+  assert.equal(outcome.dialog, null);
+});
+
+test('the remaining statuses map to their messages', () => {
+  const mismatched = scanOutcome({ status: 'audit_unmatched', barcode: '0002' }, base);
+  assert.equal(mismatched.toast, '0002 is missing from inventory');
+
+  assert.equal(scanOutcome({ status: 'pending_removed' }, base).toast, 'Barcode 0001 removed from pending scans');
+  assert.equal(scanOutcome({ status: 'nothing_to_remove' }, base).toast, 'Nothing to remove for barcode 0001');
+  assert.equal(scanOutcome({ status: 'recorded', event: { delta: 0 } }, base).toast, 'Nothing to remove for barcode 0001');
+});
+
+test('an add and a remove name the place and the stock left', () => {
+  const added = scanOutcome({ status: 'recorded', product: { name: 'Milk', quantity: 3 }, event: { location: 'Freezer', delta: 1 } }, base);
+  assert.equal(added.toast, 'Added Milk to Freezer · 3 in stock');
+
+  const removed = scanOutcome({ status: 'recorded', product: { name: 'Milk', quantity: 1 }, event: { location: 'Fridge', delta: -1 } }, { ...base, mode: 'remove' });
+  assert.equal(removed.toast, 'Removed Milk from Fridge · 1 in stock');
+});
+
+test('a scan without an event location uses the scan location, and no stock number hides the count', () => {
+  const outcome = scanOutcome({ status: 'recorded', product: { name: 'Milk' }, event: { delta: 1 } }, base);
+  assert.equal(outcome.toast, 'Added Milk to Fridge');
+});

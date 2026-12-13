@@ -1,0 +1,52 @@
+import { useEffect, useRef } from 'react';
+import { api, canRetryRequest, cloudAuth } from '../services/api.js';
+
+// Shows a small popup when the physical scanner changed stock elsewhere.
+export function useScannerEvents({ inventoryReady, refresh, setError, setScannerPopup }) {
+  const scannerEventIds = useRef(new Set());
+  const scannerEventsReady = useRef(false);
+
+  useEffect(() => {
+    if (!cloudAuth || !inventoryReady) return;
+    let active = true;
+    let timer;
+    let since;
+    const pollInterval = 2500;
+    let nextPoll = pollInterval;
+    async function pollScannerEvents() {
+      if (!document.hidden) {
+        try {
+          const path = since ? `/api/state?scannerEvents=1&since=${encodeURIComponent(since)}` : '/api/state?scannerEvents=1';
+          const { events, nextSince } = await api(path);
+          if (active && Array.isArray(events)) {
+            since = nextSince || since;
+            nextPoll = pollInterval;
+            const seen = scannerEventIds.current;
+            const latest = scannerEventsReady.current && events.find(event => !seen.has(event.id) && Number(event.delta) !== 0);
+            for (const event of [...events].reverse()) seen.add(event.id);
+            scannerEventIds.current = seen.size > 200 ? new Set([...seen].slice(-200)) : seen;
+            scannerEventsReady.current = true;
+            setError(current => current.startsWith('Could not check scanner activity.') ? '' : current);
+            if (latest) {
+              const quantity = Math.abs(Number(latest.delta));
+              setScannerPopup({
+                id: latest.id,
+                action: latest.delta > 0 ? 'Added' : 'Removed',
+                name: latest.productName,
+                quantity,
+                location: latest.location,
+              });
+              refresh().catch(failure => setError(`Could not refresh inventory after scanner update. ${failure.message}`));
+            }
+          }
+        } catch (failure) {
+          if (canRetryRequest(failure)) nextPoll = Math.min(nextPoll * 2, 15_000);
+          else if (active) setError(`Could not check scanner activity. ${failure.message}`);
+        }
+      }
+      if (active) timer = window.setTimeout(pollScannerEvents, nextPoll);
+    }
+    pollScannerEvents();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [inventoryReady, refresh, setError, setScannerPopup]);
+}

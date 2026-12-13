@@ -1,10 +1,12 @@
 import { ExpirationSummary } from '../components/inventory/ExpirationSummary.jsx';
 
-export function DashboardPage({
-  data, total, activeLocationCount, scanLocations, categories, activeCategoryTotals,
-  low, expirationStats, expirationCoverage, datedFoods, pendingScanTotal,
-  locationTotals, latest, shortDate, onEditFood,
-}) {
+export function DashboardPage({ data, stats, view }) {
+  const {
+    total, activeLocationCount, low, expirationStats, expirationCoverage, datedFoods,
+    pendingScanTotal, locationTotals, activeCategoryTotals,
+  } = stats;
+  const { scanLocations, categories, latest, shortDate, onEditFood } = view;
+
   return <>
 
         <div className="stats-grid">

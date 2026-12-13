@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { test } from 'node:test';
+import { build } from 'esbuild';
+
+// App.jsx imports browser-only packages. Esbuild swaps them for these stubs so
+// the file can run under plain Node.
+const stubs = `
+export const Amplify = { configure() {} };
+export const fetchAuthSession = async () => null;
+export const getCurrentUser = async () => null;
+export const signIn = async () => ({ isSignedIn: false, nextStep: { signInStep: 'DONE' } });
+export const signInWithRedirect = async () => {};
+export const signOut = async () => {};
+export const confirmSignIn = async () => ({});
+export const resetPassword = async () => ({});
+export const confirmResetPassword = async () => ({});
+export const updatePassword = async () => ({});
+export const cognitoUserPoolsTokenProvider = { setKeyValueStorage() {} };
+export const defaultStorage = {};
+export const sessionStorage = {};
+export const Hub = { listen: () => () => {} };
+export class BrowserQRCodeReader {}
+`;
+
+const stubPlugin = {
+  name: 'stub-browser-packages',
+  setup(context) {
+    context.onResolve({ filter: /^(aws-amplify(\/.*)?|@zxing\/.*)$/ }, args => ({ path: args.path, namespace: 'stub' }));
+    context.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: stubs, loader: 'js' }));
+  },
+};
+
+// The bundle must sit inside the project so Node can find react in node_modules.
+const dir = join(process.cwd(), 'node_modules', '.cache', 'app-render');
+const outfile = join(dir, 'app.mjs');
+let appModule;
+
+async function loadApp() {
+  if (appModule) return appModule;
+  await mkdir(dir, { recursive: true });
+  await build({
+    stdin: { contents: "export { App } from './src/App.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+    plugins: [stubPlugin],
+  });
+  appModule = { App: (await import(pathToFileURL(outfile).href)).App };
+  return appModule;
+}
+
+function stubBrowser(pathname) {
+  globalThis.window = {
+    location: { pathname },
+    history: { replaceState: () => {}, pushState: () => {} },
+    addEventListener() {}, removeEventListener() {}, scrollTo() {}, confirm: () => true,
+    setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {},
+  };
+  globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({}) });
+}
+
+async function render(pathname, props = {}) {
+  stubBrowser(pathname);
+  const { App } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  return { html: renderToStaticMarkup(createElement(App, props)) };
+}
+
+test.after(() => rm(dir, { recursive: true, force: true }));
+
+test('the dashboard shows the frame, the pages, and the loading cards', async () => {
+  const { html } = await render('/', { signedInEmail: 'amy@example.com', onSignOut() {} });
+  assert.match(html, /<h1>Dashboard<\/h1>/);
+  assert.match(html, /aria-label="Main navigation"/);
+  for (const label of ['Dashboard', 'Scan', 'Item list', 'Profile']) assert.match(html, new RegExp(`>${label}<`));
+  assert.match(html, /Loading your inventory…/);
+  assert.match(html, /INVENTORY saved|Inventory saved/);
+  assert.match(html, />A</);
+});
+
+test('the path picks the page and the wrong path is fixed in place', async () => {
+  const items = await render('/items');
+  assert.match(items.html, /<h1>Item list<\/h1>/);
+
+  const wrong = await render('/not-a-page');
+  assert.match(wrong.html, /<h1>Dashboard<\/h1>/);
+});
+
+test('the profile page shows the signed-in email', async () => {
+  const { html } = await render('/profile', { signedInEmail: 'sam@example.com', onSignOut() {} });
+  assert.match(html, /<h1>Profile<\/h1>/);
+  assert.match(html, /sam@example\.com/);
+  assert.match(html, /Account details/);
+  assert.match(html, />S</);
+});
+
+test('no dialog is open on the first render', async () => {
+  const { html } = await render('/scan');
+  assert.doesNotMatch(html, /role="dialog"/);
+  assert.doesNotMatch(html, /class="toast"/);
+});
+
+test('the app source still exports App', async () => {
+  const source = await readFile('src/App.jsx', 'utf8');
+  assert.match(source, /export function App/);
+});
