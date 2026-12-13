@@ -2,7 +2,6 @@ import { inventoryResetRoute } from './routes/reset.mjs';
 import { productLookupRoute, productsRoute } from './routes/products.mjs';
 import { scansRoute, stockRoute } from './routes/scans.mjs';
 import { stateRoute } from './routes/state.mjs';
-import { isSitePath, serveWebsite } from './routes/site.mjs';
 import { authorizedScanner, json, reset, scannerPath, storeWriter } from './routes/shared.mjs';
 
 export const handler = async event => {
@@ -12,7 +11,6 @@ export const handler = async event => {
   try {
     const method = event.requestContext?.http?.method || 'GET';
     const path = event.rawPath || '';
-    if (method === 'GET' && isSitePath(path)) return await serveWebsite(path);
     const scannerRequest = method === 'POST' && path === scannerPath;
     if (scannerRequest && !authorizedScanner(event)) return json(401, { error: 'Unauthorized.' });
     const input = event.body ? JSON.parse(event.body) : {};

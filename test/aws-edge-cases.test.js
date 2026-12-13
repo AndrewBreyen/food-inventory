@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
 import { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { fakeDb, conditionalFailure } from './fake-dynamodb.js';
@@ -26,18 +23,6 @@ function milk(overrides = {}) {
 }
 
 const conflict = reason => Object.assign(new Error('conflict'), { name: 'TransactionCanceledException', CancellationReasons: [{ Code: reason }] });
-
-test('the hosted site reports an unreadable file as a failed request', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'inventory-site-'));
-  mkdirSync(join(root, 'site', 'assets', 'dir.js'), { recursive: true });
-  globalThis.__dirname = root;
-  t.after(() => { delete globalThis.__dirname; rmSync(root, { recursive: true, force: true }); });
-  t.mock.method(console, 'error', () => {});
-
-  const response = await handler({ rawPath: '/assets/dir.js', requestContext: { http: { method: 'GET' } } });
-  assert.equal(response.statusCode, 400);
-  assert.equal(JSON.parse(response.body).error, 'Request failed. Please try again.');
-});
 
 test('an audit that keeps conflicting gives up with a clear message', async t => {
   const db = fakeDb({ 'PRODUCT#0001': milk() });

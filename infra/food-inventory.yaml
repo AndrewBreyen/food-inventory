@@ -1,17 +1,16 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >-
-  Shared household food inventory stack with optional CloudFront hosting,
-  Cognito sign-in, an authenticated HTTP API, Lambda, and DynamoDB.
+  Shared household food inventory stack with Cognito sign-in,
+  an authenticated HTTP API, Lambda, and DynamoDB.
 Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: React/S3+CloudFront -> HTTP API/JWT -> Lambda -> DynamoDB Products/Events/Scans/Settings tables; Cognito SRP login
+    arch: GitHub Pages app -> HTTP API/JWT -> Lambda -> DynamoDB Products/Events/Scans/Settings tables; Cognito SRP login
     must:
       - Keep browser AWS credentials out of the app; call only the JWT-protected API
       - Keep HOME#primary partition key stable unless all stored inventory is migrated
-      - Keep /api/* uncached and forward Authorization through CloudFront
     ref:
       - at: ../README.md
         has: Architecture choices, data access patterns, local use, scanner path, deployment steps
@@ -32,40 +31,14 @@ Parameters:
     Default: ''
     AllowedPattern: '^$|^[a-z0-9-]+_[A-Za-z0-9]+$'
     Description: ID of a retained Cognito user pool to reuse instead of creating a pool.
-  InventoryWebBucketName:
-    Type: String
-    Default: ''
-    AllowedPattern: '^([a-z0-9][a-z0-9-]{1,61}[a-z0-9])?$'
-    Description: Optional explicit name for the private web assets bucket on a new deployment.
-  UseExistingInventoryWebBucket:
-    Type: String
-    Default: 'false'
-    AllowedValues: ['true', 'false']
-    Description: Set true to reuse InventoryWebBucketName without creating a bucket; requires UseCloudFront=false.
-  UseCloudFront:
-    Type: String
-    Default: 'true'
-    AllowedValues: ['true', 'false']
-    Description: Set false to serve the app through the same HTTPS API when CloudFront is unavailable.
   GitHubPagesUserPoolClientId:
     Type: String
     Default: ''
     AllowedPattern: '^([a-zA-Z0-9]+)?$'
     Description: Optional public OAuth client ID in the household user pool for GitHub Pages.
-Rules:
-  ExistingWebBucketRequiresCloudFrontOff:
-    RuleCondition: !Equals [!Ref UseExistingInventoryWebBucket, 'true']
-    Assertions:
-      - Assert: !Equals [!Ref UseCloudFront, 'false']
-        AssertDescription: UseCloudFront must be false when reusing an existing web bucket.
 Conditions:
   HasExistingHouseholdUserPool: !Not [!Equals [!Ref ExistingHouseholdUserPoolId, '']]
   CreateHouseholdUserPool: !Equals [!Ref ExistingHouseholdUserPoolId, '']
-  CreateWebAssetsBucket: !Equals [!Ref UseExistingInventoryWebBucket, 'false']
-  HasInventoryWebBucketName: !Not [!Equals [!Ref InventoryWebBucketName, '']]
-  UseCloudFrontDistribution: !And
-    - !Equals [!Ref UseCloudFront, 'true']
-    - !Equals [!Ref UseExistingInventoryWebBucket, 'false']
   HasGitHubPagesClient: !Not [!Equals [!Ref GitHubPagesUserPoolClientId, '']]
 Resources:
   ProductsTable:
@@ -342,60 +315,10 @@ Resources:
           SCANS_TABLE_NAME: !Ref ScansTable
           SETTINGS_TABLE_NAME: !Ref SettingsTable
           SCANNER_TOKEN_SHA256: !Ref ScannerTokenSha256
-          WEB_USER_POOL_ID: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]
-          WEB_USER_POOL_CLIENT_ID: !Ref HouseholdWebClient
       Description: Household inventory API used by the React pantry app
       Tags:
         App: pantry-food-inventory
       Events:
-        HomePageRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /
-            Method: GET
-            Auth:
-              Authorizer: NONE
-        DashboardPageRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /dashboard
-            Method: GET
-            Auth:
-              Authorizer: NONE
-        ScanPageRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /scan
-            Method: GET
-            Auth:
-              Authorizer: NONE
-        ItemsPageRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /items
-            Method: GET
-            Auth:
-              Authorizer: NONE
-        RuntimeConfigRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /runtime-config.json
-            Method: GET
-            Auth:
-              Authorizer: NONE
-        WebsiteAssetsRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /assets/{filename}
-            Method: GET
-            Auth:
-              Authorizer: NONE
         StateRoute:
           Type: HttpApi
           Properties:
@@ -472,239 +395,6 @@ Resources:
         DefaultAuthorizer: HouseholdJwtAuthorizer
       Tags:
         App: pantry-food-inventory
-  WebAssetsBucket:
-    Type: AWS::S3::Bucket
-    Condition: CreateWebAssetsBucket
-    Metadata:
-      com.aws.cloudformation.Context:
-        why: Private origin for compiled React assets; no website endpoint is exposed
-        must:
-          - Keep all public access blocks enabled
-          - Keep CloudFront OAC as the only read path and deny non-TLS requests
-        mutable: change-with-constraints
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      BucketName: !If [HasInventoryWebBucketName, !Ref InventoryWebBucketName, !Ref AWS::NoValue]
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
-      BucketEncryption:
-        ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault:
-              SSEAlgorithm: AES256
-      VersioningConfiguration:
-        Status: Enabled
-      LifecycleConfiguration:
-        Rules:
-          - Id: ExpireOldWebsiteVersions
-            Status: Enabled
-            NoncurrentVersionExpiration:
-              NoncurrentDays: 7
-      LoggingConfiguration:
-        DestinationBucketName: !Ref WebAssetsAccessLogsBucket
-        LogFilePrefix: web-assets/
-      Tags:
-        - Key: App
-          Value: pantry-food-inventory
-  WebAssetsAccessLogsBucket:
-    Type: AWS::S3::Bucket
-    Condition: CreateWebAssetsBucket
-    Metadata:
-      guard:
-        SuppressedRules:
-          - S3_BUCKET_LOGGING_ENABLED
-      com.aws.cloudformation.Context:
-        why: Dedicated destination for server access logs from WebAssetsBucket; S3 does not allow a logging bucket to deliver its logs to itself
-        must:
-          - Keep public access blocked and default encryption enabled
-          - Limit writes to the S3 log delivery service from WebAssetsBucket
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      PublicAccessBlockConfiguration:
-        BlockPublicAcls: true
-        BlockPublicPolicy: true
-        IgnorePublicAcls: true
-        RestrictPublicBuckets: true
-      BucketEncryption:
-        ServerSideEncryptionConfiguration:
-          - ServerSideEncryptionByDefault:
-              SSEAlgorithm: AES256
-      VersioningConfiguration:
-        Status: Enabled
-      LifecycleConfiguration:
-        Rules:
-          - Id: ExpireOldAccessLogs
-            Status: Enabled
-            ExpirationInDays: 90
-      Tags:
-        - Key: App
-          Value: pantry-food-inventory
-  WebAssetsAccessLogsBucketPolicy:
-    Type: AWS::S3::BucketPolicy
-    Condition: CreateWebAssetsBucket
-    Metadata:
-      guard:
-        SuppressedRules:
-          - S3_BUCKET_SSL_REQUESTS_ONLY
-      com.aws.cloudformation.Context:
-        why: The policy denies non-TLS traffic with bucket-scoped resource ARNs; the registry rule only recognizes Resource '*'
-        must:
-          - Keep the DenyInsecureTransport statement scoped to the bucket and its objects
-    Properties:
-      Bucket: !Ref WebAssetsAccessLogsBucket
-      PolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Sid: DenyInsecureTransport
-            Effect: Deny
-            Principal: '*'
-            Action: s3:*
-            Resource:
-              - !GetAtt WebAssetsAccessLogsBucket.Arn
-              - !Sub ${WebAssetsAccessLogsBucket.Arn}/*
-            Condition:
-              Bool:
-                aws:SecureTransport: false
-          - Sid: AllowS3ServerAccessLogDelivery
-            Effect: Allow
-            Principal:
-              Service: logging.s3.amazonaws.com
-            Action: s3:PutObject
-            Resource: !Sub ${WebAssetsAccessLogsBucket.Arn}/*
-            Condition:
-              ArnLike:
-                aws:SourceArn: !GetAtt WebAssetsBucket.Arn
-              StringEquals:
-                aws:SourceAccount: !Ref AWS::AccountId
-  WebAssetsBucketPolicy:
-    Type: AWS::S3::BucketPolicy
-    Condition: UseCloudFrontDistribution
-    Metadata:
-      guard:
-        SuppressedRules:
-          - S3_BUCKET_SSL_REQUESTS_ONLY
-      com.aws.cloudformation.Context:
-        why: The policy denies non-TLS traffic with bucket-scoped resource ARNs; the registry rule only recognizes Resource '*'
-        must:
-          - Keep the DenyInsecureTransport statement scoped to the bucket and its objects
-    Properties:
-      Bucket: !Ref WebAssetsBucket
-      PolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Sid: DenyInsecureTransport
-            Effect: Deny
-            Principal: '*'
-            Action: s3:*
-            Resource:
-              - !GetAtt WebAssetsBucket.Arn
-              - !Sub ${WebAssetsBucket.Arn}/*
-            Condition:
-              Bool:
-                aws:SecureTransport: false
-          - Sid: AllowCloudFrontOriginAccessControl
-            Effect: Allow
-            Principal:
-              Service: cloudfront.amazonaws.com
-            Action: s3:GetObject
-            Resource: !Sub ${WebAssetsBucket.Arn}/*
-            Condition:
-              StringEquals:
-                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${PantryDistribution}
-  PantryOriginAccessControl:
-    Type: AWS::CloudFront::OriginAccessControl
-    Condition: UseCloudFrontDistribution
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      OriginAccessControlConfig:
-        Name: !Sub ${AWS::StackName}-web-oac
-        Description: Read private React assets from the pantry bucket
-        OriginAccessControlOriginType: s3
-        SigningBehavior: always
-        SigningProtocol: sigv4
-  PantryDistribution:
-    Type: AWS::CloudFront::Distribution
-    Condition: UseCloudFrontDistribution
-    Metadata:
-      com.aws.cloudformation.Context:
-        why: One HTTPS origin serves the React app, runtime Cognito config, and API; same-origin requests simplify browser auth and avoid CORS dependence
-        must:
-          - Preserve uncached API behavior and forward Authorization
-          - Use HTTPS for viewer and API origin traffic
-        mutable: change-with-constraints
-    Properties:
-      Tags:
-        - Key: App
-          Value: pantry-food-inventory
-      DistributionConfig:
-        Enabled: true
-        Comment: Household food inventory app
-        DefaultRootObject: index.html
-        HttpVersion: http2and3
-        PriceClass: PriceClass_100
-        Origins:
-          - Id: PrivateWebAssets
-            DomainName: !GetAtt WebAssetsBucket.RegionalDomainName
-            S3OriginConfig:
-              OriginAccessIdentity: ''
-            OriginAccessControlId: !Ref PantryOriginAccessControl
-          - Id: InventoryApi
-            DomainName: !Sub ${InventoryHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
-            CustomOriginConfig:
-              OriginProtocolPolicy: https-only
-              OriginSSLProtocols:
-                - TLSv1.2
-        DefaultCacheBehavior:
-          TargetOriginId: PrivateWebAssets
-          ViewerProtocolPolicy: redirect-to-https
-          AllowedMethods:
-            - GET
-            - HEAD
-          CachedMethods:
-            - GET
-            - HEAD
-          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
-          Compress: true
-        CacheBehaviors:
-          - PathPattern: /api/*
-            TargetOriginId: InventoryApi
-            ViewerProtocolPolicy: https-only
-            AllowedMethods:
-              - GET
-              - HEAD
-              - OPTIONS
-              - PUT
-              - PATCH
-              - POST
-              - DELETE
-            CachedMethods:
-              - GET
-              - HEAD
-              - OPTIONS
-            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
-            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
-            Compress: true
-          - PathPattern: /runtime-config.json
-            TargetOriginId: PrivateWebAssets
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods:
-              - GET
-              - HEAD
-            CachedMethods:
-              - GET
-              - HEAD
-            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
-            Compress: true
-        Restrictions:
-          GeoRestriction:
-            RestrictionType: none
-        ViewerCertificate:
-          CloudFrontDefaultCertificate: true
 Outputs:
   ProductsTableName:
     Description: DynamoDB table containing product records.
@@ -718,19 +408,6 @@ Outputs:
   SettingsTableName:
     Description: DynamoDB table containing scanner and reset settings.
     Value: !Ref SettingsTable
-  AppUrl:
-    Description: HTTPS URL of the pantry app.
-    Value: !If
-      - UseCloudFrontDistribution
-      - !Sub https://${PantryDistribution.DomainName}
-      - !Sub https://${InventoryHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
-  DistributionId:
-    Condition: UseCloudFrontDistribution
-    Description: CloudFront distribution ID used to invalidate cached frontend files after uploads.
-    Value: !Ref PantryDistribution
-  AssetsBucketName:
-    Description: Private S3 bucket to receive dist/ and runtime-config.json.
-    Value: !If [CreateWebAssetsBucket, !Ref WebAssetsBucket, !Ref InventoryWebBucketName]
   ApiUrl:
     Description: Authenticated HTTP API base URL.
     Value: !Sub https://${InventoryHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
