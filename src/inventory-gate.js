@@ -1,12 +1,13 @@
 import { createElement } from 'react';
 
-export function InventoryGate({ ready, error, onRetry, children }) {
+export function InventoryGate({ ready, error, onRetry, loading, children }) {
   if (ready) return children;
+  if (!error) return loading;
 
-  return createElement('main', { className: 'auth-loading', 'aria-live': 'polite' },
+  return createElement('div', { className: 'inventory-loading', role: 'status', 'aria-live': 'polite' },
     createElement('div', null,
-      error || 'Opening your inventory…',
-      error && createElement('button', { type: 'button', className: 'button button-light', onClick: onRetry }, 'Try again'),
+      error,
+      createElement('button', { type: 'button', className: 'button button-light', onClick: onRetry }, 'Try again'),
     ),
   );
 }

@@ -27,7 +27,7 @@ test('editing a food updates its details without changing stock or location', as
     assert.equal(update.TableName, 'Products');
     assert.match(update.ConditionExpression, /id = :productId/);
     savedProduct = { ...product };
-    for (const [placeholder, name] of Object.entries(update.ExpressionAttributeNames)) {
+    for (const name of Object.values(update.ExpressionAttributeNames)) {
       savedProduct[name] = update.ExpressionAttributeValues[`:${name}`];
     }
     return { Attributes: savedProduct };

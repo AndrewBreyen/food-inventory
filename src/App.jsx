@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, canRetryRequest, cloudAuth, wait } from './services/api.js';
 import { appPages, auditDate, categories, daysUntilExpiration, expirationDateFormat, pageFromPath, pageUrl, shortDate } from './app/constants.js';
 import { foodEmoji, stockSummary } from './app/formatters.js';
-import { scanLocation, scanLocations, stockLocations } from './locations.js';
+import { scanLocations, stockLocations } from './locations.js';
 import { auditFeedLimit, auditScanLifetimeMs, inventoryResetBatchSize, legacyAuditId, scanModes, testScanBarcode } from './scan-commands.js';
 import { expirationQueueOrder } from './expiration.js';
 import { InventoryGate } from './inventory-gate.js';
@@ -11,11 +11,30 @@ import { ScanPage } from './pages/ScanPage.jsx';
 import { DashboardPage } from './pages/DashboardPage.jsx';
 import { ItemListPage } from './pages/ItemListPage.jsx';
 import { ProfilePage } from './pages/ProfilePage.jsx';
-import { ExpirationSummary } from './components/inventory/ExpirationSummary.jsx';
 import { ProductDialog } from './components/inventory/ProductDialog.jsx';
 import { ProductInfoDialog } from './components/inventory/ProductInfoDialog.jsx';
 import { DeleteInventoryDialog } from './components/inventory/DeleteInventoryDialog.jsx';
 import { CameraDialog } from './components/scanning/CameraDialog.jsx';
+
+function LoadingCards() {
+  return <div className="loading-cards" role="status" aria-live="polite">
+    <div className="stats-grid">
+      {[0, 1, 2, 3].map(card => <div className="stat-card loading-card" key={card}>
+        <span className="loading-bar short"/><span className="loading-bar tall"/><span className="loading-bar wide"/>
+      </div>)}
+    </div>
+    <section className="inventory-section">
+      <div className="section-head"><div><div className="eyebrow">THE SHELVES</div><h2>Your foods</h2></div></div>
+      <div className="product-list">
+        {[0, 1, 2].map(row => <div className="product-row loading-row" key={row}>
+          <div className="food-cell"><span className="loading-bar square"/><div className="food-content"><span className="loading-bar wide"/><span className="loading-bar short"/></div></div>
+          <span className="loading-bar small"/>
+        </div>)}
+      </div>
+    </section>
+    <p className="loading-note">Loading your inventory…</p>
+  </div>;
+}
 
 export function App({ signedInEmail, onSignOut }) {
   const [page, setPage] = useState(() => pageFromPath(window.location.pathname));
@@ -171,7 +190,8 @@ export function App({ signedInEmail, onSignOut }) {
     return () => window.clearInterval(timer);
   }, [data.inventoryResetInProgress, refresh]);
   useEffect(() => {
-    if (!cloudAuth) return;
+    // The first state request gets the inventory; these polls start after it arrives.
+    if (!cloudAuth || !inventoryReady) return;
     const sync = () => {
       if (!document.hidden) refreshScanner().catch(() => {});
     };
@@ -184,9 +204,9 @@ export function App({ signedInEmail, onSignOut }) {
       window.removeEventListener('focus', sync);
       document.removeEventListener('visibilitychange', sync);
     };
-  }, [refreshScanner]);
+  }, [inventoryReady, refreshScanner]);
   useEffect(() => {
-    if (!cloudAuth) return;
+    if (!cloudAuth || !inventoryReady) return;
     let active = true;
     let timer;
     let since;
@@ -227,7 +247,7 @@ export function App({ signedInEmail, onSignOut }) {
     }
     pollScannerEvents();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [refresh]);
+  }, [inventoryReady, refresh]);
   const announce = message => {
     setToast(message);
     setToastKey(current => current + 1);
@@ -280,6 +300,7 @@ export function App({ signedInEmail, onSignOut }) {
   const showExpirationQueue = settingExpiration;
   const { auditScans, auditMisses } = audit;
   useEffect(() => {
+    // Audit and expiration modes need the scanner settings, which arrive with the first state.
     if (!auditing) return;
     let active = true;
     let timer;
@@ -589,7 +610,7 @@ export function App({ signedInEmail, onSignOut }) {
     clearingPendingScans, clearPendingScans, setDialog, stockSummary, foodEmoji,
     daysUntilExpiration, expirationDateFormat, changeStock,
   };
-  return <InventoryGate ready={inventoryReady} error={initialLoadError} onRetry={retryInitialLoad}><div className="app-shell">
+  return <div className="app-shell">
     {menuOpen && <button type="button" className="menu-backdrop" aria-label="Close navigation menu" onClick={() => setMenuOpen(false)}/>}
     <aside id="main-navigation" className={`sidebar ${menuOpen ? 'is-open' : ''}`}><Brand/><div className="side-label">YOUR HOME</div>
       <nav className="side-navigation" aria-label="Main navigation">{appPages.map(item => <a key={item.id} href={pageUrl(item.id)} className={`nav-item ${page === item.id ? 'active' : ''}`} aria-current={page === item.id ? 'page' : undefined} onClick={event => navigatePage(event, item.id)}>
@@ -603,10 +624,11 @@ export function App({ signedInEmail, onSignOut }) {
     </div></header>
       <div className="content"><div className="welcome-row"><div><div className="eyebrow">HOME INVENTORY</div><h1>{pageHeading[0]}</h1><p className="subtitle">{pageHeading[1]}</p></div>{page === 'dashboard' && <div className="welcome-art" aria-hidden="true"><span>🥬</span><span>🥫</span><span>🍋</span></div>}</div>
         {error && <div className="error-banner" role="alert">{error}<button onClick={() => setError('')}>Dismiss</button></div>}
-        {page === 'scan' && <ScanPage {...scanPageProps} />}
-        {page === 'dashboard' && <DashboardPage {...dashboardPageProps} />}
-        {page === 'items' && <ItemListPage {...itemListPageProps} />}
-        {page === 'profile' && <ProfilePage email={signedInEmail} cloudAccount={cloudAuth} onSignOut={onSignOut} />}
+        {page === 'profile' ? <ProfilePage email={signedInEmail} cloudAccount={cloudAuth} onSignOut={onSignOut} /> : <InventoryGate ready={inventoryReady} error={initialLoadError} onRetry={retryInitialLoad} loading={<LoadingCards/>}>
+          {page === 'scan' && <ScanPage {...scanPageProps} />}
+          {page === 'dashboard' && <DashboardPage {...dashboardPageProps} />}
+          {page === 'items' && <ItemListPage {...itemListPageProps} />}
+        </InventoryGate>}
         <footer>Made for the everyday rhythm of a home kitchen <span>✳</span></footer>
       </div>
     </main>
@@ -623,6 +645,6 @@ export function App({ signedInEmail, onSignOut }) {
       <button type="button" onClick={() => setScannerPopup(null)} aria-label="Dismiss scanner notification">×</button>
     </div>}
     {toast && <div className="toast" role="status" key={toastKey}><span aria-hidden="true">✓</span><span className="toast-message">{toast}</span><button type="button" onClick={() => setToast('')} aria-label="Dismiss notification">×</button></div>}
-  </div></InventoryGate>;
+  </div>;
 }
 

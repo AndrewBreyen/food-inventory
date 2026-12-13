@@ -518,21 +518,22 @@ export const handler = async event => {
         }
         return json(200, scanner);
       }
-      const resetState = await reset.read();
+      // Read both settings records together, then load the inventory and audit report in one wave.
+      const [resetState, scanner] = await Promise.all([reset.read(), currentScannerMode(false)]);
       const resetActive = resetInProgress(resetState);
       const admin = isInventoryAdmin(event) ? { inventoryReset: { id: resetState?.id ?? null, active: resetActive } } : {};
       if (resetActive) {
         return json(200, { products: [], pendingScans: [], events: [], inventoryResetInProgress: true, ...admin });
       }
-      const [products, events, pendingScans, scanner] = await Promise.all([
+      const [products, events, pendingScans, auditMissList] = await Promise.all([
         rows('PRODUCT#'), event.queryStringParameters?.recentActivity === '1' ? recentEvents(5) : rows('EVENT#', false),
-        rows('PENDING#'), currentScannerMode(false),
+        rows('PENDING#'), auditMisses(scanner.auditId),
       ]);
       return json(200, {
         products: products.map(productRow).sort((a,b) => b.createdAt.localeCompare(a.createdAt)),
         events: events.map(eventRow).sort((a,b) => b.at.localeCompare(a.at)),
         pendingScans: pendingScans.map(pendingRow).sort((a,b) => b.lastSeenAt.localeCompare(a.lastSeenAt)),
-        auditId: scanner.auditId, auditMisses: await auditMisses(scanner.auditId),
+        auditId: scanner.auditId, auditMisses: auditMissList,
         scannerMode: scanner.mode, scannerLocation: scanner.location,
         ...admin,
       });
