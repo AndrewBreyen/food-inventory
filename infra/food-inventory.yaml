@@ -333,13 +333,16 @@ Resources:
         AllowHeaders:
           - authorization
           - content-type
+        # Function URL CORS answers OPTIONS preflight requests itself, so the
+        # list holds only the real methods.
         AllowMethods:
           - GET
           - POST
-          - OPTIONS
         AllowOrigins:
           - '*'
         MaxAge: 3600
+  # A public Function URL needs both permissions: one for the URL call and one
+  # for the function invoke behind it.
   InventoryFunctionUrlPermission:
     Type: AWS::Lambda::Permission
     DependsOn: InventoryFunctionUrl
@@ -347,6 +350,12 @@ Resources:
       Action: lambda:InvokeFunctionUrl
       FunctionName: !Ref InventoryApiFunction
       FunctionUrlAuthType: NONE
+      Principal: '*'
+  InventoryFunctionInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref InventoryApiFunction
       Principal: '*'
 Outputs:
   ProductsTableName:

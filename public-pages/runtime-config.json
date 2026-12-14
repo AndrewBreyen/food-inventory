@@ -1,5 +1,5 @@
 {
-  "apiBaseUrl": "https://set-this-to-the-stack-apiurl-output.lambda-url.us-east-1.on.aws",
+  "apiBaseUrl": "https://h2m6ou4sxcxidecvguqgsn6ysu0tbysb.lambda-url.us-east-1.on.aws",
   "userPoolId": "us-east-1_b3ywbIS7E",
   "userPoolClientId": "30orj0saoq7m1qfmi9jriungi1",
   "authDomain": "andrewbreyen-food-inventory.auth.us-east-1.amazoncognito.com",
