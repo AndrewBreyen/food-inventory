@@ -61,7 +61,9 @@ This model suits a small household and key-based lookups. If expiration tracking
 
 The stack creates only the API and its data. The app is hosted on GitHub Pages, so the stack creates no web bucket and no CloudFront distribution. The live `pantry-food-inventory-service` stack reuses its existing Cognito user pool.
 
-The CloudFormation execution role `PantryFoodInventoryCloudFormationExecution` and artifact bucket already exist. Use `infra/cloudformation-execution-policy.json` as the desired permission reference and merge changes into the existing role policy rather than replacing one policy with the entire file. The scoped permissions for the managed Lambda policies and bucket logging are in `infra/cloudformation-security-hardening-policy.json`; the live role has this document attached as the `PantryFoodInventorySecurityHardening` managed policy because IAM's inline-policy size limit was reached. The Function URL needs `lambda:CreateFunctionUrlConfig`, `lambda:UpdateFunctionUrlConfig`, `lambda:DeleteFunctionUrlConfig`, and `lambda:GetFunctionUrlConfig` on the inventory function. Keep the API Gateway statements in the policy for the first deploy: CloudFormation deletes the old HTTP API with them. Remove those statements after that deploy.
+The CloudFormation execution role `PantryFoodInventoryCloudFormationExecution` and artifact bucket already exist. Use `infra/cloudformation-execution-policy.json` as the desired permission reference and merge changes into the existing role policy rather than replacing one policy with the entire file. The scoped permissions for the managed Lambda policies and bucket logging are in `infra/cloudformation-security-hardening-policy.json`; the live role has this document attached as the `PantryFoodInventorySecurityHardening` managed policy because IAM's inline-policy size limit was reached. The Function URL needs `lambda:CreateFunctionUrlConfig`, `lambda:UpdateFunctionUrlConfig`, `lambda:DeleteFunctionUrlConfig`, and `lambda:GetFunctionUrlConfig` on the inventory function. Keep the API Gateway statements in the policy for the first deploy: CloudFormation deletes the old HTTP API with them. Remove those statements after that deploy, because the stack no longer creates an API Gateway resource.
+
+A public Function URL also needs `lambda:InvokeFunction` on the same function. The template creates both permissions. Do not remove either one, or the URL returns 403. The CORS method list cannot contain `OPTIONS`; the URL service answers preflight requests itself.
 
 After updating the execution role permissions, build the Lambda bundle and deploy from a shell with AWS credentials that can upload to the artifact bucket and pass the execution role:
 
@@ -86,7 +88,7 @@ sam deploy \
 
 Set `SCANNER_TOKEN_SHA256` from a secure local environment variable when scanner access is enabled; do not store the digest in this file or in source control.
 
-SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained user pool; SAM creates a fresh Function URL, Lambda, Cognito app client, and the four DynamoDB tables. The stack's `ApiUrl` output is the Function URL. Put it in `apiBaseUrl` in `public-pages/runtime-config.json`, `public-aws/runtime-config.json`, and `public-ios/runtime-config.json`, without a trailing slash, then rebuild Pages.
+SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained user pool; SAM creates a fresh Function URL, Lambda, Cognito app client, and the four DynamoDB tables. The stack's `ApiUrl` output is the Function URL. Put it in `apiBaseUrl` in `public-pages/runtime-config.json`, `public-aws/runtime-config.json`, and `public-ios/runtime-config.json`, without a trailing slash, then rebuild Pages. Update the Home Assistant REST command to the same base also; see [Scanner path](#scanner-path).
 
 The Lambda package contains only the API and serves no site files. The function verifies the Cognito ID token for inventory requests, and Home Assistant uses its own credential.
 
@@ -133,6 +135,25 @@ The hosted API also accepts scans from Home Assistant at
 token encoded as lowercase hex. Store the token itself in Home Assistant's
 secrets and send it as an HTTPS Authorization bearer token. If the digest
 parameter is empty, the scanner endpoint rejects all requests.
+
+Use the stack's `ApiUrl` output as the base for the Home Assistant REST
+command. A new deploy makes a new URL, so update this line when the URL
+changes and restart Home Assistant:
+
+```yaml
+rest_command:
+  food_inventory_submit_scan:
+    url: "https://YOUR-FUNCTION-URL.lambda-url.us-east-1.on.aws/api/integrations/home-assistant/scans"
+    method: POST
+    headers:
+      authorization: !secret food_inventory_scanner_token
+      content-type: application/json
+    payload: '{"barcode":"{{ barcode }}","eventId":"{{ event_id }}"}'
+    content_type: application/json
+```
+
+Keep the token and its authorization header as they are. The automation
+does not change, because the API returns the same JSON.
 
 Trigger on `eyoyo_barcode_scanned` and forward the barcode as text with the
 Home Assistant event context ID, for example

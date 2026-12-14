@@ -7,7 +7,7 @@ Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: GitHub Pages app -> HTTP API/JWT -> Lambda -> DynamoDB Products/Events/Scans/Settings tables; Cognito SRP login
+    arch: GitHub Pages app -> Function URL/JWT -> Lambda -> DynamoDB Products/Events/Scans/Settings tables; Cognito SRP login
     must:
       - Keep browser AWS credentials out of the app; call only the JWT-protected API
       - Keep HOME#primary partition key stable unless all stored inventory is migrated
@@ -292,7 +292,7 @@ Resources:
     Type: AWS::Serverless::Function
     Metadata:
       com.aws.cloudformation.Context:
-        why: Implements the same /api contract as the local JSON server; SAM maps authenticated HTTP API events to the bundled Node 22 handler
+        why: Implements the same /api contract as the local JSON server; the Function URL sends events to the bundled Node 22 handler
         must:
           - Protect browser API routes with Cognito JWT authorization
           - Accept the Home Assistant credential only on the scanner submission route
