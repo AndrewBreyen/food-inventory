@@ -57,8 +57,8 @@ Resources:
         - AttributeName: sk
           KeyType: RANGE
       ProvisionedThroughput:
-        ReadCapacityUnits: 5
-        WriteCapacityUnits: 5
+        ReadCapacityUnits: 2
+        WriteCapacityUnits: 2
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: false
       DeletionProtectionEnabled: true
@@ -83,8 +83,8 @@ Resources:
         - AttributeName: sk
           KeyType: RANGE
       ProvisionedThroughput:
-        ReadCapacityUnits: 5
-        WriteCapacityUnits: 5
+        ReadCapacityUnits: 2
+        WriteCapacityUnits: 2
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: false
       DeletionProtectionEnabled: true
@@ -109,8 +109,8 @@ Resources:
         - AttributeName: sk
           KeyType: RANGE
       ProvisionedThroughput:
-        ReadCapacityUnits: 5
-        WriteCapacityUnits: 5
+        ReadCapacityUnits: 2
+        WriteCapacityUnits: 2
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: false
       DeletionProtectionEnabled: true
@@ -138,8 +138,8 @@ Resources:
         - AttributeName: sk
           KeyType: RANGE
       ProvisionedThroughput:
-        ReadCapacityUnits: 5
-        WriteCapacityUnits: 5
+        ReadCapacityUnits: 2
+        WriteCapacityUnits: 2
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: false
       DeletionProtectionEnabled: true

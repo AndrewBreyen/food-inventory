@@ -27,7 +27,7 @@ Run `./launch.sh --help` for the options. See [docs/development.md](docs/develop
 
 - Stay inside the AWS free tier. The account is past the 12-month window, so use only services with always-free allowances. Do not add API Gateway: its free tier ends after 12 months.
 - Keep the Cognito token check in the Lambda. The Function URL has no authorizer.
-- Keep the four tables at 5 read and 5 write units each.
+- Keep the four tables at 2 read and 2 write units each. The four tables use 8 of the free-tier 25 units.
 - Run `npm run lint` and `./test.sh` before you commit.
 - Do not commit secrets, AWS credentials, or `data/`.
 
