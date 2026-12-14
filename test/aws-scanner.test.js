@@ -30,16 +30,14 @@ const milk = () => ({
   quantity: 2, stockByLocation: { Fridge: 2 }, createdAt: '2026-01-01T00:00:00.000Z', revision: 'rev-1',
 });
 
-test('the authorizer allows only the scanner route with the right token', async () => {
-  const allowed = await handler({ type: 'REQUEST', routeKey: `POST ${scannerPath}`, headers: { authorization: `Bearer ${token}` } });
-  assert.deepEqual(allowed, { isAuthorized: true });
-
-  const otherRoute = await handler({ type: 'REQUEST', routeKey: 'GET /api/state', headers: { authorization: `Bearer ${token}` } });
-  assert.deepEqual(otherRoute, { isAuthorized: false });
-
+test('the scanner route refuses a wrong or missing token', async () => {
   const wrongToken = await scan({ barcode: '0001', eventId }, `Bearer ${'b'.repeat(64)}`);
   assert.equal(wrongToken.statusCode, 401);
   assert.deepEqual(JSON.parse(wrongToken.body), { error: 'Unauthorized.' });
+
+  const missing = await handler({ rawPath: scannerPath, body: JSON.stringify({ barcode: '0001', eventId }), requestContext: { http: { method: 'POST' } } });
+  assert.equal(missing.statusCode, 401);
+  assert.deepEqual(JSON.parse(missing.body), { error: 'Unauthorized.' });
 });
 
 test('a scanner mode label changes the mode and keeps the destination', async t => {

@@ -13,6 +13,9 @@ export function CameraDialog({ onClose, onScan, location, audit, expiration, err
     await track.applyConstraints({ advanced: [{ zoom: 2 }] }).catch(() => {});
   }
   useEffect(() => {
+    // Keep the video element for this effect and its cleanup, so a changed
+    // ref cannot stop the wrong stream.
+    const element = video.current;
     let stream;
     let controls;
     let active = true;
@@ -29,11 +32,11 @@ export function CameraDialog({ onClose, onScan, location, audit, expiration, err
     }
     async function startZXing() {
       const { BrowserMultiFormatReader } = await import('@zxing/browser');
-      if (!active || !video.current) return;
+      if (!active || !element) return;
       const reader = new BrowserMultiFormatReader();
       controls = await reader.decodeFromConstraints(
         { video: { facingMode: { ideal: 'environment' } }, audio: false },
-        video.current,
+        element,
         result => {
           if (result) acceptCode(result.getText());
           else if (++missedFrames >= 3) previousCode = undefined;
@@ -43,7 +46,7 @@ export function CameraDialog({ onClose, onScan, location, audit, expiration, err
         controls.stop();
         return;
       }
-      await preferIOSMacroZoom(video.current.srcObject?.getVideoTracks?.()[0]);
+      await preferIOSMacroZoom(element.srcObject?.getVideoTracks?.()[0]);
       setMessage(continuous ? 'Move the barcode out of view between items.' : 'Point the camera at a barcode');
     }
     function cameraErrorMessage(cameraError) {
@@ -61,17 +64,17 @@ export function CameraDialog({ onClose, onScan, location, audit, expiration, err
         }
         const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'qr_code'] });
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
-        if (!active || !video.current) return stream.getTracks().forEach(track => track.stop());
-        video.current.srcObject = stream;
+        if (!active || !element) return stream.getTracks().forEach(track => track.stop());
+        element.srcObject = stream;
         await preferIOSMacroZoom(stream.getVideoTracks()[0]);
-        await video.current.play();
+        await element.play();
         if (!active) return;
         setMessage(continuous ? 'Move the barcode out of view between items.' : 'Point the camera at a barcode');
         async function detect() {
           if (!active) return;
           try {
-            if (video.current.readyState >= 2) {
-              const codes = await detector.detect(video.current);
+            if (element.readyState >= 2) {
+              const codes = await detector.detect(element);
               if (!active) return;
               const code = codes[0]?.rawValue;
               if (code) {
@@ -93,7 +96,7 @@ export function CameraDialog({ onClose, onScan, location, audit, expiration, err
       window.clearTimeout(timer);
       controls?.stop();
       stream?.getTracks().forEach(track => track.stop());
-      if (video.current) video.current.srcObject = null;
+      if (element) element.srcObject = null;
     };
   }, [continuous, onScan]);
   return <div className="scrim" onMouseDown={e => e.target === e.currentTarget && onClose()}>

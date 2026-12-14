@@ -16,12 +16,12 @@ For iPhone camera access over the local network, run `npm run setup:dev-https` o
 - Barcode camera support in browsers that provide `BarcodeDetector`, plus a manual field that works with keyboard-wedge USB/Bluetooth scanners.
 - Open Food Facts lookup that automatically adds matched products after a new barcode is scanned.
 - Local Node API and JSON persistence for development.
-- AWS SAM template for Cognito sign-in, API Gateway HTTP API, Lambda, and DynamoDB.
+- AWS SAM template for Cognito sign-in, a Lambda Function URL, Lambda, and DynamoDB.
 - The GitHub Pages build reads its Cognito settings from `public-pages/runtime-config.json`; local development doesn't require AWS credentials.
 
 ## Product and cloud architecture
 
-The browser talks to one `/api` contract. Local development sends it to the local JSON server. The GitHub Pages app sends it to the authenticated API Gateway route and Lambda. Cognito provides household sign-in; browsers receive user tokens and never AWS credentials. A public app client uses Cognito's SRP flow, and self-registration is disabled so the household owner adds family accounts.
+The browser talks to one `/api` contract. Local development sends it to the local JSON server. The GitHub Pages app sends it to a Lambda Function URL, and the function checks the Cognito ID token before it answers. Cognito provides household sign-in; browsers receive user tokens and never AWS credentials. A public app client uses Cognito's SRP flow, and self-registration is disabled so the household owner adds family accounts.
 
 The stack uses four DynamoDB tables, each keyed by the household partition (`HOME#primary`) and a sort key: `Products` stores food records, `Events` stores stock history, `Scans` stores pending scans, audit results, expiration requests, and scanner replay receipts, and `Settings` stores scanner and inventory-reset settings. Stock changes and event writes remain atomic across tables. Each table uses 5 provisioned read and 5 provisioned write units, which fits inside the AWS free tier's 25 units, plus deletion protection and a retain policy. Point-in-time recovery is off because it is not part of the free tier.
 
@@ -57,11 +57,11 @@ This model suits a small household and key-based lookups. If expiration tracking
 
 ## Deploy with AWS SAM
 
-`infra/food-inventory.yaml` is an AWS SAM template. SAM defines the Lambda function, authenticated HTTP API routes, and their connection; CloudFormation still creates and manages the stack and the remaining AWS resources. The function source is bundled locally, then SAM uploads the built package to the existing artifact bucket under the `inventory-api/` prefix.
+`infra/food-inventory.yaml` is an AWS SAM template. SAM defines the Lambda function and its Function URL; the function checks the Cognito token on each request. CloudFormation still creates and manages the stack and the remaining AWS resources. The URL has no authorizer and no endpoint charge, so API Gateway is not used. The function source is bundled locally, then SAM uploads the built package to the existing artifact bucket under the `inventory-api/` prefix.
 
 The stack creates only the API and its data. The app is hosted on GitHub Pages, so the stack creates no web bucket and no CloudFront distribution. The live `pantry-food-inventory-service` stack reuses its existing Cognito user pool.
 
-The CloudFormation execution role `PantryFoodInventoryCloudFormationExecution` and artifact bucket already exist. Use `infra/cloudformation-execution-policy.json` as the desired permission reference and merge changes into the existing API Gateway policies rather than replacing one policy with the entire file. The scoped permissions for the managed Lambda policies and bucket logging are in `infra/cloudformation-security-hardening-policy.json`; the live role has this document attached as the `PantryFoodInventorySecurityHardening` managed policy because IAM's inline-policy size limit was reached. API Gateway V2 `TagResource` requires `apigateway:PATCH`, `apigateway:POST`, and `apigateway:PUT` on the URL-encoded API ARN under `/tags/`. For the generated stage, this account also required the literal `apigateway:TagResource` action on `/apis/*/stages*`, conditioned on `App=pantry-food-inventory`.
+The CloudFormation execution role `PantryFoodInventoryCloudFormationExecution` and artifact bucket already exist. Use `infra/cloudformation-execution-policy.json` as the desired permission reference and merge changes into the existing role policy rather than replacing one policy with the entire file. The scoped permissions for the managed Lambda policies and bucket logging are in `infra/cloudformation-security-hardening-policy.json`; the live role has this document attached as the `PantryFoodInventorySecurityHardening` managed policy because IAM's inline-policy size limit was reached. The Function URL needs `lambda:CreateFunctionUrlConfig`, `lambda:UpdateFunctionUrlConfig`, `lambda:DeleteFunctionUrlConfig`, and `lambda:GetFunctionUrlConfig` on the inventory function. Keep the API Gateway statements in the policy for the first deploy: CloudFormation deletes the old HTTP API with them. Remove those statements after that deploy.
 
 After updating the execution role permissions, build the Lambda bundle and deploy from a shell with AWS credentials that can upload to the artifact bucket and pass the execution role:
 
@@ -86,9 +86,9 @@ sam deploy \
 
 Set `SCANNER_TOKEN_SHA256` from a secure local environment variable when scanner access is enabled; do not store the digest in this file or in source control.
 
-SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained user pool; SAM creates a fresh API, Lambda, Cognito app client, and the four DynamoDB tables.
+SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained user pool; SAM creates a fresh Function URL, Lambda, Cognito app client, and the four DynamoDB tables. The stack's `ApiUrl` output is the Function URL. Put it in `apiBaseUrl` in `public-pages/runtime-config.json`, `public-aws/runtime-config.json`, and `public-ios/runtime-config.json`, without a trailing slash, then rebuild Pages.
 
-The Lambda package contains only the API and serves no site files. Inventory requests require Cognito sign-in, and Home Assistant uses its own credential.
+The Lambda package contains only the API and serves no site files. The function verifies the Cognito ID token for inventory requests, and Home Assistant uses its own credential.
 
 Create the first user in the Cognito console; self-registration is disabled. Open the app at the GitHub Pages URL.
 
@@ -115,7 +115,7 @@ IOS_DEVICE_ID=YOUR_DEVICE_ID
 
 Find the device ID with `xcrun devicectl list devices`, then run `./ios-build-install.sh` to build, sign, and install the app. You can pass the device name or ID as an argument to override the local setting. To rebuild after web changes, run `npm run ios:sync`; open the native project with `npm run ios:open`.
 
-AWS usage can incur charges. DynamoDB uses 5 read and 5 write capacity units per table, so the four tables use 20 of the free-tier 25 units. API Gateway, Lambda, Cognito, logs, and data transfer also have account-specific pricing and free-tier rules. Check current pricing and billing alerts before deploying; free-tier eligibility and remaining credits could not be verified from the connected role.
+The stack uses only services that stay inside their always-free allowances for a household, because the account is past the 12-month introductory free tier. DynamoDB uses 5 read and 5 write capacity units per table, so the four tables use 20 of the free-tier 25 units, and storage stays under 25 GB. Retained tables from older stacks count toward the same 25 units, so delete tables you no longer use. Lambda gives 1 million requests and 400,000 GB-seconds each month. The Function URL adds no charge. Cognito has a free tier of 10,000 monthly active users. CloudWatch Logs keeps 7 days, under the 5 GB free tier. API Gateway is not used: its free tier for HTTP APIs ends after 12 months. Data transfer stays under the 100 GB monthly allowance. Check current pricing and billing alerts before deploying; free-tier eligibility could not be verified from the connected role.
 
 ## Scanner path
 

@@ -5,7 +5,8 @@ let apiBaseUrl = '';
 
 export function configureApi({ authenticated, baseUrl = '' }) {
   cloudAuth = authenticated;
-  apiBaseUrl = baseUrl;
+  // A Function URL ends with a slash; keep one form so paths never double up.
+  apiBaseUrl = baseUrl.replace(/\/+$/, '');
 }
 
 export async function api(path, options = {}) {

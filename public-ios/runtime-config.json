@@ -1,5 +1,5 @@
 {
-  "apiBaseUrl": "https://4uv3yu7aih.execute-api.us-east-1.amazonaws.com",
+  "apiBaseUrl": "https://h2m6ou4sxcxidecvguqgsn6ysu0tbysb.lambda-url.us-east-1.on.aws",
   "userPoolId": "us-east-1_b3ywbIS7E",
   "userPoolClientId": "227qbf24umrkijki2nlu57r8kq"
 }
