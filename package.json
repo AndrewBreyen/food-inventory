@@ -21,7 +21,7 @@
     "check:dynamo": "node scripts/dynamo-driver-check.mjs",
     "migrate:dynamo": "node scripts/migrate-dynamodb-tables.mjs",
     "restore:dynamo": "node scripts/restore-dynamodb-table.mjs",
-    "package:lambda": "rm -rf .build/lambda && mkdir -p .build/lambda && esbuild server/aws-handler.mjs --bundle --platform=node --target=node22 --format=cjs --outfile=.build/lambda/index.js && cp server/lambda-package.json .build/lambda/package.json && cd .build/lambda && rm -f ../../inventory-api.zip && zip -q -r ../../inventory-api.zip ."
+    "package:lambda": "rm -rf .build/lambda && mkdir -p .build/lambda && esbuild server/lambda-entry.mjs --bundle --platform=node --target=node22 --format=cjs --outfile=.build/lambda/index.js && cp server/lambda-package.json .build/lambda/package.json && cd .build/lambda && rm -f ../../inventory-api.zip && zip -q -r ../../inventory-api.zip ."
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "3.1161.0",
@@ -30,6 +30,7 @@
     "@capacitor/ios": "^8.6.2",
     "@zxing/browser": "^0.1.5",
     "aws-amplify": "6.22.2",
+    "aws-jwt-verify": "5.2.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

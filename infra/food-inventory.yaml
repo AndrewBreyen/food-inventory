@@ -2,7 +2,7 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >-
   Shared household food inventory stack with Cognito sign-in,
-  an authenticated HTTP API, Lambda, and DynamoDB.
+  a Lambda Function URL, Lambda, and DynamoDB.
 Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
@@ -315,86 +315,39 @@ Resources:
           SCANS_TABLE_NAME: !Ref ScansTable
           SETTINGS_TABLE_NAME: !Ref SettingsTable
           SCANNER_TOKEN_SHA256: !Ref ScannerTokenSha256
+          COGNITO_USER_POOL_ID: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]
+          COGNITO_CLIENT_ID: !Ref HouseholdWebClient
+          COGNITO_PAGES_CLIENT_ID: !If [HasGitHubPagesClient, !Ref GitHubPagesUserPoolClientId, '']
       Description: Household inventory API used by the React pantry app
       Tags:
         App: pantry-food-inventory
-      Events:
-        StateRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /api/state
-            Method: GET
-        ProductRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /api/products
-            Method: POST
-        ProductLookupRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /api/products/lookup/{barcode}
-            Method: GET
-        ScanRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /api/scans
-            Method: POST
-        HomeAssistantScanRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /api/integrations/home-assistant/scans
-            Method: POST
-            Auth:
-              Authorizer: HomeAssistantAuthorizer
-        StockRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref InventoryHttpApi
-            Path: /api/stock
-            Method: POST
-  InventoryHttpApi:
-    Type: AWS::Serverless::HttpApi
+  # A Function URL has no authorizer and no request charge. The function checks
+  # the Cognito ID token itself, so API Gateway is not needed.
+  InventoryFunctionUrl:
+    Type: AWS::Lambda::Url
     Properties:
-      Name: !Sub ${AWS::StackName}-inventory
-      StageName: $default
-      CorsConfiguration:
-        AllowOrigins:
-          - '*'
-        AllowMethods:
-          - GET
-          - POST
+      TargetFunctionArn: !GetAtt InventoryApiFunction.Arn
+      AuthType: NONE
+      Cors:
+        AllowCredentials: false
         AllowHeaders:
           - authorization
           - content-type
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowOrigins:
+          - '*'
         MaxAge: 3600
-      Auth:
-        Authorizers:
-          HomeAssistantAuthorizer:
-            FunctionArn: !GetAtt InventoryApiFunction.Arn
-            AuthorizerPayloadFormatVersion: '2.0'
-            EnableSimpleResponses: true
-            EnableFunctionDefaultPermissions: true
-            Identity:
-              Headers:
-                - Authorization
-              ReauthorizeEvery: 0
-          HouseholdJwtAuthorizer:
-            IdentitySource: $request.header.Authorization
-            JwtConfiguration:
-              Audience:
-                - !Ref HouseholdWebClient
-                - !If [HasGitHubPagesClient, !Ref GitHubPagesUserPoolClientId, !Ref AWS::NoValue]
-              Issuer: !Sub
-                - https://cognito-idp.${AWS::Region}.${AWS::URLSuffix}/${UserPoolId}
-                - UserPoolId: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]
-        DefaultAuthorizer: HouseholdJwtAuthorizer
-      Tags:
-        App: pantry-food-inventory
+  InventoryFunctionUrlPermission:
+    Type: AWS::Lambda::Permission
+    DependsOn: InventoryFunctionUrl
+    Properties:
+      Action: lambda:InvokeFunctionUrl
+      FunctionName: !Ref InventoryApiFunction
+      FunctionUrlAuthType: NONE
+      Principal: '*'
 Outputs:
   ProductsTableName:
     Description: DynamoDB table containing product records.
@@ -409,8 +362,8 @@ Outputs:
     Description: DynamoDB table containing scanner and reset settings.
     Value: !Ref SettingsTable
   ApiUrl:
-    Description: Authenticated HTTP API base URL.
-    Value: !Sub https://${InventoryHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}
+    Description: Function URL for the inventory API. Use it as apiBaseUrl.
+    Value: !GetAtt InventoryFunctionUrl.FunctionUrl
   UserPoolId:
     Description: Cognito user pool ID for creating household accounts.
     Value: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]

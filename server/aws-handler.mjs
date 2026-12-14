@@ -5,9 +5,6 @@ import { stateRoute } from './routes/state.mjs';
 import { authorizedScanner, json, reset, scannerPath, storeWriter } from './routes/shared.mjs';
 
 export const handler = async event => {
-  if (event.type === 'REQUEST') {
-    return { isAuthorized: event.routeKey === `POST ${scannerPath}` && authorizedScanner(event) };
-  }
   try {
     const method = event.requestContext?.http?.method || 'GET';
     const path = event.rawPath || '';

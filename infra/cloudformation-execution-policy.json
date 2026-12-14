@@ -189,6 +189,22 @@
       }
     },
     {
+      "Sid": "ManageTaggedPantryFunctionUrl",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateFunctionUrlConfig",
+        "lambda:UpdateFunctionUrlConfig",
+        "lambda:DeleteFunctionUrlConfig",
+        "lambda:GetFunctionUrlConfig"
+      ],
+      "Resource": "arn:aws:lambda:us-east-1:475693412214:function:pantry-food-inventory-InventoryApiFunction-*",
+      "Condition": {
+        "StringEquals": {
+          "aws:ResourceTag/App": "pantry-food-inventory"
+        }
+      }
+    },
+    {
       "Sid": "ReadLambdaArtifact",
       "Effect": "Allow",
       "Action": [
