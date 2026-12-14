@@ -1,0 +1,18 @@
+# Local development
+
+Use Node.js 22.12 or newer (`.nvmrc` points to 22).
+
+```sh
+npm install
+./launch.sh
+```
+
+Open the Vite address printed in the terminal. This default mode uses a local API and saves data to `data/inventory.json`; that file is intentionally ignored by Git. Run `./launch.sh aws` to use the shared AWS inventory instead. `./launch.sh --help` shows the options.
+
+## Run against the live AWS API
+
+To run the local UI against the live AWS API and inventory, run `npm run dev:aws` instead. It uses the Cognito and API settings in `public-aws/runtime-config.json` and signs in with the household account. Changes made in this mode update the shared live inventory. The config contains public client settings, not AWS credentials.
+
+## iPhone camera access over the local network
+
+For iPhone camera access over the local network, run `npm run setup:dev-https` once, then `npm run dev:aws`. The setup uses `mkcert` to create an HTTPS certificate for the Mac's current Wi-Fi address; certificates and private keys stay in the ignored `.local-certs/` directory. If this is a new device, install and fully trust the mkcert root certificate from `mkcert -CAROOT` on the iPhone. Re-run setup if the Mac's Wi-Fi address changes.

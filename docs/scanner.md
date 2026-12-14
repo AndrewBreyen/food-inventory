@@ -1,0 +1,102 @@
+# Scanner path
+
+Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint accepts a barcode and an Add, Remove, Audit, or Expiration action. Hosted requests require Cognito authorization.
+
+## Modes
+
+For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets**. In the hosted app, this sets the same destination for the Eyoyo, barcode field, and camera. Wait for the Eyoyo status to show the new destination before scanning. **Remove** remembers the last destination, and **Add** resumes it. Choose a destination before your first add. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
+
+In **Audit** mode, a scan checks for a product record by barcode, even if its stock is zero. **Recent audit scans** updates automatically and shows the latest 20 results from the past day, including Eyoyo scans. Missing barcodes also appear under **Missing from inventory**, with a scan count and the time of the last miss. **Stop audit** clears both lists and returns the scanner to Add at the last selected destination. Switching modes with the other controls keeps the current audit results. The scan API returns `audit_matched` or `audit_unmatched`.
+
+In **Add** mode, scanning a barcode records the stock addition and opens its expiration-date prompt in the app. In **Expiration** mode, scans open the same prompt without adding stock. **Save date** sets one editable expiration date per product barcode, displayed in the inventory list. Type six digits and the date field inserts the slashes for `MM/DD/YY`. For example, `022928` becomes `02/29/28`. **Skip** advances to the next scan. If a barcode is unknown, choose **Add product** to save its details and expiration date together. The product form uses the scanned storage destination when available.
+
+## Home Assistant
+
+The hosted API also accepts scans from Home Assistant at
+`POST /api/integrations/home-assistant/scans`. Set the stack's
+`ScannerTokenSha256` to the lowercase SHA-256 digest of a 32-byte random
+token encoded as lowercase hex. Store the token itself in Home Assistant's
+secrets and send it as an HTTPS Authorization bearer token. If the digest
+parameter is empty, the scanner endpoint rejects all requests.
+
+Use the stack's `ApiUrl` output as the base for the Home Assistant REST
+command. A new deploy makes a new URL, so update this line when the URL
+changes and restart Home Assistant:
+
+```yaml
+rest_command:
+  food_inventory_submit_scan:
+    url: "https://YOUR-FUNCTION-URL.lambda-url.us-east-1.on.aws/api/integrations/home-assistant/scans"
+    method: POST
+    headers:
+      authorization: !secret food_inventory_scanner_token
+      content-type: application/json
+    payload: '{"barcode":"{{ barcode }}","eventId":"{{ event_id }}"}'
+    content_type: application/json
+```
+
+Keep the token and its authorization header as they are. The automation
+does not change, because the API returns the same JSON.
+
+Trigger on `eyoyo_barcode_scanned` and forward the barcode as text with the
+Home Assistant event context ID, for example
+`{"barcode":"000100","eventId":"01M8G1EF6TPQT2351TT9YEWDA1"}`. Submit each
+event with its own context ID. Retries using the same ID within seven days
+do not change stock or audit counts twice. Unknown barcodes scanned in Add mode appear in the pending setup list.
+The hosted scanner looks up the barcode in [Open Food Facts](https://world.openfoodfacts.org/) after recording the scan. An exact match creates the product and applies the accumulated scans in one transaction. The inventory keeps the barcode exactly as scanned, including any leading zeros. Scans without a match or received during an outage remain available for manual entry.
+
+### Announce an unknown barcode
+
+To announce a barcode that Open Food Facts does not recognize, keep `response_variable: scan_result` on the REST command in the Eyoyo forwarding automation and add this action after it:
+
+```yaml
+- if:
+    - condition: template
+      value_template: >-
+        {{ scan_result.status == 200 and scan_result.content is mapping
+           and scan_result.content.get('status') == 'needs_product'
+           and scan_result.content.get('lookupStatus') == 'not_found' }}
+  then:
+    - event: food_inventory_unknown_product
+      event_data:
+        barcode: "{{ scan_result.content.get('barcode') }}"
+```
+
+This event fires only when the lookup completed and returned no product. It does not announce when Open Food Facts is unavailable or the lookup is deferred. Duplicate your existing kitchen announcement automation, trigger it on `food_inventory_unknown_product`, and use a message such as **Unknown barcode, please add product details**. The barcode is available in the event data as `barcode`.
+
+## Eyoyo mode labels
+
+Choose a destination from **Quick scan** or scan a destination code before your first add batch. These commands can be encoded as QR codes or Code 128 labels. The last destination survives Remove and Audit mode and restarts of the scanner and Home Assistant. Forward the scanner events in order by using queued mode in the Home Assistant automation.
+
+| Scanner command | What the next product scans do |
+| --- | --- |
+| `PANTRY-MODE-FRIDGE` | Add to Fridge |
+| `PANTRY-MODE-FREEZER` | Add to Freezer |
+| `PANTRY-MODE-CABINETS` | Add to Cabinets |
+| `PANTRY-MODE-ADD` | Resume adding to the last selected destination |
+| `PANTRY-MODE-REMOVE` | Remove one unit |
+| `PANTRY-MODE-AUDIT` | Check whether each barcode is in the inventory |
+| `PANTRY-MODE-EXPIRATION` | Queue each scanned product for its expiration date picker |
+
+Remove mode also cancels one unit from a matching pending barcode and clears the entry when the last unit is removed. To remove from a specific location, use the corresponding row in the inventory.
+When an Eyoyo scan adds or removes a known product, the open app shows a popup with the product, quantity, and location. The popup dismisses automatically after five seconds.
+
+## Test scan announcement
+
+`PANTRY-TEST-SCAN` checks the scanner connection in any mode. The API returns `{"status":"test_scan","message":"Scan successful"}` without touching inventory, the setup queue, or the audit report. An Eyoyo test scan uses the same Home Assistant forwarding automation as a product scan.
+
+Duplicate an existing kitchen announcement automation. Set its trigger to the `food_inventory_test_scan_successful` event and its spoken message to **Scan successful**. Keep the existing speaker and speech action that work in your kitchen.
+
+In the Eyoyo forwarding automation, use `response_variable: scan_result` on the existing REST command. Append this action to send the event after the API acknowledges a new test scan:
+
+```yaml
+- if:
+    - condition: template
+      value_template: >-
+        {{ scan_result.status == 200 and scan_result.content is mapping
+           and scan_result.content.get('status') == 'test_scan' }}
+  then:
+    - event: food_inventory_test_scan_successful
+```
+
+See the [Home Assistant RESTful Command documentation](https://www.home-assistant.io/integrations/rest_command/#using-rest-command-response-in-automations) for the response fields.
