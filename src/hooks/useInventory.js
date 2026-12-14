@@ -9,7 +9,15 @@ const cacheKey = () => `food-inventory:inventory:${cloudAuth ? 'cloud' : 'local'
 function readCachedData() {
   try {
     const cached = JSON.parse(window.localStorage.getItem(cacheKey()));
-    return Array.isArray(cached?.products) ? cached : null;
+    if (!Array.isArray(cached?.products)) return null;
+    return {
+      data: {
+        products: cached.products,
+        events: cached.events || [],
+        pendingScans: cached.pendingScans || [],
+      },
+      savedAt: cached.savedAt || '',
+    };
   } catch {
     return null;
   }
@@ -19,6 +27,7 @@ function cacheInventory(data) {
   try {
     window.localStorage.setItem(cacheKey(), JSON.stringify({
       products: data.products || [], events: data.events || [], pendingScans: data.pendingScans || [],
+      savedAt: new Date().toISOString(),
     }));
   } catch { /* A full storage area only costs the shortcut, not the load. */ }
 }
@@ -47,13 +56,19 @@ export function takeInventoryPrefetch() {
   return request;
 }
 
+const loadError = error => cloudAuth
+  ? `Could not load inventory. ${error.message}`
+  : 'Could not connect to the inventory server. Start the app server and try again.';
+
 // Loads the inventory, retries a busy server, and follows an inventory reset.
 export function useInventory({ applyAudit, auditIdRef }) {
-  const [cachedData] = useState(readCachedData);
+  const [cached] = useState(readCachedData);
   const [prefetchedRequest] = useState(takeInventoryPrefetch);
-  const [data, setData] = useState(() => cachedData || { products: [], events: [], pendingScans: [] });
-  const [inventoryReady, setInventoryReady] = useState(Boolean(cachedData));
+  const [data, setData] = useState(() => cached?.data || { products: [], events: [], pendingScans: [] });
+  const [inventoryReady, setInventoryReady] = useState(Boolean(cached?.data));
   const [initialLoadError, setInitialLoadError] = useState('');
+  // The time of the saved copy, shown when the server cannot be reached.
+  const [staleAt, setStaleAt] = useState('');
   const stateRequestId = React.useRef(0);
 
   const refresh = React.useCallback(async () => {
@@ -70,6 +85,7 @@ export function useInventory({ applyAudit, auditIdRef }) {
           applyAudit(state, expectedAuditId);
           setInventoryReady(true);
           setInitialLoadError('');
+          setStaleAt('');
         }
         return;
       } catch (error) {
@@ -80,20 +96,24 @@ export function useInventory({ applyAudit, auditIdRef }) {
     }
   }, [applyAudit, auditIdRef, prefetchedRequest]);
 
-  const loadError = error => cloudAuth
-    ? `Could not load inventory. ${error.message}`
-    : 'Could not connect to the inventory server. Start the app server and try again.';
-
   useEffect(() => {
     refresh().catch(async error => {
       setInitialLoadError(loadError(error));
-      // Old cached rows wait behind the retry screen, so they are not shown as current.
-      setInventoryReady(false);
+      // Saved rows stay on screen with a note, so the kitchen is not left empty.
+      if (cached?.savedAt) setStaleAt(cached.savedAt);
+      else setInventoryReady(false);
       if (!cloudAuth) return;
       const admin = await api('/api/state?inventoryAdmin=1').catch(() => null);
       if (admin?.inventoryReset) setData(current => ({ ...current, inventoryReset: current.inventoryReset || admin.inventoryReset }));
     });
-  }, [refresh]);
+  }, [refresh, cached]);
+
+  // While saved rows are on screen, keep asking, so the note clears when the server returns.
+  useEffect(() => {
+    if (!staleAt) return;
+    const timer = window.setInterval(() => refresh().catch(() => {}), 15_000);
+    return () => window.clearInterval(timer);
+  }, [staleAt, refresh]);
 
   useEffect(() => {
     if (!data.inventoryResetInProgress) return;
@@ -111,5 +131,5 @@ export function useInventory({ applyAudit, auditIdRef }) {
     stateRequestId.current += 1;
   }
 
-  return { data, setData, inventoryReady, initialLoadError, retryInitialLoad, refresh, cancel, clearCached: clearCachedInventory };
+  return { data, setData, inventoryReady, initialLoadError, retryInitialLoad, refresh, cancel, clearCached: clearCachedInventory, staleAt };
 }

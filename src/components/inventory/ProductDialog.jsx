@@ -1,12 +1,15 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../../services/api.js';
 import { categories, productLookupPath } from '../../app/constants.js';
 import { scanLocation, scanLocations, totalStock, stockLocations } from '../../locations.js';
 import { formatExpirationEntry, parseExpirationEntry } from '../../expiration.js';
 import { stockSummary } from '../../app/formatters.js';
 import { ExpirationDateField } from './ExpirationDateField.jsx';
+import { isBackdropClick } from '../../app/dialog-click.js';
 
 export function ProductDialog({ onClose, onSave, onSkipExpiration, existingProduct, initialBarcode = '', initialLocation = 'Pantry', initialCategory, pendingCount = 0, pendingDelta, pendingStock, initialDetails, lookUpOnOpen, expirationRequest }) {
+  const dialog = useRef(null);
+  const nameInput = useRef(null);
   const startingQuantity = pendingDelta === undefined ? Math.max(1, pendingCount) : Math.max(0, pendingDelta);
   const assigned = totalStock(pendingStock || {});
   const existingLocationQuantity = existingProduct
@@ -27,6 +30,14 @@ export function ProductDialog({ onClose, onSave, onSkipExpiration, existingProdu
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
   const set = (key, value) => setForm(old => ({ ...old, [key]: value }));
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+  useEffect(() => {
+    if (!expirationRequest) nameInput.current?.focus();
+  }, [expirationRequest]);
   useEffect(() => {
     if (!lookUpOnOpen || !initialBarcode || initialDetails) return;
     const controller = new AbortController();
@@ -80,15 +91,18 @@ export function ProductDialog({ onClose, onSave, onSkipExpiration, existingProdu
     catch (err) { setSaveError(err.message); }
     finally { setSaving(false); }
   }
-  return <div className="scrim" onMouseDown={e => !saving && e.target === e.currentTarget && onClose()}>
-    <form className="dialog" role="dialog" aria-modal="true" aria-labelledby="product-heading" onSubmit={submit}>
+  return <dialog ref={dialog} className="dialog product-dialog" aria-labelledby="product-heading" onCancel={event => {
+    event.preventDefault();
+    if (!saving) onClose();
+  }} onClick={event => isBackdropClick(event) && !saving && onClose()}>
+    <form onSubmit={submit}>
       <div className="dialog-top"><div><span className="eyebrow">YOUR INVENTORY</span><h2 id="product-heading">{existingProduct ? 'Edit food' : 'Add a food'}</h2></div><button type="button" className="close-btn" onClick={onClose} disabled={saving} aria-label="Close">×</button></div>
       <p className="muted">{expirationRequest ? existingProduct ? 'Update food details and its expiration date.' : 'Add the food and its expiration date.' : existingProduct ? 'Update the food details, location, or expiration date.' : 'Save it once, then every scan can update its quantity.'}</p>
       {!existingProduct && <label>Barcode <div className="lookup-row"><input value={form.barcode} readOnly={Boolean(expirationRequest)} onChange={e => set('barcode', e.target.value)} placeholder="Scan or enter a barcode" />{!expirationRequest && <button className="button button-light" type="button" onClick={findProduct}>Look up</button>}</div></label>}
       {lookup && <div className="lookup-note">{lookup}</div>}
       {source && source.code.replace(/^0+/, '') === form.barcode.trim().replace(/^0+/, '') &&
         <div className="lookup-note">Details from <a href={`https://world.openfoodfacts.org/product/${source.code}`} target="_blank" rel="noreferrer">Open Food Facts</a>. Review before saving.</div>}
-      <label>Food name<input required autoFocus={!expirationRequest} value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Rolled oats" /></label>
+      <label>Food name<input ref={nameInput} required value={form.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Rolled oats" /></label>
       <div className="form-grid"><label>Brand<input value={form.brand} onChange={e => set('brand', e.target.value)} placeholder="Optional" /></label><label>Category<select value={form.category} onChange={e => set('category', e.target.value)}>{categories.map(c => <option key={c}>{c}</option>)}</select></label></div>
       {existingProduct && !expirationRequest && <><div className="form-grid"><label>Location<select value={form.location} onChange={e => set('location', e.target.value)}>{[...new Set([form.location, ...scanLocations])].map(location => <option key={location}>{location}</option>)}</select></label><label>Unit<input value={form.unit} onChange={e => set('unit', e.target.value)} placeholder="item, bag, jar…" /></label></div><p className="lookup-note">Changing location moves all {existingLocationQuantity} {existingProduct.unit || 'item'}{existingLocationQuantity === 1 ? '' : 's'} shown in this row.</p></>}
       {!existingProduct && <><div className="form-grid"><label>Starting amount<input type="number" min="0" step="1" value={form.quantity} readOnly={assigned > 0} onChange={e => set('quantity', e.target.value)} /></label><label>Unit<input value={form.unit} onChange={e => set('unit', e.target.value)} placeholder="item, bag, jar…" /></label></div>
@@ -103,6 +117,6 @@ export function ProductDialog({ onClose, onSave, onSkipExpiration, existingProdu
       {saveError && <p className="error-banner" role="alert">{saveError}</p>}
       <div className="dialog-actions"><button type="button" className="button button-light" disabled={saving} onClick={onClose}>Cancel</button>{expirationRequest && <button type="button" className="button button-light" disabled={saving} onClick={() => onSkipExpiration?.(expirationRequest)}>Skip expiration</button>}<button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : existingProduct ? 'Save changes' : expirationRequest ? 'Save food and date' : 'Save food'}</button></div>
     </form>
-  </div>;
+  </dialog>;
 }
 

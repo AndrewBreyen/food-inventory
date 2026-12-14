@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
+import { isBackdropClick } from '../../app/dialog-click.js';
 
 export function CameraDialog({ onClose, onScan, location, audit, expiration, error }) {
+  const dialog = useRef(null);
   const video = useRef(null);
   const [message, setMessage] = useState('Starting camera…');
   const continuous = Boolean(audit);
+
+  useEffect(() => {
+    const element = dialog.current;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
   async function preferIOSMacroZoom(track) {
     const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
       || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -99,13 +108,13 @@ export function CameraDialog({ onClose, onScan, location, audit, expiration, err
       if (element) element.srcObject = null;
     };
   }, [continuous, onScan]);
-  return <div className="scrim" onMouseDown={e => e.target === e.currentTarget && onClose()}>
-    <section className="dialog camera-dialog" role="dialog" aria-modal="true" aria-labelledby="camera-title">
-      <div className="dialog-top"><h2 id="camera-title">{audit ? 'Audit barcodes' : expiration ? 'Scan to set an expiration date' : location ? `Scan to ${location}` : 'Scan a barcode'}</h2><button className="close-btn" onClick={onClose} aria-label="Close camera">×</button></div>
-      <video ref={video} muted playsInline />
-      <p className="camera-message">{message}</p>
-      {error && <p className="camera-error" role="alert">{error}</p>}
-    </section>
-  </div>;
+  return <dialog ref={dialog} className="dialog camera-dialog" aria-labelledby="camera-title" onCancel={event => {
+    event.preventDefault();
+    onClose();
+  }} onClick={event => isBackdropClick(event) && onClose()}>
+    <div className="dialog-top"><h2 id="camera-title">{audit ? 'Audit barcodes' : expiration ? 'Scan to set an expiration date' : location ? `Scan to ${location}` : 'Scan a barcode'}</h2><button type="button" className="close-btn" onClick={onClose} aria-label="Close camera">×</button></div>
+    <video ref={video} muted playsInline />
+    <p className="camera-message">{message}</p>
+    {error && <p className="camera-error" role="alert">{error}</p>}
+  </dialog>;
 }
-

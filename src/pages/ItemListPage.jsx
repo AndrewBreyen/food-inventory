@@ -1,18 +1,64 @@
+import { useEffect, useRef, useState } from 'react';
+import { MoveDialog } from '../components/inventory/MoveDialog.jsx';
+
+// A whole-number field, so a large change takes one edit instead of many taps.
+function QuantityField({ value, unit, name, onCommit }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  function commit() {
+    const next = Math.max(0, Math.floor(Number(draft)));
+    if (!Number.isFinite(next) || next === Number(value)) {
+      setDraft(String(value));
+      return;
+    }
+    onCommit(next);
+  }
+  return <input
+    className="quantity-input" type="number" min="0" max="9999" inputMode="numeric"
+    value={draft} aria-label={`Quantity of ${name} in ${unit || 'items'}`}
+    onChange={event => setDraft(event.target.value)}
+    onBlur={commit}
+    onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }}
+  />;
+}
+
 export function ItemListPage({ data, list, filters, actions, format }) {
   const { rows: filtered, hasFilters } = list;
-  const { query, setQuery, category, setCategory, categories, locationFilter, setLocationFilter, locationOptions, sortOrder, setSortOrder } = filters;
-  const { clearingPendingScans, clearPendingScans, openDialog, changeStock } = actions;
+  const { query, setQuery, category, setCategory, categories, locationFilter, setLocationFilter, locationOptions, sortOrder, setSortOrder, clear } = filters;
+  const { clearingPendingScans, clearPendingScans, openDialog, changeStock, setStock, moveProduct } = actions;
   const { stockSummary, foodEmoji, daysUntilExpiration, expirationDateFormat } = format;
+  const searchInput = useRef(null);
+  const [moving, setMoving] = useState(null);
+  const foodCount = new Set(filtered.map(product => product.id)).size;
+
+  // "/" jumps to the search field, like a browser find box.
+  useEffect(() => {
+    function focusSearch(event) {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const tag = event.target?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || event.target?.isContentEditable) return;
+      event.preventDefault();
+      searchInput.current?.focus();
+    }
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
+
+  async function move(product, location) {
+    await moveProduct(product, location);
+    setMoving(null);
+  }
 
   return <>
 <section className="inventory-section">
-          <div className="section-head"><div><div className="eyebrow">THE SHELVES</div><h2>Your foods <span className="count-pill">{new Set(filtered.map(product => product.id)).size}</span></h2></div><button className="button button-primary" onClick={() => openDialog({ type: 'product', barcode: '' })}><span>＋</span> Add food</button></div>
+          <div className="section-head"><div><div className="eyebrow">THE SHELVES</div><h2>Your foods <span className="count-pill">{foodCount}</span></h2></div><button className="button button-primary" onClick={() => openDialog({ type: 'product', barcode: '' })}><span>＋</span> Add food</button></div>
           <div className="toolbar">
-            <div className="search-wrap"><span>⌕</span><input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search your inventory" /></div>
+            <div className="search-wrap"><span aria-hidden="true">⌕</span><input ref={searchInput} value={query} aria-label="Search your inventory" onChange={e => setQuery(e.target.value)} placeholder="Search your inventory" /></div>
             <label className="filter-wrap"><span>Category</span><select aria-label="Filter by category" value={category} onChange={e => setCategory(e.target.value)}><option>All foods</option>{categories.map(c => <option key={c}>{c}</option>)}</select></label>
             <label className="filter-wrap"><span>Location</span><select aria-label="Filter by location" value={locationFilter} onChange={e => setLocationFilter(e.target.value)}><option value="">All locations</option>{locationOptions.map(location => <option key={location}>{location}</option>)}</select></label>
             <label className="filter-wrap"><span>Sort</span><select aria-label="Sort foods" value={sortOrder} onChange={e => setSortOrder(e.target.value)}><option value="name">Name A–Z</option><option value="updated">Recently updated</option><option value="expiration">Expiration date</option><option value="quantity">Quantity</option></select></label>
           </div>
+          {hasFilters && <div className="filter-chips"><span>{foodCount} food{foodCount === 1 ? '' : 's'} match{query || locationFilter || category !== 'All foods' ? '' : 'es'}</span>{query && <span className="filter-chip">“{query}”</span>}{category !== 'All foods' && <span className="filter-chip">{category}</span>}{locationFilter && <span className="filter-chip">{locationFilter}</span>}<button type="button" className="link-button" onClick={clear}>Clear filters</button></div>}
           {data.pendingScans.length > 0 && <div className="pending-box">
             <div className="pending-box-heading"><div><strong>{data.pendingScans.length} pending scan{data.pendingScans.length > 1 ? 's' : ''}</strong><p>Add details for barcodes that haven’t been matched automatically.</p></div><button type="button" className="button button-light" disabled={clearingPendingScans} onClick={clearPendingScans}>{clearingPendingScans ? 'Clearing…' : 'Clear pending scans'}</button></div>
             <div className="pending-list">{data.pendingScans.map(item => <button key={item.id} onClick={() => openDialog({
@@ -23,7 +69,7 @@ export function ItemListPage({ data, list, filters, actions, format }) {
               <span>{item.count} scan{item.count === 1 ? '' : 's'}{Object.keys(item.stockByLocation || {}).length > 0 && ` · ${stockSummary(item.stockByLocation)}`} · {item.productDetails ? 'Review match' : 'Add details'} →</span>
             </button>)}</div>
           </div>}
-          {filtered.length === 0 ? <div className="empty-state"><div className="empty-illustration">🥣</div><h3>{hasFilters ? 'No foods found' : 'Your inventory is ready'}</h3><p>{hasFilters ? 'Try another search or change the filters.' : 'Add your first food, or scan a barcode to get started.'}</p>{!data.products.length && <button className="button button-primary" onClick={() => openDialog({ type: 'product', barcode: '' })}>＋ Add your first food</button>}</div>
+          {filtered.length === 0 ? <div className="empty-state"><div className="empty-illustration">🥣</div><h3>{hasFilters ? 'No foods found' : 'Your inventory is ready'}</h3><p>{hasFilters ? 'Try another search or change the filters.' : 'Add your first food, or scan a barcode to get started.'}</p>{hasFilters ? <button className="button button-light" onClick={clear}>Clear filters</button> : !data.products.length && <button className="button button-primary" onClick={() => openDialog({ type: 'product', barcode: '' })}>＋ Add your first food</button>}</div>
             : <div className="product-list">
               {filtered.map((product, i) => <article className="product-row" key={JSON.stringify([product.id, product.location])}>
                 <div className="food-cell">
@@ -44,11 +90,11 @@ export function ItemListPage({ data, list, filters, actions, format }) {
                   </div>
                 </div>
                 <div className="product-row-details">
-                  <div className="location-cell"><span className="pin" aria-hidden="true">⌖</span>{product.location}</div>
+                  <div className="location-cell"><span className="pin" aria-hidden="true">⌖</span>{product.location}<button type="button" className="link-button" aria-label={`Move ${product.name} to another location`} onClick={() => setMoving(product)}>Move</button></div>
                   <div className="quantity-cell">
                     <div className="stock-controls">
                       <button aria-label={`Remove one ${product.name} from ${product.location}`} onClick={() => changeStock(product, -1)}>−</button>
-                      <div className="quantity-value"><strong>{product.quantity}</strong><small>{product.unit}{product.quantity === 1 ? '' : 's'}</small>{product.quantity > 0 && product.quantity <= 2 && <span className="low-badge">LOW</span>}</div>
+                      <div className="quantity-value"><QuantityField value={product.quantity} unit={product.unit} name={product.name} onCommit={value => setStock(product, value)} /><small>{product.unit}{Number(product.quantity) === 1 ? '' : 's'}</small>{product.quantity > 0 && product.quantity <= 2 && <span className="low-badge">LOW</span>}</div>
                       <button aria-label={`Add one ${product.name} to ${product.location}`} onClick={() => changeStock(product, 1)}>＋</button>
                     </div>
                   </div>
@@ -62,5 +108,6 @@ export function ItemListPage({ data, list, filters, actions, format }) {
             openDialog({ type: 'delete-inventory', reset: data.inventoryReset });
           }}>{data.inventoryReset.active ? 'Finish clearing inventory' : 'Delete all inventory'}</button>
         </section>}
+        {moving && <MoveDialog product={moving} locations={locationOptions} onClose={() => setMoving(null)} onMove={move} />}
   </>;
 }

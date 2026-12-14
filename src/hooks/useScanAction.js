@@ -1,9 +1,10 @@
 import { useCallback, useRef } from 'react';
 import { api, cloudAuth } from '../services/api.js';
 import { scanOutcome } from '../app/scan-outcome.js';
+import { scanFeedback } from '../feedback.js';
 
 // Sends one scan and acts on the answer. Scans run one at a time, in order.
-export function useScanAction({ refresh, applyAudit, auditIdRef, remember, hasResolved, openExpirationRequest, announce, setError, setDialog }) {
+export function useScanAction({ refresh, applyAudit, auditIdRef, remember, hasResolved, openExpirationRequest, announce, setError, setDialog, onScanFailed }) {
   const scanQueue = useRef(Promise.resolve());
 
   const scan = useCallback((code, mode, location) => {
@@ -15,6 +16,8 @@ export function useScanAction({ refresh, applyAudit, auditIdRef, remember, hasRe
       try {
         const result = await api('/api/scans', { method: 'POST', body: JSON.stringify({ barcode: clean, action: mode, location: location || undefined, source: 'app', auditId }) });
         if (auditId && auditId !== auditIdRef.current) return;
+        scanFeedback(true);
+        onScanFailed?.(null);
         const outcome = scanOutcome(result, { barcode: clean, location, mode, cloudAuth });
         if (outcome.prompt && !hasResolved(outcome.prompt.id)) {
           remember(outcome.prompt);
@@ -25,10 +28,14 @@ export function useScanAction({ refresh, applyAudit, auditIdRef, remember, hasRe
         if (outcome.dialog) setDialog(outcome.dialog);
         if (outcome.toast) announce(outcome.toast);
       } catch (e) {
-        if (!auditId || auditId === auditIdRef.current) setError(`Scan ${clean}: ${e.message}`);
+        if (!auditId || auditId === auditIdRef.current) {
+          scanFeedback(false);
+          setError(`Scan ${clean}: ${e.message}`);
+          onScanFailed?.({ barcode: clean, mode, location });
+        }
       }
     });
-  }, [refresh, applyAudit, auditIdRef, remember, hasResolved, openExpirationRequest, announce, setError, setDialog]);
+  }, [refresh, applyAudit, auditIdRef, remember, hasResolved, openExpirationRequest, announce, setError, setDialog, onScanFailed]);
 
   return { scan, scanQueue };
 }
