@@ -43,11 +43,6 @@ export function useScanner({ inventoryReady, applyAudit, auditIdRef, readAuditRe
   async function chooseScanMode(mode, location) {
     if (!scannerSettings || scannerWrite.current) return;
     const stopping = mode === 'stop_audit';
-    if (!cloudAuth && !stopping) {
-      setScannerSettings({ mode, location: location || rememberedLocation });
-      if (manualBarcodeOpen) scanInput.current?.focus();
-      return;
-    }
     scannerRequestId.current += 1;
     scannerWrite.current = true;
     setSavingScanner(true);

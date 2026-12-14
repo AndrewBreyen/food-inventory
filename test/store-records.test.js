@@ -71,6 +71,14 @@ test('records without a kind still go back to the right list', () => {
   assert.deepEqual(back.pendingScans, []);
 });
 
+test('scanner settings load before the first audit', () => {
+  const records = stateToRecords({ scannerMode: 'remove', scannerLocation: 'Freezer' });
+  assert.equal(records.get('SETTINGS#SCANNER').mode, 'remove');
+  assert.equal(records.get('SETTINGS#SCANNER').location, 'Freezer');
+  assert.equal(recordsToState(records).scannerMode, 'remove');
+  assert.equal(recordsToState(records).auditId, legacyAuditId);
+});
+
 test('an empty state makes no records', () => {
   assert.equal(stateToRecords({}).size, 0);
   assert.deepEqual(recordsToState(new Map()).products, []);
