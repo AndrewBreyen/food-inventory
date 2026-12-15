@@ -204,14 +204,17 @@ export function App({ signedInEmail, onSignOut }) {
     if (manualBarcodeOpen) scanInput.current?.focus();
   }
 
-  async function applyStock(product, delta, offerUndo = true) {
+  async function applyStock(product, delta) {
     try {
       await api('/api/stock', { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) });
       await refresh();
       const added = delta > 0;
+      // Undo is only for a food that leaves the list. Other changes are one tap to reverse.
+      const total = Object.values(stockLocations(product)).reduce((sum, amount) => sum + Number(amount || 0), 0);
+      const removesFood = delta < 0 && total + delta <= 0;
       announce(
         `${added ? 'Added' : 'Removed'} ${product.name} ${added ? 'to' : 'from'} ${product.location}`,
-        offerUndo ? () => undoStock(product, -delta) : null,
+        removesFood ? () => undoStock(product, -delta) : null,
       );
     } catch (failure) { setError(failure.message); }
   }
@@ -263,20 +266,16 @@ export function App({ signedInEmail, onSignOut }) {
     return applyStock({ ...product, location }, -1);
   }
 
-  async function moveProduct(product, destination, offerUndo = true) {
-    const source = product.location;
+  async function moveProduct(product, destination) {
     await api('/api/products', {
       method: 'POST',
       body: JSON.stringify({
         productId: product.id, barcode: product.barcode, name: product.name, brand: product.brand,
-        category: product.category, unit: product.unit, location: destination, moveStockFrom: source,
+        category: product.category, unit: product.unit, location: destination, moveStockFrom: product.location,
       }),
     });
     await refresh();
-    announce(
-      `Moved ${product.name} to ${destination}`,
-      offerUndo ? () => moveProduct({ ...product, location: destination }, source, false) : null,
-    );
+    announce(`Moved ${product.name} to ${destination}`);
   }
 
   async function runUndo() {
