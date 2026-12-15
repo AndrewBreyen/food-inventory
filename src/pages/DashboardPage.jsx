@@ -1,5 +1,19 @@
 import { ExpirationSummary } from '../components/inventory/ExpirationSummary.jsx';
 
+// Drawn instead of text symbols, so each card shows the same picture on every device.
+const statIcons = {
+  items: <><rect x="3.2" y="8.6" width="9.6" height="4.4" rx="1.2"/><rect x="4.8" y="5.4" width="6.4" height="3.2" rx="1.1"/><path d="M6.4 3h3.2"/></>,
+  foods: <><path d="M7.9 2.8H13v5.1l-5.1 5.1a1.2 1.2 0 0 1-1.7 0L3 9.8a1.2 1.2 0 0 1 0-1.7Z"/><circle cx="10.6" cy="5.4" r=".9"/></>,
+  low: <><path d="M8 2.8v6.4"/><path d="M5.3 6.6 8 9.3l2.7-2.7"/><path d="M3.2 12.4h9.6"/></>,
+  expiring: <><circle cx="8" cy="8.2" r="5"/><path d="M8 5.6v2.8l1.9 1.2"/></>,
+};
+
+function StatIcon({ name, tone }) {
+  return <span className={`stat-icon ${tone}`} aria-hidden="true">
+    <svg viewBox="0 0 16 16">{statIcons[name]}</svg>
+  </span>;
+}
+
 export function DashboardPage({ data, stats, view, onUseOne }) {
   const {
     total, low, pendingScanTotal, locationTotals, activeCategoryTotals,
@@ -10,10 +24,10 @@ export function DashboardPage({ data, stats, view, onUseOne }) {
   return <>
 
         <div className="stats-grid">
-          <div className="stat-card"><div className="stat-top"><span>ITEMS IN STOCK</span><span className="stat-icon green">▤</span></div><strong>{total}</strong><small>across {data.products.length} different food{data.products.length === 1 ? '' : 's'}</small></div>
-          <div className="stat-card"><div className="stat-top"><span>FOODS TRACKED</span><span className="stat-icon yellow">◉</span></div><strong>{data.products.length}</strong><small>in {activeCategoryTotals.length} of {categories.length} categories</small></div>
-          <div className="stat-card"><div className="stat-top"><span>RUNNING LOW</span><span className="stat-icon peach">⌄</span></div><strong>{low}</strong><small>{low ? '2 or fewer items in stock' : 'all foods have more than 2'}</small></div>
-          <div className="stat-card"><div className="stat-top"><span>EXPIRING SOON</span><span className="stat-icon yellow">◷</span></div><strong>{expirationStats.expiring}</strong><small>{expirationStats.expired} already expired</small></div>
+          <div className="stat-card"><div className="stat-top"><span>ITEMS IN STOCK</span><StatIcon name="items" tone="green"/></div><strong>{total}</strong><small>across {data.products.length} different food{data.products.length === 1 ? '' : 's'}</small></div>
+          <div className="stat-card"><div className="stat-top"><span>FOODS TRACKED</span><StatIcon name="foods" tone="yellow"/></div><strong>{data.products.length}</strong><small>in {activeCategoryTotals.length} of {categories.length} categories</small></div>
+          <div className="stat-card"><div className="stat-top"><span>RUNNING LOW</span><StatIcon name="low" tone="peach"/></div><strong>{low}</strong><small>{low ? '2 or fewer items in stock' : 'all foods have more than 2'}</small></div>
+          <div className="stat-card"><div className="stat-top"><span>EXPIRING SOON</span><StatIcon name="expiring" tone="yellow"/></div><strong>{expirationStats.expiring}</strong><small>{expirationStats.expired} already expired</small></div>
         </div>
         <ExpirationSummary
           products={data.products}

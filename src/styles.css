@@ -541,3 +541,13 @@ dialog.camera-dialog { width: min(100%, 460px); }
   /* The number and LOW badge need the room more than the unit word does. */
   .quantity-value > small { display: none; }
 }
+
+/* The toast Undo uses the same light button as the rest of the app. */
+.toast button.toast-undo { margin-left: 4px; padding: 6px 11px; border: 0; border-radius: 8px; background: #f1f4ef; color: #3f7657; font-size: 11px; font-weight: 700; line-height: 1.2; }
+.toast button.toast-undo:hover { background: #e6ece3; }
+
+/* LOW sits beside the product name, next to the info button. */
+.food-heading .low-badge { flex: none; align-self: center; margin-left: 2px; }
+
+/* Card icons are drawn, so they stay crisp at every size. */
+.stat-icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }

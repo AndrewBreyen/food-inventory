@@ -79,6 +79,7 @@ export function ItemListPage({ data, list, filters, actions, format }) {
                       <button type="button" className="food-edit-button" aria-label={`Edit ${product.name}`} onClick={() => openDialog({ type: 'product', product })}>
                         <strong>{product.name}</strong><span aria-hidden="true">✎</span>
                       </button>
+                      {product.quantity > 0 && product.quantity <= 2 && <span className="low-badge">LOW</span>}
                       <button type="button" className="info-button" aria-label={`More information about ${product.name}`} title="More product information" onClick={() => openDialog({ type: 'info', product })}>
                         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2"/><path d="M8 7v4M8 4.7h.01"/></svg>
                       </button>
@@ -94,7 +95,7 @@ export function ItemListPage({ data, list, filters, actions, format }) {
                   <div className="quantity-cell">
                     <div className="stock-controls">
                       <button aria-label={`Remove one ${product.name} from ${product.location}`} onClick={() => changeStock(product, -1)}>−</button>
-                      <div className="quantity-value"><QuantityField value={product.quantity} unit={product.unit} name={product.name} onCommit={value => setStock(product, value)} /><small>{product.unit}{Number(product.quantity) === 1 ? '' : 's'}</small>{product.quantity > 0 && product.quantity <= 2 && <span className="low-badge">LOW</span>}</div>
+                      <div className="quantity-value"><QuantityField value={product.quantity} unit={product.unit} name={product.name} onCommit={value => setStock(product, value)} /><small>{product.unit}{Number(product.quantity) === 1 ? '' : 's'}</small></div>
                       <button aria-label={`Add one ${product.name} to ${product.location}`} onClick={() => changeStock(product, 1)}>＋</button>
                     </div>
                   </div>
