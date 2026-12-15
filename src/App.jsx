@@ -54,7 +54,8 @@ export function App({ signedInEmail, onSignOut }) {
 
   const announce = useCallback((message, undoAction = null) => {
     setToast(message);
-    setUndo(undoAction);
+    // A function passed to a state setter runs at once as an updater. Store it behind one.
+    setUndo(() => undoAction);
     setToastKey(current => current + 1);
   }, []);
 
