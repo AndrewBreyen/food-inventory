@@ -57,7 +57,7 @@ export function DashboardPage({ data, stats, view, onUseOne }) {
         </section>
         {pendingScanTotal > 0 && <section className="location-summary" aria-labelledby="pending-summary-heading">
           <div className="section-head"><div><div className="eyebrow">NEEDS DETAILS</div><h2 id="pending-summary-heading">Barcodes to set up</h2></div><span className="muted">{pendingScanTotal} scan{pendingScanTotal === 1 ? '' : 's'} waiting</span></div>
-          <div className="empty-state"><p>{data.pendingScans.length} barcode{data.pendingScans.length === 1 ? '' : 's'} need a product before the stock counts. Open the Item list to add the details.</p></div>
+          <p className="section-note">{data.pendingScans.length} barcode{data.pendingScans.length === 1 ? '' : 's'} need a product before the stock counts. Open the Item list to add the details.</p>
         </section>}
         <section className="recent-section" id="recent"><div className="section-head compact-head"><div><div className="eyebrow">JUST HAPPENED</div><h2>Recent activity</h2></div><span className="muted">Latest 5 updates</span></div>{latest.length ? <div className="activity-list">{latest.map(event => <button type="button" className="activity-row" key={event.id} onClick={() => {
           const product = data.products.find(item => item.id === event.productId) || data.products.find(item => item.name === event.productName);

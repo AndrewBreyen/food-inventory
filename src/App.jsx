@@ -50,12 +50,11 @@ export function App({ signedInEmail, onSignOut }) {
   const [undo, setUndo] = useState(null);
   const [scannerPopup, setScannerPopup] = useState(null);
   const scanInput = useRef(null);
-  const edgeSwipe = useRef(null);
-  const sidebarSwipe = useRef(null);
+  const swipe = useRef(null);
 
   const announce = useCallback((message, undoAction = null) => {
     setToast(message);
-    setUndo(undoAction ? { run: undoAction } : null);
+    setUndo(undoAction);
     setToastKey(current => current + 1);
   }, []);
 
@@ -128,42 +127,24 @@ export function App({ signedInEmail, onSignOut }) {
     const timer = setTimeout(() => setScannerPopup(null), 5000);
     return () => clearTimeout(timer);
   }, [scannerPopup]);
-  // A swipe that starts at the left edge opens the menu on a touch screen.
-  function beginEdgeSwipe(event) {
-    if (menuOpen || dialog) return;
+  // A swipe from the left edge opens the menu. A swipe left on the open menu closes it.
+  function beginSwipe(event) {
     const touch = event.touches[0];
-    edgeSwipe.current = touch && touch.clientX <= 32 ? { x: touch.clientX, y: touch.clientY } : null;
+    if (dialog || !touch || (!menuOpen && touch.clientX > 32)) return;
+    swipe.current = { x: touch.clientX, y: touch.clientY, closes: menuOpen };
   }
-  function moveEdgeSwipe(event) {
-    const start = edgeSwipe.current;
-    const touch = event.touches[0];
-    if (!start || !touch) return;
-    const sideways = touch.clientX - start.x;
-    if (sideways > 55 && sideways > Math.abs(touch.clientY - start.y) * 1.4) {
-      edgeSwipe.current = null;
-      setMenuOpen(true);
-    }
-  }
-  function endEdgeSwipe() {
-    edgeSwipe.current = null;
-  }
-  // A swipe to the left on the open menu closes it.
-  function beginMenuSwipe(event) {
-    const touch = event.touches[0];
-    sidebarSwipe.current = touch ? { x: touch.clientX, y: touch.clientY } : null;
-  }
-  function moveMenuSwipe(event) {
-    const start = sidebarSwipe.current;
+  function moveSwipe(event) {
+    const start = swipe.current;
     const touch = event.touches[0];
     if (!start || !touch) return;
-    const sideways = start.x - touch.clientX;
+    const sideways = start.closes ? start.x - touch.clientX : touch.clientX - start.x;
     if (sideways > 55 && sideways > Math.abs(touch.clientY - start.y) * 1.4) {
-      sidebarSwipe.current = null;
-      setMenuOpen(false);
+      swipe.current = null;
+      setMenuOpen(!start.closes);
     }
   }
-  function endMenuSwipe() {
-    sidebarSwipe.current = null;
+  function endSwipe() {
+    swipe.current = null;
   }
 
   function navigatePage(event, targetPage) {
@@ -204,7 +185,7 @@ export function App({ signedInEmail, onSignOut }) {
     if (manualBarcodeOpen) scanInput.current?.focus();
   }
 
-  async function applyStock(product, delta) {
+  async function changeStock(product, delta) {
     try {
       await api('/api/stock', { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) });
       await refresh();
@@ -219,42 +200,31 @@ export function App({ signedInEmail, onSignOut }) {
     } catch (failure) { setError(failure.message); }
   }
 
-  // Undo a stock change. The server deletes a food at zero stock, so when the
-  // food is gone the undo adds it back with the amount it had before.
+  // The server deletes a food at zero, so an undo adds it back when it is gone.
   async function undoStock(product, delta) {
     try {
-      await api('/api/stock', { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) });
-      await refresh();
-      announce(`Restored ${product.name} to ${product.location}`);
-    } catch (failure) {
-      if (delta <= 0 || failure.status !== 404) {
-        setError(failure.message);
-        return;
-      }
-      try {
-        await api('/api/products', {
-          method: 'POST',
-          body: JSON.stringify({
-            barcode: product.barcode, name: product.name, brand: product.brand,
-            category: product.category, unit: product.unit,
-            location: product.location, quantity: product.quantity,
-            expirationDate: product.expirationDate,
-          }),
+      await api('/api/stock', { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) })
+        .catch(failure => {
+          if (failure.status !== 404) throw failure;
+          return api('/api/products', {
+            method: 'POST',
+            body: JSON.stringify({
+              barcode: product.barcode, name: product.name, brand: product.brand,
+              category: product.category, unit: product.unit,
+              location: product.location, quantity: product.quantity,
+              expirationDate: product.expirationDate,
+            }),
+          });
         });
-        await refresh();
-        announce(`${product.name} put back in ${product.location}`);
-      } catch (error) { setError(error.message); }
-    }
-  }
-
-  function changeStock(product, delta) {
-    return applyStock(product, delta);
+      await refresh();
+      announce(`${product.name} put back in ${product.location}`);
+    } catch (failure) { setError(failure.message); }
   }
 
   async function setStock(product, value) {
     const delta = Math.max(0, Math.floor(Number(value))) - Number(product.quantity);
     if (!Number.isFinite(delta) || delta === 0) return;
-    await applyStock(product, delta);
+    await changeStock(product, delta);
   }
 
   // Uses the first place that still holds stock, so Use one works on any row.
@@ -263,7 +233,7 @@ export function App({ signedInEmail, onSignOut }) {
     const location = Number(stock[product.location]) > 0
       ? product.location
       : Object.keys(stock).find(name => Number(stock[name]) > 0) || product.location;
-    return applyStock({ ...product, location }, -1);
+    return changeStock({ ...product, location }, -1);
   }
 
   async function moveProduct(product, destination) {
@@ -279,10 +249,10 @@ export function App({ signedInEmail, onSignOut }) {
   }
 
   async function runUndo() {
-    const action = undo?.run;
+    const restore = undo;
     setToast('');
     setUndo(null);
-    await action?.();
+    await restore?.();
   }
 
   async function retryAfterError() {
@@ -391,9 +361,9 @@ export function App({ signedInEmail, onSignOut }) {
     },
   };
 
-  return <div className="app-shell" onTouchStart={beginEdgeSwipe} onTouchMove={moveEdgeSwipe} onTouchEnd={endEdgeSwipe} onTouchCancel={endEdgeSwipe}>
+  return <div className="app-shell" onTouchStart={beginSwipe} onTouchMove={moveSwipe} onTouchEnd={endSwipe} onTouchCancel={endSwipe}>
     <button type="button" className={`menu-backdrop ${menuOpen ? 'is-open' : ''}`} aria-label="Close navigation menu" tabIndex={-1} onClick={() => setMenuOpen(false)}/>
-    <aside id="main-navigation" className={`sidebar ${menuOpen ? 'is-open' : ''}`} onTouchStart={beginMenuSwipe} onTouchMove={moveMenuSwipe} onTouchEnd={endMenuSwipe} onTouchCancel={endMenuSwipe}><Brand/><div className="side-label">YOUR HOME</div>
+    <aside id="main-navigation" className={`sidebar ${menuOpen ? 'is-open' : ''}`}><Brand/><div className="side-label">YOUR HOME</div>
       <nav className="side-navigation" aria-label="Main navigation">{appPages.map(item => <a key={item.id} href={pageUrl(item.id)} className={`nav-item ${page === item.id ? 'active' : ''}`} aria-current={page === item.id ? 'page' : undefined} onClick={event => navigatePage(event, item.id)}>
         <span aria-hidden="true">{item.icon}</span>{item.label}{item.id === 'items' && <b>{data.products.length}</b>}
       </a>)}</nav>
