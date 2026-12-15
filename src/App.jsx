@@ -214,9 +214,36 @@ export function App({ signedInEmail, onSignOut }) {
       const canUndo = offerUndo && !(delta < 0 && total + delta <= 0);
       announce(
         `${added ? 'Added' : 'Removed'} ${product.name} ${added ? 'to' : 'from'} ${product.location}`,
-        canUndo ? () => applyStock(product, -delta, false) : null,
+        canUndo ? () => undoStock(product, -delta) : null,
       );
     } catch (failure) { setError(failure.message); }
+  }
+
+  // Undo a stock change. The server deletes a food at zero stock, so when the
+  // food is gone the undo adds it back with the amount it had before.
+  async function undoStock(product, delta) {
+    try {
+      await api('/api/stock', { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) });
+      await refresh();
+      announce(`Restored ${product.name} to ${product.location}`);
+    } catch (failure) {
+      if (delta <= 0 || failure.status !== 404) {
+        setError(failure.message);
+        return;
+      }
+      try {
+        await api('/api/products', {
+          method: 'POST',
+          body: JSON.stringify({
+            barcode: product.barcode, name: product.name, brand: product.brand,
+            category: product.category, unit: product.unit,
+            location: product.location, quantity: product.quantity,
+          }),
+        });
+        await refresh();
+        announce(`${product.name} put back in ${product.location}`);
+      } catch (error) { setError(error.message); }
+    }
   }
 
   function changeStock(product, delta) {
