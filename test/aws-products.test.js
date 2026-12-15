@@ -56,6 +56,16 @@ test('a new product saves its stock and starting events', async t => {
   assert.equal(JSON.parse(badDate.body).error, 'Enter a valid expiration date.');
 });
 
+test('a new food keeps the expiration date it is saved with', async t => {
+  const db = fakeDb();
+  db.install(t);
+
+  const response = await post('/api/products', { name: 'Yogurt', barcode: '0003', location: 'Fridge', quantity: 1, expirationDate: '2026-12-31' });
+  assert.equal(response.statusCode, 201);
+  assert.equal(JSON.parse(response.body).product.expirationDate, '2026-12-31');
+  assert.equal(db.item('PRODUCT#0003').expirationDate, '2026-12-31');
+});
+
 test('saving an existing barcode updates it, and a missing product id is a 404', async t => {
   const db = fakeDb({ [sk]: milk() });
   db.install(t);

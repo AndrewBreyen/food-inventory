@@ -235,6 +235,7 @@ export function App({ signedInEmail, onSignOut }) {
             barcode: product.barcode, name: product.name, brand: product.brand,
             category: product.category, unit: product.unit,
             location: product.location, quantity: product.quantity,
+            expirationDate: product.expirationDate,
           }),
         });
         await refresh();

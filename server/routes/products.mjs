@@ -59,7 +59,8 @@ export async function productsRoute(input, write) {
     ? Math.max(requestedQuantity, pending?.delta ?? pending?.count ?? 0) : requestedQuantity;
   const product = {
     id, barcode, ...details, ...initialStock(pending, details.location, startingQuantity, input.pendingDelta), createdAt: now,
-    ...(fromExpiration && expirationDate && { expirationDate }),
+    // A food can come back with its old date, for example when an undo puts it back.
+    ...(expirationDate && { expirationDate }),
   };
   const operations = [{ type: 'put', sk: key.sk, item: { kind: 'product', ...product }, if: { exists: false } }];
   if (pending) operations.push(deletePending(pendingKey, pending));
