@@ -209,12 +209,9 @@ export function App({ signedInEmail, onSignOut }) {
       await api('/api/stock', { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) });
       await refresh();
       const added = delta > 0;
-      // The server deletes a food at zero, so this change cannot be undone.
-      const total = Object.values(stockLocations(product)).reduce((sum, amount) => sum + Number(amount || 0), 0);
-      const canUndo = offerUndo && !(delta < 0 && total + delta <= 0);
       announce(
         `${added ? 'Added' : 'Removed'} ${product.name} ${added ? 'to' : 'from'} ${product.location}`,
-        canUndo ? () => undoStock(product, -delta) : null,
+        offerUndo ? () => undoStock(product, -delta) : null,
       );
     } catch (failure) { setError(failure.message); }
   }
