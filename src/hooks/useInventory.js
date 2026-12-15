@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api, canRetryRequest, cloudAuth, wait } from '../services/api.js';
+import { nextStateRequest } from '../app/state-request.js';
 
 // The last inventory stays in this browser, so a repeat visit has data to show
 // before the first server answer arrives. The mode is part of the key because
@@ -76,10 +77,7 @@ export function useInventory({ applyAudit, auditIdRef }) {
     const expectedAuditId = auditIdRef.current;
     for (let attempt = 0; requestId === stateRequestId.current; attempt++) {
       try {
-        // The request started at sign-in answers the first load only. Later refreshes ask the server again.
-        const early = prefetch.request;
-        prefetch.request = null;
-        const state = early ? await early : await api('/api/state?recentActivity=1');
+        const state = await nextStateRequest(prefetch, () => api('/api/state?recentActivity=1'));
         if (requestId === stateRequestId.current) {
           setData(state);
           cacheInventory(state);

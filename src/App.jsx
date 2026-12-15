@@ -5,6 +5,7 @@ import { foodEmoji, stockSummary } from './app/formatters.js';
 import { scanLocations, stockLocations } from './locations.js';
 import { categoryBreakdown, inventoryTotals, locationBreakdown, scanControls, stockRows, visibleRows } from './app/inventory-view.js';
 import { clearInventory } from './app/inventory-reset-client.js';
+import { undoEntry } from './app/undo.js';
 import { InventoryGate } from './inventory-gate.js';
 import { useAudit } from './hooks/useAudit.js';
 import { useAuditFeed } from './hooks/useAuditFeed.js';
@@ -54,8 +55,7 @@ export function App({ signedInEmail, onSignOut }) {
 
   const announce = useCallback((message, undoAction = null) => {
     setToast(message);
-    // A function passed to a state setter runs at once as an updater. Store it behind one.
-    setUndo(() => undoAction);
+    setUndo(undoEntry(undoAction));
     setToastKey(current => current + 1);
   }, []);
 
@@ -250,7 +250,7 @@ export function App({ signedInEmail, onSignOut }) {
   }
 
   async function runUndo() {
-    const restore = undo;
+    const restore = undo?.run;
     setToast('');
     setUndo(null);
     await restore?.();
