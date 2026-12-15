@@ -63,7 +63,7 @@ const loadError = error => cloudAuth
 // Loads the inventory, retries a busy server, and follows an inventory reset.
 export function useInventory({ applyAudit, auditIdRef }) {
   const [cached] = useState(readCachedData);
-  const [prefetchedRequest] = useState(takeInventoryPrefetch);
+  const [prefetch] = useState(() => ({ request: takeInventoryPrefetch() }));
   const [data, setData] = useState(() => cached?.data || { products: [], events: [], pendingScans: [] });
   const [inventoryReady, setInventoryReady] = useState(Boolean(cached?.data));
   const [initialLoadError, setInitialLoadError] = useState('');
@@ -76,9 +76,10 @@ export function useInventory({ applyAudit, auditIdRef }) {
     const expectedAuditId = auditIdRef.current;
     for (let attempt = 0; requestId === stateRequestId.current; attempt++) {
       try {
-        const state = attempt === 0 && prefetchedRequest
-          ? await prefetchedRequest
-          : await api('/api/state?recentActivity=1');
+        // The request started at sign-in answers the first load only. Later refreshes ask the server again.
+        const early = prefetch.request;
+        prefetch.request = null;
+        const state = early ? await early : await api('/api/state?recentActivity=1');
         if (requestId === stateRequestId.current) {
           setData(state);
           cacheInventory(state);
@@ -94,7 +95,7 @@ export function useInventory({ applyAudit, auditIdRef }) {
         await wait(750 * 2 ** attempt);
       }
     }
-  }, [applyAudit, auditIdRef, prefetchedRequest]);
+  }, [applyAudit, auditIdRef, prefetch]);
 
   useEffect(() => {
     refresh().catch(async error => {
