@@ -18,12 +18,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # Full history, so the test rule can compare the branch with origin/main.
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
       - run: ./lint.sh
+      # Every code change under src/, server/, or scripts/ needs a test change in test/.
+      - run: node scripts/check-code-has-tests.mjs origin/main
       # test.sh gates src at 100% lines and server at 99% lines. The note in
       # test.sh explains the two server lines that V8 misreports.
       - run: ./test.sh

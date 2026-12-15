@@ -28,6 +28,7 @@ Run `./launch.sh --help` for the options. See [docs/development.md](docs/develop
 - Stay inside the AWS free tier. The account is past the 12-month window, so use only services with always-free allowances. Do not add API Gateway: its free tier ends after 12 months.
 - Keep the Cognito token check in the Lambda. The Function URL has no authorizer.
 - Keep the four tables at 2 read and 2 write units each. The four tables use 8 of the free-tier 25 units.
+- Add or update a test in `test/` with every code change under `src/`, `server/`, or `scripts/`. Run `node scripts/check-code-has-tests.mjs` before you push. CI runs the same check against `origin/main` and fails a branch that changes code with no test change. `./test.sh` also holds `src/app`, `src/services`, `src/*.js` at 100% coverage and `server/` at 99%.
 - Run `npm run lint` and `./test.sh` before you commit.
 - Do not commit secrets, AWS credentials, or `data/`.
 
