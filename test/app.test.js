@@ -112,7 +112,7 @@ test('the scanner mode pill is a button that opens the mode dialog on every page
   }
 });
 
-test('the expired and expiring lists hide foods with no stock left', async () => {
+test('the expired and expiring lists do not show a use one button', async () => {
   stubBrowser('/');
   const { ExpirationSummary } = await loadApp();
   const { createElement } = await import('react');
@@ -124,17 +124,15 @@ test('the expired and expiring lists hide foods with no stock left', async () =>
   };
   const html = renderToStaticMarkup(createElement(ExpirationSummary, {
     products: [
-      { id: '1', name: 'Old Milk', quantity: -1, location: 'Fridge', expirationDate: date(-2) },
-      { id: '2', name: 'Gone Bread', quantity: 0, location: 'Cabinets', expirationDate: date(1) },
-      { id: '3', name: 'Fresh Eggs', quantity: 2, location: 'Fridge', expirationDate: date(2) },
+      { id: '1', name: 'Old Milk', quantity: 2, location: 'Fridge', expirationDate: date(-2) },
+      { id: '2', name: 'Fresh Eggs', quantity: 3, location: 'Fridge', expirationDate: date(2) },
     ],
-    onEdit() {}, onUseOne() {},
+    onEdit() {},
   }));
-  assert.doesNotMatch(html, /Old Milk/);
-  assert.doesNotMatch(html, /Gone Bread/);
+  assert.match(html, /Old Milk/);
   assert.match(html, /Fresh Eggs/);
-  assert.match(html, /Expired <span>0<\/span>/);
-  assert.match(html, /Expiring soon <span>1<\/span>/);
+  assert.doesNotMatch(html, /Use one/);
+  assert.doesNotMatch(html, />−1</);
 });
 
 test('the scanner mode dialog offers every mode and marks the current destination', async () => {

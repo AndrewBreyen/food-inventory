@@ -240,15 +240,6 @@ export function App({ signedInEmail, onSignOut }) {
     await changeStock(product, delta);
   }
 
-  // Uses the first place that still holds stock, so Use one works on any row.
-  function useOne(product) {
-    const stock = stockLocations(product);
-    const location = Number(stock[product.location]) > 0
-      ? product.location
-      : Object.keys(stock).find(name => Number(stock[name]) > 0) || product.location;
-    return changeStock({ ...product, location }, -1);
-  }
-
   async function moveProduct(product, destination) {
     await api('/api/products', {
       method: 'POST',
@@ -410,7 +401,6 @@ export function App({ signedInEmail, onSignOut }) {
             data={data}
             stats={{ ...totals, activeLocationCount, locationTotals, activeCategoryTotals }}
             view={{ scanLocations, categories, latest, shortDate, onEditFood }}
-            onUseOne={useOne}
           />}
           {page === 'items' && <ItemListPage
             data={data}

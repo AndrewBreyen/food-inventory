@@ -3,27 +3,22 @@ import { totalStock } from '../../locations.js';
 import { expiredItemsPageSize, paginateExpiredItems } from '../../expired-pagination.js';
 import { daysUntilExpiration, expirationDateFormat } from '../../app/constants.js';
 
-export function ExpirationSummary({ products, onEdit, onUseOne, coverage = '' }) {
+export function ExpirationSummary({ products, onEdit, coverage = '' }) {
   const [expiredPage, setExpiredPage] = useState(0);
   const datedProducts = products.filter(product => product.expirationDate)
-    .map(product => ({
-      product,
-      quantity: Number(product.quantity ?? totalStock(product.stockByLocation || {})),
-      days: daysUntilExpiration(product.expirationDate),
-    }))
-    // Foods with no stock left do not belong in the expired or expiring lists.
-    .filter(item => item.quantity > 0 && item.days <= 7)
+    .map(product => ({ product, days: daysUntilExpiration(product.expirationDate) }))
+    .filter(item => item.days <= 7)
     .sort((a, b) => a.days - b.days || a.product.name.localeCompare(b.product.name));
   const expired = datedProducts.filter(item => item.days < 0);
   const expiring = datedProducts.filter(item => item.days >= 0);
   const { items: visibleExpired, page: activeExpiredPage, pageCount } = paginateExpiredItems(expired, expiredPage);
-  const entries = (items, expiredList) => items.length ? items.map(({ product, quantity, days }) => {
+  const entries = (items, expiredList) => items.length ? items.map(({ product, days }) => {
+    const quantity = product.quantity ?? totalStock(product.stockByLocation || {});
     return <div className="expiration-item-row" key={product.id}>
       <button type="button" className="expiration-item" onClick={() => onEdit(product)}>
         <span><strong>{product.name}</strong><small>{quantity} {product.unit || 'item'}{quantity === 1 ? '' : 's'}{product.location ? ` · ${product.location}` : ''}</small></span>
         <span className={`expiration-label ${expiredList ? 'expired' : ''}`}>{days < 0 ? `Expired ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} ago` : days === 0 ? 'Expires today' : days === 1 ? 'Expires tomorrow' : `Expires in ${days} days`}<small>{expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`))}</small></span>
       </button>
-      {quantity > 0 && <button type="button" className="use-one" aria-label={`Use one ${product.name}`} title="Use one" onClick={() => onUseOne?.(product)}>−1</button>}
     </div>;
   }) : <p className="expiration-empty">Nothing {expiredList ? 'expired' : 'expiring within 7 days'}.</p>;
   return <section className="expiration-summary" aria-labelledby="expiration-summary-heading">

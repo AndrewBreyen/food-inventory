@@ -59,7 +59,7 @@ export function visibleRows(rows, { query, category, locationFilter, sortOrder }
 
 export function expirationTotals(products) {
   return products.reduce((counts, product) => {
-    if (!product.expirationDate || !(Number(product.quantity) > 0)) return counts;
+    if (!product.expirationDate) return counts;
     const days = daysUntilExpiration(product.expirationDate);
     if (days < 0) counts.expired++;
     else if (days <= 7) counts.expiring++;

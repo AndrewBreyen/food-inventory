@@ -512,8 +512,6 @@ dialog.camera-dialog { width: min(100%, 460px); }
 .quantity-input::-webkit-outer-spin-button, .quantity-input::-webkit-inner-spin-button { margin: 0; -webkit-appearance: none; }
 .filter-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; color: #8b958c; font-size: 10px; }
 .filter-chip { border-radius: 20px; background: #eef4ef; color: #3f7657; padding: 3px 8px; font-weight: 600; }
-.use-one { flex: none; min-width: 30px; height: 26px; padding: 0 6px; border: 1px solid #e7eae4; border-radius: 7px; background: #fff; color: #67756a; font-size: 10px; font-weight: 700; }
-.use-one:hover { border-color: #a9c3ac; background: #f1f6f0; color: #3d7654; }
 .expiration-item-row { display: flex; align-items: center; gap: 6px; border-top: 1px solid #f0f2ee; }
 .expiration-item-row .expiration-item { flex: 1; min-width: 0; border-top: 0; }
 
