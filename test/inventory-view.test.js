@@ -28,6 +28,10 @@ test('the test barcode works without a destination, and a reset makes every cont
   const testCode = scanControls({ action: 'add', settings: { mode: 'add' }, saving: false, resetInProgress: false, rememberedLocation: undefined, barcode: testScanBarcode });
   assert.equal(testCode.submitDisabled, false);
 
+  const modeCode = scanControls({ action: 'add', settings: { mode: 'add' }, saving: false, resetInProgress: false, rememberedLocation: undefined, barcode: 'PANTRY-MODE-FRIDGE' });
+  assert.equal(modeCode.disabled, true);
+  assert.equal(modeCode.submitDisabled, false);
+
   const resetting = scanControls({ action: 'remove', settings: { mode: 'add' }, saving: true, resetInProgress: true, rememberedLocation: 'Fridge', barcode: '0001' });
   assert.equal(resetting.busy, true);
   assert.equal(resetting.disabled, true);

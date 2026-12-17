@@ -60,8 +60,9 @@ export function useScanner({ inventoryReady, applyAudit, auditIdRef, readAuditRe
       }
       applyAudit(saved, expectedAuditId);
       if (action === 'audit' || saved.mode === 'audit') readAuditReport.current = true;
-      setScannerSettings({ mode: saved.mode, location: cloudAuth ? saved.location : rememberedLocation });
+      setScannerSettings({ mode: saved.mode, location: saved.location ?? rememberedLocation });
       if (stopping) announce('Audit stopped. Results cleared.');
+      return saved;
     } catch (e) {
       setError(`${stopping ? 'Could not stop the audit.' : 'Could not set Eyoyo mode.'} ${e.message}`);
     } finally {

@@ -26,6 +26,7 @@ import { ProductInfoDialog } from './components/inventory/ProductInfoDialog.jsx'
 import { DeleteInventoryDialog } from './components/inventory/DeleteInventoryDialog.jsx';
 import { CameraDialog } from './components/scanning/CameraDialog.jsx';
 import { ScannerModeDialog } from './components/ScannerModeDialog.jsx';
+import { scanModeCommand } from './scan-commands.js';
 
 const pageHeadings = {
   dashboard: ['Dashboard', 'Inventory totals, recent activity, and what needs using soon.'],
@@ -97,6 +98,15 @@ export function App({ signedInEmail, onSignOut }) {
   const { scan, scanQueue } = useScanAction({
     refresh, applyAudit, auditIdRef, remember: expiration.remember, hasResolved: expiration.hasResolved,
     openExpirationRequest, announce, setError, setDialog, onScanFailed: setFailedScan,
+    onModeCommand: async command => {
+      const saved = await scanner.chooseScanMode(command.mode, command.location);
+      if (!saved) return;
+      const modeNames = { remove: 'Remove', audit: 'Audit', expiration: 'Expiration' };
+      const label = saved.mode === 'add'
+        ? saved.location ? `Add to ${saved.location}` : 'Add'
+        : modeNames[saved.mode] || saved.mode;
+      announce(`Scanner mode: ${label}`);
+    },
   });
 
   useEffect(() => {
@@ -335,14 +345,14 @@ export function App({ signedInEmail, onSignOut }) {
 
   const cameraScan = useCallback(code => {
     if (!auditing) setDialog(null);
-    if (!scanDisabled) scan(code, action, activeDestination);
+    if (!scanDisabled || scanModeCommand(code)) scan(code, action, activeDestination);
   }, [action, activeDestination, auditing, scan, scanDisabled]);
 
   // A scan from the built-in hardware engine works from any page and stays
   // on that page. It uses the current mode and destination.
   useHardwareScanner({
     onScan: code => {
-      if (scanDisabled) {
+      if (scanDisabled && !scanModeCommand(code)) {
         setError(action === 'add' && !activeDestination
           ? 'Choose Fridge, Freezer, or Cabinets before scanning.'
           : 'Wait for the scanner to be ready, then scan again.');
