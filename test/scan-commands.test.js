@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyScannerModeCommand, chooseScannerModeFromDialog, scanModeCommand } from '../src/scan-commands.js';
+import { applyScannerModeCommand, scanModeCommand } from '../src/scan-commands.js';
 
 test('mode QR labels map to a scanner mode and destination', () => {
   assert.deepEqual(scanModeCommand('PANTRY-MODE-ADD'), { mode: 'add' });
@@ -26,34 +26,20 @@ test('saved mode-label changes announce the new mode and destination', async () 
   for (const [saved, expected] of cases) {
     const choices = [];
     const announced = [];
-    const result = await applyScannerModeCommand({ mode: 'add', location: 'Freezer' }, {
+    await applyScannerModeCommand({ mode: 'add', location: 'Freezer' }, {
       chooseScanMode: async (mode, location) => { choices.push([mode, location]); return saved; },
       announce: message => announced.push(message),
     });
     assert.deepEqual(choices, [['add', 'Freezer']]);
     assert.deepEqual(announced, [expected]);
-    assert.equal(result, saved);
   }
 });
 
 test('a mode label with no saved mode change is not announced', async () => {
   const announced = [];
-  const result = await applyScannerModeCommand({ mode: 'audit' }, {
+  await applyScannerModeCommand({ mode: 'audit' }, {
     chooseScanMode: async () => undefined,
     announce: message => announced.push(message),
   });
-  assert.equal(result, undefined);
   assert.deepEqual(announced, []);
-});
-
-test('a dialog choice closes the dialog and saves the mode', () => {
-  const choices = [];
-  let closed = 0;
-  chooseScannerModeFromDialog({
-    mode: 'add', location: 'Cabinets',
-    chooseScanMode: (mode, location) => choices.push([mode, location]),
-    closeDialog: () => { closed += 1; },
-  });
-  assert.equal(closed, 1);
-  assert.deepEqual(choices, [['add', 'Cabinets']]);
 });

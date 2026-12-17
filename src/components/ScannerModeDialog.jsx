@@ -17,6 +17,7 @@ export function ScannerModeDialog({ action, destination, locations, busy, onChoo
 
   function choose(mode, location) {
     if (busy) return;
+    onClose();
     onChoose(mode, location);
   }
 
