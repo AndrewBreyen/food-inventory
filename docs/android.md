@@ -15,7 +15,7 @@ The app asks for camera access the first time you open the barcode scanner. The 
 
 ## Built-in hardware scanner
 
-On a handheld with its own scan engine, set the scan service to send scans as a broadcast. The app listens for these broadcasts and sends each barcode through the same path as the camera scanner. The scan works from any page and opens the Scan page with the current mode and destination.
+On a handheld with its own scan engine, set the scan service to send scans as a broadcast. The app listens for these broadcasts and sends each barcode through the same path as the camera scanner. The scan works from any page, stays on that page, and uses the current mode and destination. The mode pill in the top bar shows the active mode on every page.
 
 The YK927 / Athesi E55 runs `com.atao.hcscan`, which sends `com.hc.scan`. The app also listens for common broadcast actions from other handhelds. To check what the scan service sends, run `adb logcat -s FoodInventoryScan` while you scan.
 

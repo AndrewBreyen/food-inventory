@@ -104,6 +104,13 @@ test('no dialog is open on the first render', async () => {
   assert.doesNotMatch(html, /class="toast"/);
 });
 
+test('the scanner mode pill shows on every page', async () => {
+  for (const path of ['/', '/scan', '/items', '/profile']) {
+    const { html } = await render(path, { signedInEmail: 'sam@example.com', onSignOut() {} });
+    assert.match(html, /class="scan-pill" role="status">Choose a destination</);
+  }
+});
+
 test('the app source still exports App', async () => {
   const source = await readFile('src/App.jsx', 'utf8');
   assert.match(source, /export function App/);

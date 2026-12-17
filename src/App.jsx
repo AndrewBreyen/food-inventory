@@ -337,15 +337,10 @@ export function App({ signedInEmail, onSignOut }) {
     if (!scanDisabled) scan(code, action, activeDestination);
   }, [action, activeDestination, auditing, scan, scanDisabled]);
 
-  // A scan from the built-in hardware engine works from any page. It opens
-  // the Scan page and uses the current mode and destination.
+  // A scan from the built-in hardware engine works from any page and stays
+  // on that page. It uses the current mode and destination.
   useHardwareScanner({
     onScan: code => {
-      if (page !== 'scan') {
-        window.history.pushState({}, '', pageUrl('scan'));
-        setPage('scan');
-        setMenuOpen(false);
-      }
       if (scanDisabled) {
         setError(action === 'add' && !activeDestination
           ? 'Choose Fridge, Freezer, or Cabinets before scanning.'
@@ -390,7 +385,7 @@ export function App({ signedInEmail, onSignOut }) {
         <span aria-hidden="true">{item.icon}</span>{item.label}{item.id === 'items' && <b>{data.products.length}</b>}
       </a>)}</nav>
       <div className="sidebar-bottom"><div className="server-status"><span className="status-dot"/><div><strong>Inventory saved</strong><small>{cloudAuth ? 'Shared household' : 'On this Mac'}</small></div></div><div className="sidebar-note">A little more organized,<br/>one scan at a time.</div></div></aside>
-    <main className="main"><header className="topbar"><div className="topbar-brand"><button type="button" className={`menu-toggle ${menuOpen ? 'is-open' : ''}`} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-controls="main-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><span/><span/><span/></button><Brand mobile/></div><div className="topbar-right">{page === 'scan' && <span className="scan-pill" role="status">{scannerLabel}</span>}<span className="date-label">YOUR KITCHEN INVENTORY</span>
+    <main className="main"><header className="topbar"><div className="topbar-brand"><button type="button" className={`menu-toggle ${menuOpen ? 'is-open' : ''}`} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-controls="main-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><span/><span/><span/></button><Brand mobile/></div><div className="topbar-right"><span className="scan-pill" role="status">{scannerLabel}</span><span className="date-label">YOUR KITCHEN INVENTORY</span>
       <button className="avatar" type="button" aria-label="Open profile" onClick={event => navigatePage(event, 'profile')}>
         {signedInEmail?.[0]?.toUpperCase() || 'A'}
       </button>
