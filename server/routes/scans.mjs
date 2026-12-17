@@ -51,7 +51,7 @@ export async function scansRoute({ input, scannerRequest, write }) {
   }
   const label = scannerModeLabels.get(barcode);
   if (label) {
-    if (!scannerRequest) return json(400, { error: 'Use the Eyoyo to scan a mode label.' });
+    if (!scannerRequest) return json(400, { error: 'Scan a mode label with a scanner.' });
     return await setScannerMode(write, label, receipt);
   }
   const productKey = { pk: home, sk: `PRODUCT#${barcode}` };

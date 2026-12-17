@@ -42,13 +42,13 @@ async function loadApp() {
   if (appModule) return appModule;
   await mkdir(dir, { recursive: true });
   await build({
-    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
     plugins: [stubPlugin],
   });
   const loaded = await import(pathToFileURL(outfile).href);
-  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary };
+  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary, ScanPage: loaded.ScanPage };
   return appModule;
 }
 
@@ -151,6 +151,35 @@ test('the scanner mode dialog offers every mode and marks the current destinatio
   assert.match(html, /aria-pressed="true"[^>]*>Freezer</);
   assert.match(html, /aria-pressed="false"[^>]*>− Remove</);
   assert.match(html, />＋ ADD TO</);
+});
+
+test('Quick scan uses scanner wording that works with any scanner', async () => {
+  stubBrowser('/');
+  const { ScanPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const props = scanner => ({
+    scanner: {
+      cloudAuth: true, saving: false, settings: { mode: 'add' }, label: 'Add to Fridge', action: 'add',
+      busy: false, chooseMode() {}, auditing: false, settingExpiration: false, disabled: false,
+      scanLabel: 'Add', rememberedLocation: '', ...scanner,
+    },
+    form: { open: false, setOpen() {}, inputRef: { current: null }, barcode: '', setBarcode() {}, submit() {}, submitDisabled: false },
+    locations: { list: ['Fridge', 'Freezer', 'Cabinets'], destination: 'Fridge', openDialog() {}, expiration: 'Fridge', setExpiration() {} },
+    audit: { feedError: '', scans: [], misses: [], dateFormat: { format: () => '' } },
+    expiration: { error: '', requests: [], shortDate: () => '', open() {} },
+  });
+  const render = scanner => renderToStaticMarkup(createElement(ScanPage, props(scanner)));
+  assert.match(render({ label: 'Choose a destination' }), /Scanner · Choose a destination/);
+  assert.match(render({ settings: null }), /Checking scanner mode…/);
+  assert.match(render({ saving: true }), /Setting scanner mode…/);
+  assert.match(render({ saving: true }), /Wait for the scanner mode to update before scanning\./);
+  for (const html of [render({}), render({ saving: true }), render({ settings: null })]) {
+    assert.doesNotMatch(html, /Eyoyo/);
+  }
+  const useScanner = await readFile('src/hooks/useScanner.js', 'utf8');
+  assert.match(useScanner, /Could not set the scanner mode\./);
+  assert.doesNotMatch(useScanner, /Eyoyo/);
 });
 
 test('the app source still exports App', async () => {

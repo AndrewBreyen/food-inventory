@@ -5,7 +5,7 @@ import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand,
 import { handler } from '../server/aws-handler.mjs';
 import { updateValue } from './fake-dynamodb.js';
 
-test('stopping Audit clears the Eyoyo feed and resumes the previous destination', async t => {
+test('stopping Audit clears the scanner feed and resumes the previous destination', async t => {
   const token = 'a'.repeat(64);
   const previousDigest = process.env.SCANNER_TOKEN_SHA256;
   process.env.SCANNER_TOKEN_SHA256 = createHash('sha256').update(token).digest('hex');

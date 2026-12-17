@@ -54,7 +54,7 @@ test('a scanner mode label changes the mode and keeps the destination', async t 
 
   const app = await appScan({ barcode: 'PANTRY-MODE-ADD', action: 'add' });
   assert.equal(app.statusCode, 400);
-  assert.equal(JSON.parse(app.body).error, 'Use the Eyoyo to scan a mode label.');
+  assert.equal(JSON.parse(app.body).error, 'Scan a mode label with a scanner.');
 });
 
 test('a test scan, a missing destination, and a replay each answer correctly', async t => {

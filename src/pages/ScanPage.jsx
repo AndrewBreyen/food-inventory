@@ -18,9 +18,9 @@ export function ScanPage({ scanner, form, locations, audit, expiration }) {
                 <h2>Quick scan</h2>
                 <p role="status">{!cloudAuth
                   ? 'Use Camera or your barcode scanner.'
-                  : savingScanner ? 'Setting Eyoyo mode…'
-                    : !scannerSettings ? 'Checking Eyoyo mode…'
-                      : `Eyoyo · ${scannerLabel}`}</p>
+                  : savingScanner ? 'Setting scanner mode…'
+                    : !scannerSettings ? 'Checking scanner mode…'
+                      : `Scanner · ${scannerLabel}`}</p>
               </div>
             </div>
             <div className="scan-actions">
@@ -56,7 +56,7 @@ export function ScanPage({ scanner, form, locations, audit, expiration }) {
             <button type="submit" className="button button-dark" disabled={submitDisabled}>{scanLabel} <span aria-hidden="true">↗</span></button>
           </form>}
           <div className="scan-hint">{savingScanner
-            ? 'Wait for the Eyoyo mode to update before scanning.'
+            ? 'Wait for the scanner mode to update before scanning.'
             : action === 'add'
               ? activeDestination ? `Keep scanning to add items to ${activeDestination}.` : 'Choose Fridge, Freezer, or Cabinets before scanning.'
               : auditing ? 'Each scan appears below with its inventory match.'

@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, cloudAuth } from '../services/api.js';
 import { scanModes } from '../scan-commands.js';
 
-// The Eyoyo scanner settings, the mode change call, and the settings poll.
+// The scanner settings, the mode change call, and the settings poll.
 export function useScanner({ inventoryReady, applyAudit, auditIdRef, readAuditReport, manualBarcodeOpen, scanInput, setError, announce }) {
   const [scannerSettings, setScannerSettings] = useState(() => cloudAuth ? null : { mode: 'add' });
   const [savingScanner, setSavingScanner] = useState(false);
@@ -64,7 +64,7 @@ export function useScanner({ inventoryReady, applyAudit, auditIdRef, readAuditRe
       if (stopping) announce('Audit stopped. Results cleared.');
       return saved;
     } catch (e) {
-      setError(`${stopping ? 'Could not stop the audit.' : 'Could not set Eyoyo mode.'} ${e.message}`);
+      setError(`${stopping ? 'Could not stop the audit.' : 'Could not set the scanner mode.'} ${e.message}`);
     } finally {
       scannerWrite.current = false;
       setSavingScanner(false);

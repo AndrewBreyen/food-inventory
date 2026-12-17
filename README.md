@@ -36,7 +36,7 @@ Run `./launch.sh --help` for the options. See [docs/development.md](docs/develop
 
 - [Architecture, data model, migration, free tier](docs/architecture.md)
 - [Deploy the stack and publish the site](docs/deploy.md)
-- [Scanner, Home Assistant, and Eyoyo labels](docs/scanner.md)
+- [Scanner, Home Assistant, and mode labels](docs/scanner.md)
 - [Install on an iPhone](docs/ios.md)
 - [Build the Android app](docs/android.md)
 - [Local development](docs/development.md)
