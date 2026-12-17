@@ -42,13 +42,13 @@ async function loadApp() {
   if (appModule) return appModule;
   await mkdir(dir, { recursive: true });
   await build({
-    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
     plugins: [stubPlugin],
   });
   const loaded = await import(pathToFileURL(outfile).href);
-  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog };
+  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary };
   return appModule;
 }
 
@@ -110,6 +110,31 @@ test('the scanner mode pill is a button that opens the mode dialog on every page
     const { html } = await render(path, { signedInEmail: 'sam@example.com', onSignOut() {} });
     assert.match(html, /<button type="button" class="scan-pill" aria-haspopup="dialog" aria-label="Scanner mode: Choose a destination\. Change scanner mode\.">Choose a destination/);
   }
+});
+
+test('the expired and expiring lists hide foods with no stock left', async () => {
+  stubBrowser('/');
+  const { ExpirationSummary } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const date = offset => {
+    const day = new Date();
+    day.setDate(day.getDate() + offset);
+    return day.toISOString().slice(0, 10);
+  };
+  const html = renderToStaticMarkup(createElement(ExpirationSummary, {
+    products: [
+      { id: '1', name: 'Old Milk', quantity: -1, location: 'Fridge', expirationDate: date(-2) },
+      { id: '2', name: 'Gone Bread', quantity: 0, location: 'Cabinets', expirationDate: date(1) },
+      { id: '3', name: 'Fresh Eggs', quantity: 2, location: 'Fridge', expirationDate: date(2) },
+    ],
+    onEdit() {}, onUseOne() {},
+  }));
+  assert.doesNotMatch(html, /Old Milk/);
+  assert.doesNotMatch(html, /Gone Bread/);
+  assert.match(html, /Fresh Eggs/);
+  assert.match(html, /Expired <span>0<\/span>/);
+  assert.match(html, /Expiring soon <span>1<\/span>/);
 });
 
 test('the scanner mode dialog offers every mode and marks the current destination', async () => {

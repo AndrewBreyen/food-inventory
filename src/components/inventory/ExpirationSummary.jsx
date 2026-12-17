@@ -6,14 +6,18 @@ import { daysUntilExpiration, expirationDateFormat } from '../../app/constants.j
 export function ExpirationSummary({ products, onEdit, onUseOne, coverage = '' }) {
   const [expiredPage, setExpiredPage] = useState(0);
   const datedProducts = products.filter(product => product.expirationDate)
-    .map(product => ({ product, days: daysUntilExpiration(product.expirationDate) }))
-    .filter(item => item.days <= 7)
+    .map(product => ({
+      product,
+      quantity: Number(product.quantity ?? totalStock(product.stockByLocation || {})),
+      days: daysUntilExpiration(product.expirationDate),
+    }))
+    // Foods with no stock left do not belong in the expired or expiring lists.
+    .filter(item => item.quantity > 0 && item.days <= 7)
     .sort((a, b) => a.days - b.days || a.product.name.localeCompare(b.product.name));
   const expired = datedProducts.filter(item => item.days < 0);
   const expiring = datedProducts.filter(item => item.days >= 0);
   const { items: visibleExpired, page: activeExpiredPage, pageCount } = paginateExpiredItems(expired, expiredPage);
-  const entries = (items, expiredList) => items.length ? items.map(({ product, days }) => {
-    const quantity = product.quantity ?? totalStock(product.stockByLocation || {});
+  const entries = (items, expiredList) => items.length ? items.map(({ product, quantity, days }) => {
     return <div className="expiration-item-row" key={product.id}>
       <button type="button" className="expiration-item" onClick={() => onEdit(product)}>
         <span><strong>{product.name}</strong><small>{quantity} {product.unit || 'item'}{quantity === 1 ? '' : 's'}{product.location ? ` · ${product.location}` : ''}</small></span>

@@ -93,6 +93,8 @@ test('the expiry counts split expired food from food that ends this week', () =>
     product('0002', { expirationDate: date(3) }),
     product('0003', { expirationDate: date(30) }),
     product('0004'),
+    product('0005', { quantity: 0, expirationDate: date(-5) }),
+    product('0006', { quantity: -1, expirationDate: date(1) }),
   ]);
   assert.deepEqual(counts, { expired: 1, expiring: 1 });
 });
