@@ -25,6 +25,7 @@ import { ProductDialog } from './components/inventory/ProductDialog.jsx';
 import { ProductInfoDialog } from './components/inventory/ProductInfoDialog.jsx';
 import { DeleteInventoryDialog } from './components/inventory/DeleteInventoryDialog.jsx';
 import { CameraDialog } from './components/scanning/CameraDialog.jsx';
+import { ScannerModeDialog } from './components/ScannerModeDialog.jsx';
 
 const pageHeadings = {
   dashboard: ['Dashboard', 'Inventory totals, recent activity, and what needs using soon.'],
@@ -385,7 +386,7 @@ export function App({ signedInEmail, onSignOut }) {
         <span aria-hidden="true">{item.icon}</span>{item.label}{item.id === 'items' && <b>{data.products.length}</b>}
       </a>)}</nav>
       <div className="sidebar-bottom"><div className="server-status"><span className="status-dot"/><div><strong>Inventory saved</strong><small>{cloudAuth ? 'Shared household' : 'On this Mac'}</small></div></div><div className="sidebar-note">A little more organized,<br/>one scan at a time.</div></div></aside>
-    <main className="main"><header className="topbar"><div className="topbar-brand"><button type="button" className={`menu-toggle ${menuOpen ? 'is-open' : ''}`} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-controls="main-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><span/><span/><span/></button><Brand mobile/></div><div className="topbar-right"><span className="scan-pill" role="status">{scannerLabel}</span><span className="date-label">YOUR KITCHEN INVENTORY</span>
+    <main className="main"><header className="topbar"><div className="topbar-brand"><button type="button" className={`menu-toggle ${menuOpen ? 'is-open' : ''}`} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-controls="main-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><span/><span/><span/></button><Brand mobile/></div><div className="topbar-right"><button type="button" className="scan-pill" aria-haspopup="dialog" aria-label={`Scanner mode: ${scannerLabel}. Change scanner mode.`} onClick={() => setDialog({ type: 'scanner-mode' })}>{scannerLabel}<span aria-hidden="true">▾</span></button><span className="date-label">YOUR KITCHEN INVENTORY</span>
       <button className="avatar" type="button" aria-label="Open profile" onClick={event => navigatePage(event, 'profile')}>
         {signedInEmail?.[0]?.toUpperCase() || 'A'}
       </button>
@@ -415,6 +416,7 @@ export function App({ signedInEmail, onSignOut }) {
     {dialog?.type === 'product' && <ProductDialog key={dialog.product?.id || dialog.barcode || 'new'} existingProduct={dialog.product} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} initialCategory={dialog.initialCategory} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => setDialog(null)} onSkipExpiration={skipExpirationRequest} onSave={saveProduct}/>}
     {dialog?.type === 'info' && <ProductInfoDialog product={dialog.product} onClose={() => setDialog(null)}/>}
     {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} expiration={settingExpiration} error={error}/>}
+    {dialog?.type === 'scanner-mode' && <ScannerModeDialog action={action} destination={activeDestination} locations={scanLocations} busy={scannerBusy} onChoose={(mode, location) => { setDialog(null); scanner.chooseScanMode(mode, location); }} onClose={() => setDialog(null)}/>}
     {dialog?.type === 'delete-inventory' && <DeleteInventoryDialog reset={dialog.reset} onDelete={deleteInventory}
       onClose={() => { setDialog(null); refresh().catch(err => setError(err.message)); }}
       onComplete={() => { setDialog(null); requestAnimationFrame(() => window.scrollTo(0, 0)); }}

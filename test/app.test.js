@@ -42,12 +42,13 @@ async function loadApp() {
   if (appModule) return appModule;
   await mkdir(dir, { recursive: true });
   await build({
-    stdin: { contents: "export { App } from './src/App.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
     plugins: [stubPlugin],
   });
-  appModule = { App: (await import(pathToFileURL(outfile).href)).App };
+  const loaded = await import(pathToFileURL(outfile).href);
+  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog };
   return appModule;
 }
 
@@ -104,11 +105,29 @@ test('no dialog is open on the first render', async () => {
   assert.doesNotMatch(html, /class="toast"/);
 });
 
-test('the scanner mode pill shows on every page', async () => {
+test('the scanner mode pill is a button that opens the mode dialog on every page', async () => {
   for (const path of ['/', '/scan', '/items', '/profile']) {
     const { html } = await render(path, { signedInEmail: 'sam@example.com', onSignOut() {} });
-    assert.match(html, /class="scan-pill" role="status">Choose a destination</);
+    assert.match(html, /<button type="button" class="scan-pill" aria-haspopup="dialog" aria-label="Scanner mode: Choose a destination\. Change scanner mode\.">Choose a destination/);
   }
+});
+
+test('the scanner mode dialog offers every mode and marks the current destination', async () => {
+  stubBrowser('/');
+  const { ScannerModeDialog } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const html = renderToStaticMarkup(createElement(ScannerModeDialog, {
+    action: 'add', destination: 'Freezer', locations: ['Fridge', 'Freezer', 'Cabinets'],
+    busy: false, onChoose() {}, onClose() {},
+  }));
+  assert.match(html, /<h2 id="scanner-mode-title">Scanner mode<\/h2>/);
+  for (const label of ['Fridge', 'Freezer', 'Cabinets', '− Remove', 'Audit', 'Expiration']) {
+    assert.match(html, new RegExp(`>${label}<`));
+  }
+  assert.match(html, /aria-pressed="true"[^>]*>Freezer</);
+  assert.match(html, /aria-pressed="false"[^>]*>− Remove</);
+  assert.match(html, />＋ ADD TO</);
 });
 
 test('the app source still exports App', async () => {

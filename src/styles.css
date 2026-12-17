@@ -550,3 +550,20 @@ dialog.camera-dialog { width: min(100%, 460px); }
 
 /* A short note under a section heading. */
 .section-note { margin: 0; padding: 14px 16px; border: 1px solid #e8ebe5; border-radius: 12px; background: #fff; color: #7c877e; font-size: 11px; line-height: 1.5; }
+
+/* The scanner mode pill opens the mode dialog from the top bar. */
+button.scan-pill { border: 0; gap: 4px; cursor: pointer; }
+button.scan-pill:hover { background: #e3efe7; }
+button.scan-pill:focus-visible { outline: 2px solid #9db59a; outline-offset: 1px; }
+.scanner-mode-dialog { width: min(100%, 380px); }
+.scanner-mode-dialog .mode-menu { display: grid; gap: 8px; margin-top: 4px; }
+.scanner-mode-dialog .mode-label { display: block; margin: 2px 2px 6px; color: #667168; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
+.scanner-mode-dialog .mode-locations { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.scanner-mode-dialog .mode-locations button, .scanner-mode-dialog .mode-choice { border: 1px solid #dce5da; border-radius: 9px; background: #fff; color: #536357; font-size: 11px; font-weight: 700; padding: 9px 8px; text-align: left; }
+.scanner-mode-dialog .mode-choice { width: 100%; padding: 11px 12px; }
+.scanner-mode-dialog .mode-locations button[aria-pressed="true"], .scanner-mode-dialog .mode-choice[aria-pressed="true"] { border-color: #79a085; background: #eaf3eb; color: #29573e; }
+.scanner-mode-dialog button:disabled { cursor: default; opacity: .55; }
+@media (max-width: 680px) {
+  .topbar-right { gap: 8px; }
+  .scan-pill { max-width: 48vw; overflow: hidden; }
+}
