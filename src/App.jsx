@@ -26,7 +26,7 @@ import { ProductInfoDialog } from './components/inventory/ProductInfoDialog.jsx'
 import { DeleteInventoryDialog } from './components/inventory/DeleteInventoryDialog.jsx';
 import { CameraDialog } from './components/scanning/CameraDialog.jsx';
 import { ScannerModeDialog } from './components/ScannerModeDialog.jsx';
-import { scanModeCommand } from './scan-commands.js';
+import { applyScannerModeCommand, chooseScannerModeFromDialog, scanModeCommand } from './scan-commands.js';
 
 const pageHeadings = {
   dashboard: ['Dashboard', 'Inventory totals, recent activity, and what needs using soon.'],
@@ -98,15 +98,7 @@ export function App({ signedInEmail, onSignOut }) {
   const { scan, scanQueue } = useScanAction({
     refresh, applyAudit, auditIdRef, remember: expiration.remember, hasResolved: expiration.hasResolved,
     openExpirationRequest, announce, setError, setDialog, onScanFailed: setFailedScan,
-    onModeCommand: async command => {
-      const saved = await scanner.chooseScanMode(command.mode, command.location);
-      if (!saved) return;
-      const modeNames = { remove: 'Remove', audit: 'Audit', expiration: 'Expiration' };
-      const label = saved.mode === 'add'
-        ? saved.location ? `Add to ${saved.location}` : 'Add'
-        : modeNames[saved.mode] || saved.mode;
-      announce(`Scanner mode: ${label}`);
-    },
+    onModeCommand: command => applyScannerModeCommand(command, { chooseScanMode: scanner.chooseScanMode, announce }),
   });
 
   useEffect(() => {
@@ -416,7 +408,7 @@ export function App({ signedInEmail, onSignOut }) {
     {dialog?.type === 'product' && <ProductDialog key={dialog.product?.id || dialog.barcode || 'new'} existingProduct={dialog.product} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} initialCategory={dialog.initialCategory} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => setDialog(null)} onSkipExpiration={skipExpirationRequest} onSave={saveProduct}/>}
     {dialog?.type === 'info' && <ProductInfoDialog product={dialog.product} onClose={() => setDialog(null)}/>}
     {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} expiration={settingExpiration} error={error}/>}
-    {dialog?.type === 'scanner-mode' && <ScannerModeDialog action={action} destination={activeDestination} locations={scanLocations} busy={scannerBusy} onChoose={(mode, location) => { setDialog(null); scanner.chooseScanMode(mode, location); }} onClose={() => setDialog(null)}/>}
+    {dialog?.type === 'scanner-mode' && <ScannerModeDialog action={action} destination={activeDestination} locations={scanLocations} busy={scannerBusy} onChoose={(mode, location) => chooseScannerModeFromDialog({ mode, location, chooseScanMode: scanner.chooseScanMode, closeDialog: () => setDialog(null) })} onClose={() => setDialog(null)}/>}
     {dialog?.type === 'delete-inventory' && <DeleteInventoryDialog reset={dialog.reset} onDelete={deleteInventory}
       onClose={() => { setDialog(null); refresh().catch(err => setError(err.message)); }}
       onComplete={() => { setDialog(null); requestAnimationFrame(() => window.scrollTo(0, 0)); }}

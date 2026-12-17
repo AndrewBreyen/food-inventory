@@ -13,6 +13,27 @@ const modeCommands = {
 export function scanModeCommand(code) {
   return modeCommands[String(code || '').replace(/\s/g, '').toUpperCase()] || null;
 }
+const modeNames = { remove: 'Remove', audit: 'Audit', expiration: 'Expiration' };
+
+export function scannerModeAnnouncement(saved) {
+  if (!saved) return '';
+  const label = saved.mode === 'add'
+    ? saved.location ? `Add to ${saved.location}` : 'Add'
+    : modeNames[saved.mode] || saved.mode;
+  return `Scanner mode: ${label}`;
+}
+
+export async function applyScannerModeCommand(command, { chooseScanMode, announce }) {
+  const saved = await chooseScanMode(command.mode, command.location);
+  const message = scannerModeAnnouncement(saved);
+  if (message) announce(message);
+  return saved;
+}
+
+export function chooseScannerModeFromDialog({ mode, location, chooseScanMode, closeDialog }) {
+  closeDialog();
+  chooseScanMode(mode, location);
+}
 export const deleteAllConfirmation = 'DELETE ALL';
 export const inventoryResetBatchSize = 8;
 export const auditFeedLimit = 20;
