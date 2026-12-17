@@ -14,7 +14,7 @@ function StatIcon({ name, tone }) {
   </span>;
 }
 
-export function DashboardPage({ data, stats, view, onUseOne }) {
+export function DashboardPage({ data, stats, view }) {
   const {
     total, low, pendingScanTotal, locationTotals, activeCategoryTotals,
     activeLocationCount, datedFoods, expirationStats,
@@ -32,7 +32,6 @@ export function DashboardPage({ data, stats, view, onUseOne }) {
         <ExpirationSummary
           products={data.products}
           onEdit={onEditFood}
-          onUseOne={onUseOne}
           coverage={data.products.length ? `${datedFoods} of ${data.products.length} foods have a date` : ''}
         />
         <section className="location-summary" aria-labelledby="location-summary-heading">

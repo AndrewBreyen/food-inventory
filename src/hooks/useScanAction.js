@@ -1,15 +1,29 @@
 import { useCallback, useRef } from 'react';
 import { api, cloudAuth } from '../services/api.js';
 import { scanOutcome } from '../app/scan-outcome.js';
+import { scanModeCommand } from '../scan-commands.js';
 import { scanFeedback } from '../feedback.js';
 
 // Sends one scan and acts on the answer. Scans run one at a time, in order.
-export function useScanAction({ refresh, applyAudit, auditIdRef, remember, hasResolved, openExpirationRequest, announce, setError, setDialog, onScanFailed }) {
+export function useScanAction({ refresh, applyAudit, auditIdRef, remember, hasResolved, openExpirationRequest, announce, setError, setDialog, onScanFailed, onModeCommand }) {
   const scanQueue = useRef(Promise.resolve());
 
   const scan = useCallback((code, mode, location) => {
     const clean = String(code || '').replace(/\s/g, '');
     if (!clean) return;
+    // A mode QR code changes the scanner mode instead of adding stock.
+    const command = scanModeCommand(clean);
+    if (command) {
+      scanQueue.current = scanQueue.current.then(async () => {
+        try {
+          await onModeCommand?.(command);
+        } catch (e) {
+          scanFeedback(false);
+          setError(`Scan ${clean}: ${e.message}`);
+        }
+      });
+      return;
+    }
     const auditId = mode === 'audit' ? auditIdRef.current : undefined;
     scanQueue.current = scanQueue.current.then(async () => {
       if (auditId && auditId !== auditIdRef.current) return;
@@ -35,7 +49,7 @@ export function useScanAction({ refresh, applyAudit, auditIdRef, remember, hasRe
         }
       }
     });
-  }, [refresh, applyAudit, auditIdRef, remember, hasResolved, openExpirationRequest, announce, setError, setDialog, onScanFailed]);
+  }, [refresh, applyAudit, auditIdRef, remember, hasResolved, openExpirationRequest, announce, setError, setDialog, onScanFailed, onModeCommand]);
 
   return { scan, scanQueue };
 }

@@ -1,20 +1,21 @@
 import { categories, daysUntilExpiration } from './constants.js';
 import { stockLocations, scanLocations } from '../locations.js';
-import { testScanBarcode } from '../scan-commands.js';
+import { scanModeCommand, scannerModeOptions, testScanBarcode } from '../scan-commands.js';
 
-const scanLabels = { add: 'Add item', remove: 'Remove item', audit: 'Check barcode', expiration: 'Find product' };
-const scannerLabels = { remove: 'Remove', audit: 'Audit', expiration: 'Expiration' };
+const scanLabels = Object.fromEntries(scannerModeOptions.map(option => [option.id, option.submitLabel]));
+const scannerLabels = Object.fromEntries(scannerModeOptions.map(option => [option.id, option.label]));
 
 // The button states and the two labels that the scan page shows.
 export function scanControls({ action, settings, saving, resetInProgress, rememberedLocation, barcode }) {
   const destination = action === 'add' ? rememberedLocation : undefined;
   const busy = !settings || saving || resetInProgress;
   const disabled = busy || (action === 'add' && !destination);
+  const cleaned = barcode.replace(/\s/g, '');
   return {
     destination,
     busy,
     disabled,
-    submitDisabled: busy || (disabled && barcode.replace(/\s/g, '') !== testScanBarcode),
+    submitDisabled: busy || (disabled && cleaned !== testScanBarcode && !scanModeCommand(cleaned)),
     scanLabel: scanLabels[action],
     scannerLabel: action === 'add'
       ? destination ? `Add to ${destination}` : 'Choose a destination'

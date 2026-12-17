@@ -42,12 +42,13 @@ async function loadApp() {
   if (appModule) return appModule;
   await mkdir(dir, { recursive: true });
   await build({
-    stdin: { contents: "export { App } from './src/App.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
     plugins: [stubPlugin],
   });
-  appModule = { App: (await import(pathToFileURL(outfile).href)).App };
+  const loaded = await import(pathToFileURL(outfile).href);
+  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary, ScanPage: loaded.ScanPage };
   return appModule;
 }
 
@@ -104,7 +105,99 @@ test('no dialog is open on the first render', async () => {
   assert.doesNotMatch(html, /class="toast"/);
 });
 
+test('the scanner mode pill is a button that opens the mode dialog on every page', async () => {
+  for (const path of ['/', '/scan', '/items', '/profile']) {
+    const { html } = await render(path, { signedInEmail: 'sam@example.com', onSignOut() {} });
+    assert.match(html, /<button type="button" class="scan-pill" aria-haspopup="dialog" aria-label="Scanner mode: Choose a destination\. Change scanner mode\.">Choose a destination/);
+  }
+});
+
+test('the expired and expiring lists do not show a use one button', async () => {
+  stubBrowser('/');
+  const { ExpirationSummary } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const date = offset => {
+    const day = new Date();
+    day.setDate(day.getDate() + offset);
+    return day.toISOString().slice(0, 10);
+  };
+  const html = renderToStaticMarkup(createElement(ExpirationSummary, {
+    products: [
+      { id: '1', name: 'Old Milk', quantity: 2, location: 'Fridge', expirationDate: date(-2) },
+      { id: '2', name: 'Fresh Eggs', quantity: 3, location: 'Fridge', expirationDate: date(2) },
+    ],
+    onEdit() {},
+  }));
+  assert.match(html, /Old Milk/);
+  assert.match(html, /Fresh Eggs/);
+  assert.doesNotMatch(html, /Use one/);
+  assert.doesNotMatch(html, />−1</);
+});
+
+test('the scanner mode dialog offers every mode and marks the current destination', async () => {
+  stubBrowser('/');
+  const { ScannerModeDialog } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const html = renderToStaticMarkup(createElement(ScannerModeDialog, {
+    action: 'add', destination: 'Freezer', locations: ['Fridge', 'Freezer', 'Cabinets'],
+    busy: false, onChoose() {}, onClose() {},
+  }));
+  assert.match(html, /<h2 id="scanner-mode-title">Scanner mode<\/h2>/);
+  for (const label of ['Fridge', 'Freezer', 'Cabinets', '− Remove', 'Audit', 'Expiration']) {
+    assert.match(html, new RegExp(`>${label}<`));
+  }
+  assert.match(html, /aria-pressed="true"[^>]*>Freezer</);
+  assert.match(html, /aria-pressed="false"[^>]*>− Remove</);
+  assert.match(html, />＋ ADD TO</);
+});
+
+test('Quick scan uses scanner wording that works with any scanner', async () => {
+  stubBrowser('/');
+  const { ScanPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const props = scanner => ({
+    scanner: {
+      cloudAuth: true, saving: false, settings: { mode: 'add' }, label: 'Add to Fridge', action: 'add',
+      busy: false, chooseMode() {}, auditing: false, settingExpiration: false, disabled: false,
+      scanLabel: 'Add', rememberedLocation: '', ...scanner,
+    },
+    form: { open: false, setOpen() {}, inputRef: { current: null }, barcode: '', setBarcode() {}, submit() {}, submitDisabled: false },
+    locations: { list: ['Fridge', 'Freezer', 'Cabinets'], destination: 'Fridge', openDialog() {}, expiration: 'Fridge', setExpiration() {} },
+    audit: { feedError: '', scans: [], misses: [], dateFormat: { format: () => '' } },
+    expiration: { error: '', requests: [], shortDate: () => '', open() {} },
+  });
+  const render = scanner => renderToStaticMarkup(createElement(ScanPage, props(scanner)));
+  assert.match(render({ label: 'Choose a destination' }), /Scanner · Choose a destination/);
+  assert.match(render({ settings: null }), /Checking scanner mode…/);
+  assert.match(render({ saving: true }), /Setting scanner mode…/);
+  assert.match(render({ saving: true }), /Wait for the scanner mode to update before scanning\./);
+  for (const html of [render({}), render({ saving: true }), render({ settings: null })]) {
+    assert.doesNotMatch(html, /Eyoyo/);
+  }
+  const useScanner = await readFile('src/hooks/useScanner.js', 'utf8');
+  assert.match(useScanner, /Could not set the scanner mode\./);
+  assert.doesNotMatch(useScanner, /Eyoyo/);
+});
+
 test('the app source still exports App', async () => {
   const source = await readFile('src/App.jsx', 'utf8');
   assert.match(source, /export function App/);
+});
+
+test('the native apps keep sign-in tokens on the device; the website keeps them per tab', async () => {
+  const outfile = join(dir, 'sign-in-gate.mjs');
+  await build({
+    stdin: { contents: "export { usesNativeStorage } from './src/auth/SignInGate.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+    plugins: [stubPlugin],
+  });
+  const { usesNativeStorage } = await import(pathToFileURL(outfile).href);
+  assert.equal(usesNativeStorage('ios'), true);
+  assert.equal(usesNativeStorage('android'), true);
+  assert.equal(usesNativeStorage('aws'), false);
+  assert.equal(usesNativeStorage('github-pages'), false);
 });

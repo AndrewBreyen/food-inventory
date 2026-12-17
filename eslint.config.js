@@ -6,8 +6,8 @@ import reactHooks from 'eslint-plugin-react-hooks';
 export default [
   {
     ignores: [
-      'dist/**', 'dist-pages/**', 'dist-ios/**', 'node_modules/**',
-      '.aws-sam/**', '.build/**', 'ios/**', 'data/**', '.screenshots/**',
+      'dist/**', 'dist-pages/**', 'dist-mobile/**', 'node_modules/**',
+      '.aws-sam/**', '.build/**', 'ios/**', 'android/**', 'data/**', '.screenshots/**',
     ],
   },
   {

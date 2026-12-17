@@ -1,5 +1,5 @@
 {
   "appId": "com.andrewbreyen.foodinventory",
   "appName": "Food Inventory",
-  "webDir": "dist-ios"
+  "webDir": "dist-mobile"
 }
