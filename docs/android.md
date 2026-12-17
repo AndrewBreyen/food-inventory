@@ -11,7 +11,7 @@ Install dependencies once with `npm ci`. Then run these commands from the projec
 
 Set `JAVA_HOME` and `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) in your shell if Gradle cannot find Java or the Android SDK. The build makes a debug APK only; release signing is not configured.
 
-The app asks for camera access the first time you open the barcode scanner. The camera permission is declared in `android/app/src/main/AndroidManifest.xml`.
+The app asks for camera access the first time you open the barcode scanner. The camera permission is declared in `android/app/src/main/AndroidManifest.xml`. Android backups are off, so backup copies do not include sign-in tokens or inventory data.
 
 ## Built-in hardware scanner
 

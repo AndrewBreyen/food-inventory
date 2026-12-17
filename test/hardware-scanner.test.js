@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { barcodeFromScanEvent, isAndroidApp } from '../src/hooks/useHardwareScanner.js';
 
@@ -15,4 +16,9 @@ test('hardware scan events keep the barcode and drop whitespace', () => {
   assert.equal(barcodeFromScanEvent({ barcode: 123 }), null);
   assert.equal(barcodeFromScanEvent({}), null);
   assert.equal(barcodeFromScanEvent(null), null);
+});
+
+test('Android backups do not include app data or sign-in tokens', async () => {
+  const manifest = await readFile('android/app/src/main/AndroidManifest.xml', 'utf8');
+  assert.match(manifest, /android:allowBackup="false"/);
 });
