@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyScannerModeCommand, scanModeCommand } from '../src/scan-commands.js';
+import { applyScannerModeCommand, scanModeCommand, scanModes, scannerModeOptions } from '../src/scan-commands.js';
+
+test('scanner mode options are the single list of modes and labels', () => {
+  assert.deepEqual(scanModes, ['add', 'remove', 'audit', 'expiration']);
+  assert.deepEqual(scannerModeOptions.map(option => option.id), scanModes);
+  assert.deepEqual(scannerModeOptions.map(option => option.label), ['Add', 'Remove', 'Audit', 'Expiration']);
+  assert.deepEqual(scannerModeOptions.map(option => option.buttonLabel), ['＋ Add', '− Remove', 'Audit', 'Expiration']);
+  assert.deepEqual(scannerModeOptions.map(option => option.submitLabel), ['Add item', 'Remove item', 'Check barcode', 'Find product']);
+});
 
 test('mode QR labels map to a scanner mode and destination', () => {
   assert.deepEqual(scanModeCommand('PANTRY-MODE-ADD'), { mode: 'add' });

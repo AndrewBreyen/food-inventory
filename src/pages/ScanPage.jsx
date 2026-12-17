@@ -1,3 +1,5 @@
+import { scannerModeOptions } from '../scan-commands.js';
+
 export function ScanPage({ scanner, form, locations, audit, expiration }) {
   const {
     cloudAuth, saving: savingScanner, settings: scannerSettings, label: scannerLabel, action,
@@ -25,10 +27,11 @@ export function ScanPage({ scanner, form, locations, audit, expiration }) {
             </div>
             <div className="scan-actions">
               <div className="segmented" role="group" aria-label="Scan action">
-                <button className={action === 'add' ? 'selected' : ''} aria-pressed={action === 'add'} disabled={scannerBusy} onClick={() => chooseMode('add')}>＋ Add</button>
-                <button className={action === 'remove' ? 'selected remove-selected' : ''} aria-pressed={action === 'remove'} disabled={scannerBusy} onClick={() => chooseMode('remove')}>− Remove</button>
-                <button className={auditing ? 'selected' : ''} aria-pressed={auditing} disabled={scannerBusy} onClick={() => chooseMode('audit')}>Audit</button>
-                <button className={settingExpiration ? 'selected' : ''} aria-pressed={settingExpiration} disabled={scannerBusy} onClick={() => chooseMode('expiration')}>Expiration</button>
+                {scannerModeOptions.map(option => {
+                  const active = action === option.id;
+                  const className = active ? (option.id === 'remove' ? 'selected remove-selected' : 'selected') : '';
+                  return <button key={option.id} className={className} aria-pressed={active} disabled={scannerBusy} onClick={() => chooseMode(option.id)}>{option.buttonLabel}</button>;
+                })}
               </div>
               <button className="button button-camera" disabled={scanDisabled} onClick={() => openDialog({ type: 'camera' })}><span aria-hidden="true">▣</span> Camera</button>
             </div>

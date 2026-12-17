@@ -17,6 +17,6 @@ The app asks for camera access the first time you open the barcode scanner. The 
 
 On a handheld with its own scan engine, set the scan service to send scans as a broadcast. The app listens for these broadcasts and sends each barcode through the same path as the camera scanner. The scan works from any page, stays on that page, and uses the current mode and destination. The mode pill in the top bar shows the active mode on every page. Tap it to change the scanner mode or the Add destination. You can also scan the mode QR labels from [docs/scanner.md](scanner.md) (such as `PANTRY-MODE-FRIDGE` or `PANTRY-MODE-REMOVE`) with the camera or the built-in scanner to change the mode.
 
-The YK927 / Athesi E55 runs `com.atao.hcscan`, which sends `com.hc.scan`. The app also listens for common broadcast actions from other handhelds. To check what the scan service sends, run `adb logcat -s FoodInventoryScan` while you scan.
+The YK927 / Athesi E55 runs `com.atao.hcscan`, which sends `com.hc.scan`. The app also listens for common broadcast actions from other handhelds.
 
 The app reads its API and Cognito settings from `public-android/runtime-config.json`, which is built into the app. A new stack URL means a rebuild with `npm run android:sync` and a new install.

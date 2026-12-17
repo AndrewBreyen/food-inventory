@@ -1,6 +1,12 @@
 export const testScanBarcode = 'PANTRY-TEST-SCAN';
 export const testScanResult = { status: 'test_scan', message: 'Scan successful' };
-export const scanModes = ['add', 'remove', 'audit', 'expiration'];
+export const scannerModeOptions = [
+  { id: 'add', label: 'Add', buttonLabel: '＋ Add', submitLabel: 'Add item' },
+  { id: 'remove', label: 'Remove', buttonLabel: '− Remove', submitLabel: 'Remove item' },
+  { id: 'audit', label: 'Audit', buttonLabel: 'Audit', submitLabel: 'Check barcode' },
+  { id: 'expiration', label: 'Expiration', buttonLabel: 'Expiration', submitLabel: 'Find product' },
+];
+export const scanModes = scannerModeOptions.map(option => option.id);
 const modeCommands = {
   'PANTRY-MODE-ADD': { mode: 'add' },
   'PANTRY-MODE-REMOVE': { mode: 'remove' },
@@ -13,7 +19,7 @@ const modeCommands = {
 export function scanModeCommand(code) {
   return modeCommands[String(code || '').replace(/\s/g, '').toUpperCase()] || null;
 }
-const modeNames = { add: 'Add', remove: 'Remove', audit: 'Audit', expiration: 'Expiration' };
+const modeNames = Object.fromEntries(scannerModeOptions.map(option => [option.id, option.label]));
 
 export async function applyScannerModeCommand(command, { chooseScanMode, announce }) {
   const saved = await chooseScanMode(command.mode, command.location);

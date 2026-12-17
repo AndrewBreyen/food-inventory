@@ -5,7 +5,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Bundle;
-import android.util.Log;
 
 import androidx.core.content.ContextCompat;
 
@@ -22,7 +21,6 @@ import java.util.Locale;
  */
 @CapacitorPlugin(name = "HardwareScanner")
 public class HardwareScannerPlugin extends Plugin {
-    private static final String TAG = "FoodInventoryScan";
     private static final String[] ACTIONS = {
         "com.hc.scan",
         "com.android.server.scannerservice.broadcast",
@@ -41,7 +39,6 @@ public class HardwareScannerPlugin extends Plugin {
             @Override
             public void onReceive(Context context, Intent intent) {
                 String code = extractBarcode(intent);
-                Log.i(TAG, "action=" + intent.getAction() + " barcode=" + code + " extras=" + describeExtras(intent));
                 if (code == null || code.isEmpty()) return;
                 JSObject data = new JSObject();
                 data.put("barcode", code);
@@ -108,14 +105,4 @@ public class HardwareScannerPlugin extends Plugin {
         return null;
     }
 
-    private static String describeExtras(Intent intent) {
-        Bundle extras = intent.getExtras();
-        if (extras == null) return "none";
-        StringBuilder builder = new StringBuilder();
-        for (String key : extras.keySet()) {
-            if (builder.length() > 0) builder.append(", ");
-            builder.append(key).append("=").append(extras.get(key));
-        }
-        return builder.toString();
-    }
 }
