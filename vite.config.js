@@ -29,7 +29,10 @@ export default defineConfig(({ mode, command }) => ({
     publicDir: 'public-aws',
   } : mode === 'ios' ? {
     publicDir: 'public-ios',
-    build: { outDir: 'dist-ios' },
+    build: { outDir: 'dist-mobile' },
+  } : mode === 'android' ? {
+    publicDir: 'public-android',
+    build: { outDir: 'dist-mobile' },
   } : {}),
   server: {
     ...localHttps(command, mode),

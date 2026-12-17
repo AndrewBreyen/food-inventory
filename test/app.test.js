@@ -108,3 +108,18 @@ test('the app source still exports App', async () => {
   const source = await readFile('src/App.jsx', 'utf8');
   assert.match(source, /export function App/);
 });
+
+test('the native apps keep sign-in tokens on the device; the website keeps them per tab', async () => {
+  const outfile = join(dir, 'sign-in-gate.mjs');
+  await build({
+    stdin: { contents: "export { usesNativeStorage } from './src/auth/SignInGate.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
+    external: ['react', 'react-dom', 'react/jsx-runtime'],
+    plugins: [stubPlugin],
+  });
+  const { usesNativeStorage } = await import(pathToFileURL(outfile).href);
+  assert.equal(usesNativeStorage('ios'), true);
+  assert.equal(usesNativeStorage('android'), true);
+  assert.equal(usesNativeStorage('aws'), false);
+  assert.equal(usesNativeStorage('github-pages'), false);
+});

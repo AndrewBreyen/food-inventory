@@ -19,7 +19,7 @@ Run `./launch.sh --help` for the options. See [docs/development.md](docs/develop
 - `src/` is the React app. It calls one `/api` contract, so the same code runs on local data and on AWS.
 - `server/` holds the API routes. `server/index.mjs` serves them with a JSON file for local use. `server/lambda-entry.mjs` runs them in Lambda and checks the Cognito ID token.
 - `infra/food-inventory.yaml` is the AWS SAM stack: Lambda, a Function URL, and four DynamoDB tables. The stack reuses the household Cognito user pool.
-- `public-pages/`, `public-aws/`, and `public-ios/` hold the runtime config for each build. The `ApiUrl` stack output goes in all three as `apiBaseUrl`.
+- `public-pages/`, `public-aws/`, `public-ios/`, and `public-android/` hold the runtime config for each build. The `ApiUrl` stack output goes in all four as `apiBaseUrl`.
 - `data/` is local test data and is not in Git.
 - `test/` holds the tests. `./test.sh` enforces the coverage limits.
 
@@ -38,4 +38,5 @@ Run `./launch.sh --help` for the options. See [docs/development.md](docs/develop
 - [Deploy the stack and publish the site](docs/deploy.md)
 - [Scanner, Home Assistant, and Eyoyo labels](docs/scanner.md)
 - [Install on an iPhone](docs/ios.md)
+- [Build the Android app](docs/android.md)
 - [Local development](docs/development.md)

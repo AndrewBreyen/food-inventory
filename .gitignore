@@ -1,7 +1,7 @@
 node_modules/
 dist/
 dist-pages/
-dist-ios/
+dist-mobile/
 .build/
 inventory-api.zip
 data/inventory.json

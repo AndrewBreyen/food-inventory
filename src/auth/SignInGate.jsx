@@ -8,6 +8,10 @@ import { cloudAuth, configureApi } from '../services/api.js';
 import { clearCachedInventory, startInventoryPrefetch } from '../hooks/useInventory.js';
 import { fetchRuntimeConfig } from './runtime-config.js';
 
+export function usesNativeStorage(mode) {
+  return mode === 'ios' || mode === 'android';
+}
+
 export function SignInGate({ children, runtimeConfig }) {
   const [user, setUser] = useState(undefined);
   const [email, setEmail] = useState('');
@@ -24,7 +28,7 @@ export function SignInGate({ children, runtimeConfig }) {
       if (!config?.userPoolId || !config?.userPoolClientId) return setUser(null);
       configureApi({ authenticated: true, baseUrl: config.apiBaseUrl || '' });
       Amplify.configure({ Auth: { Cognito: { userPoolId: config.userPoolId, userPoolClientId: config.userPoolClientId, loginWith: { email: true } } } });
-      cognitoUserPoolsTokenProvider.setKeyValueStorage(import.meta.env.MODE === 'ios' ? defaultStorage : sessionStorage);
+      cognitoUserPoolsTokenProvider.setKeyValueStorage(usesNativeStorage(import.meta.env.MODE) ? defaultStorage : sessionStorage);
       try {
         // The inventory request needs the session, so it starts as soon as the
         // session exists and runs beside the sign-in check, not after it.
