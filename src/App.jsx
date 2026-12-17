@@ -12,6 +12,7 @@ import { useAuditFeed } from './hooks/useAuditFeed.js';
 import { useExpirationQueue } from './hooks/useExpirationQueue.js';
 import { useInventory } from './hooks/useInventory.js';
 import { useScanAction } from './hooks/useScanAction.js';
+import { useHardwareScanner } from './hooks/useHardwareScanner.js';
 import { useScanner } from './hooks/useScanner.js';
 import { useScannerEvents } from './hooks/useScannerEvents.js';
 import { Brand } from './components/Brand.jsx';
@@ -335,6 +336,26 @@ export function App({ signedInEmail, onSignOut }) {
     if (!auditing) setDialog(null);
     if (!scanDisabled) scan(code, action, activeDestination);
   }, [action, activeDestination, auditing, scan, scanDisabled]);
+
+  // A scan from the built-in hardware engine works from any page. It opens
+  // the Scan page and uses the current mode and destination.
+  useHardwareScanner({
+    onScan: code => {
+      if (page !== 'scan') {
+        window.history.pushState({}, '', pageUrl('scan'));
+        setPage('scan');
+        setMenuOpen(false);
+      }
+      if (scanDisabled) {
+        setError(action === 'add' && !activeDestination
+          ? 'Choose Fridge, Freezer, or Cabinets before scanning.'
+          : 'Wait for the scanner to be ready, then scan again.');
+        return;
+      }
+      setFailedScan(null);
+      cameraScan(code);
+    },
+  });
 
   const [heading, subtitle] = pageHeadings[page];
   const onEditFood = product => setDialog({ type: 'product', product });

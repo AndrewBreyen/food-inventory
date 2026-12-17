@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { barcodeFromScanEvent, isAndroidApp } from '../src/hooks/useHardwareScanner.js';
+
+test('only the Android app listens for hardware scans', () => {
+  assert.equal(isAndroidApp('android', true), true);
+  assert.equal(isAndroidApp('ios', true), false);
+  assert.equal(isAndroidApp('web', false), false);
+  assert.equal(isAndroidApp('android', false), false);
+});
+
+test('hardware scan events keep the barcode and drop whitespace', () => {
+  assert.equal(barcodeFromScanEvent({ barcode: ' 852789008087\n' }), '852789008087');
+  assert.equal(barcodeFromScanEvent({ barcode: '   ' }), null);
+  assert.equal(barcodeFromScanEvent({ barcode: 123 }), null);
+  assert.equal(barcodeFromScanEvent({}), null);
+  assert.equal(barcodeFromScanEvent(null), null);
+});

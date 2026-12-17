@@ -13,4 +13,10 @@ Set `JAVA_HOME` and `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) in your shell if Grad
 
 The app asks for camera access the first time you open the barcode scanner. The camera permission is declared in `android/app/src/main/AndroidManifest.xml`.
 
+## Built-in hardware scanner
+
+On a handheld with its own scan engine, set the scan service to send scans as a broadcast. The app listens for these broadcasts and sends each barcode through the same path as the camera scanner. The scan works from any page and opens the Scan page with the current mode and destination.
+
+The YK927 / Athesi E55 runs `com.atao.hcscan`, which sends `com.hc.scan`. The app also listens for common broadcast actions from other handhelds. To check what the scan service sends, run `adb logcat -s FoodInventoryScan` while you scan.
+
 The app reads its API and Cognito settings from `public-android/runtime-config.json`, which is built into the app. A new stack URL means a rebuild with `npm run android:sync` and a new install.
