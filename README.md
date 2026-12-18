@@ -4,7 +4,7 @@ A household food inventory app with barcode scanning, expiration dates, and audi
 
 ## Start
 
-Use Node.js 22.12 or newer.
+Use Node.js 24 or newer.
 
 ```sh
 npm install

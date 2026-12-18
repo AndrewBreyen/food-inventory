@@ -1,6 +1,6 @@
 # Local development
 
-Use Node.js 22.12 or newer (`.nvmrc` points to 22).
+Use Node.js 24 or newer (`.nvmrc` points to 24).
 
 ```sh
 npm install

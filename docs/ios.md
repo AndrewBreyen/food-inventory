@@ -1,6 +1,6 @@
 # Install on an iPhone
 
-The iOS app bundles the inventory interface locally and connects to the hosted API. Building and installing it requires a Mac with Xcode, Node.js 22 or newer, and an iPhone paired with the Mac.
+The iOS app bundles the inventory interface locally and connects to the hosted API. Building and installing it requires a Mac with Xcode, Node.js 24 or newer, and an iPhone paired with the Mac.
 
 Install dependencies once with `npm ci`. Configure your Apple development team and device ID in the Git-ignored `.env.ios.local` file:
 
