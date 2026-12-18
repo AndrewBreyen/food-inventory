@@ -3,9 +3,11 @@ dist/
 dist-pages/
 dist-mobile/
 .build/
+.aws-sam/
 inventory-api.zip
 data/inventory.json
 data/inventory.json.tmp
+docs/private/
 .env
 .env.ios.local
 .local-certs/

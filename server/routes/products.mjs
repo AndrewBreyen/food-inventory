@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import foodFacts from '../open-food-facts.cjs';
 import { addProductLot, lotsWithDate, productLots, productsWithLots, validExpirationDate } from '../../src/expiration.js';
 import { initialStock, locationName } from '../../src/locations.js';
-import { clean, getItem, home, json, productRow, store } from './shared.mjs';
+import { parseProductInput } from '../validation.mjs';
+import { getItem, home, json, productRow, store } from './shared.mjs';
 import { deleteExpirationRequest, deletePending, expirationKey, initialEvents, resolveExpirationRequest, stockEvent, writeEvent } from './writes.mjs';
 
 const { canLookUpBarcode, lookUpBarcode } = foodFacts;
@@ -19,30 +20,31 @@ export async function productLookupRoute(path) {
 
 // POST /api/products: create, edit, or answer an expiration prompt.
 export async function productsRoute(input, write) {
-  const barcode = clean(input.barcode);
-  const { expirationRequestId, expirationDate } = input;
+  const parsed = parseProductInput(input);
+  if (!parsed.ok) return json(400, { error: parsed.error });
+  const { barcode, quantity: requestedQuantity, pendingDelta, productId, expirationRequestId } = parsed.values;
+  const { expirationDate } = input;
   const fromExpiration = expirationRequestId !== undefined;
-  if (!input.name?.trim()) return json(400, { error: 'Product name is required.' });
-  if (fromExpiration && (!barcode || Buffer.byteLength(barcode) > 1000 || typeof expirationRequestId !== 'string' || !expirationRequestId)) {
-    return json(400, { error: 'An expiration scan is required.' });
-  }
+  if (fromExpiration && (!barcode || !expirationRequestId)) return json(400, { error: 'An expiration scan is required.' });
   if (expirationDate !== undefined && !validExpirationDate(expirationDate)) return json(400, { error: 'Enter a valid expiration date.' });
-  const requestedQuantity = Math.max(0, Number(input.quantity || 0));
-  if (!Number.isFinite(requestedQuantity)) return json(400, { error: 'Enter a valid quantity.' });
   const now = new Date().toISOString();
-  const id = barcode || input.productId || randomUUID();
+  const id = barcode || productId || randomUUID();
   const key = { pk: home, sk: `PRODUCT#${id}` };
   const pendingKey = { pk: home, sk: `PENDING#${barcode}` };
   const [old, foundPending, prompt] = barcode ? await Promise.all([
     getItem(key), getItem(pendingKey), fromExpiration ? getItem(expirationKey(expirationRequestId)) : null,
-  ]) : input.productId ? [await getItem(key), null, null] : [];
+  ]) : productId ? [await getItem(key), null, null] : [];
   const pending = fromExpiration && !prompt?.afterAdd ? null : foundPending;
-  if (input.productId && (!old || old.id !== input.productId)) return json(404, { error: 'This food no longer exists. Refresh and try again.' });
+  if (productId && (!old || old.id !== productId)) return json(404, { error: 'This food no longer exists. Refresh and try again.' });
   if (fromExpiration && (prompt?.id !== expirationRequestId || prompt.barcode !== barcode)) return json(409, { error: 'This expiration prompt has already been handled.' });
   if (fromExpiration && !prompt.afterAdd && !expirationDate) return json(400, { error: 'Enter a valid expiration date.' });
   const details = {
-    name: input.name.trim(), brand: (input.brand || '').trim(), category: input.category || old?.category || 'Other',
-    location: locationName(input.location || old?.location) || 'Cabinets', unit: input.unit || old?.unit || 'item', updatedAt: now,
+    name: parsed.values.name,
+    brand: parsed.values.brand || '',
+    category: parsed.values.category || old?.category || 'Other',
+    location: locationName(parsed.values.location || old?.location) || 'Cabinets',
+    unit: parsed.values.unit || old?.unit || 'item',
+    updatedAt: now,
   };
   if (old) {
     if (fromExpiration) return resolveExpirationRequest(write, {
@@ -51,14 +53,14 @@ export async function productsRoute(input, write) {
       name: details.name, brand: details.brand, category: details.category,
       unit: details.unit, updatedAt: now,
     } : null, prompt);
-    if (input.productId) return await editProduct(input, old, details, key, expirationDate, now, write);
+    if (productId) return await editProduct({ productId, moveStockFrom: parsed.values.moveStockFrom }, old, details, key, expirationDate, now, write);
     const saved = await store.update({ sk: key.sk }, { set: details, if: { createdAt: old.createdAt } });
     return json(201, { product: productRow(saved) });
   }
-  const startingQuantity = fromExpiration && prompt?.afterAdd && input.pendingDelta === undefined
+  const startingQuantity = fromExpiration && prompt?.afterAdd && pendingDelta === undefined
     ? Math.max(requestedQuantity, pending?.delta ?? pending?.count ?? 0) : requestedQuantity;
   const product = {
-    id, barcode, ...details, ...initialStock(pending, details.location, startingQuantity, input.pendingDelta), createdAt: now,
+    id, barcode, ...details, ...initialStock(pending, details.location, startingQuantity, pendingDelta), createdAt: now,
   };
   // A food can come back with its old date, for example when an undo puts it back.
   if (expirationDate) {

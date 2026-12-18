@@ -106,10 +106,20 @@ test('a busy or broken database gets a plain answer', async t => {
 
   db.failNext(new Error('boom'));
   const failed = await get('/api/state');
-  assert.equal(failed.statusCode, 400);
+  assert.equal(failed.statusCode, 500);
   assert.equal(JSON.parse(failed.body).error, 'Request failed. Please try again.');
 
   const unknown = await get('/api/nothing');
   assert.equal(unknown.statusCode, 404);
   assert.deepEqual(JSON.parse(unknown.body), { error: 'Not found.' });
+});
+
+test('malformed JSON or a non-object body gets a bad request', async () => {
+  const malformed = await handler({ rawPath: '/api/state', body: '{', requestContext: { http: { method: 'POST' } } });
+  assert.equal(malformed.statusCode, 400);
+  assert.deepEqual(JSON.parse(malformed.body), { error: 'Invalid request body.' });
+
+  const array = await handler({ rawPath: '/api/products', body: '[]', requestContext: { http: { method: 'POST' } } });
+  assert.equal(array.statusCode, 400);
+  assert.deepEqual(JSON.parse(array.body), { error: 'Request body must be a JSON object.' });
 });

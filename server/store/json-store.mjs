@@ -33,11 +33,12 @@ export function jsonStore(filePath) {
   }
 
   // Newest first, with the same 20 second overlap window as the DynamoDB driver.
-  async function recentEvents(limit, since) {
+  async function recentEvents(limit, since, { source } = {}) {
     const cursor = Date.parse(since);
     const start = Number.isFinite(cursor) ? new Date(Math.max(0, Math.min(cursor, Date.now()) - 20_000)).toISOString() : null;
     return (await readMany('EVENT#'))
       .filter(event => !start || event.at >= start)
+      .filter(event => !source || event.source === source)
       .sort((a, b) => b.at.localeCompare(a.at))
       .slice(0, limit);
   }

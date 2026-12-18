@@ -1,21 +1,25 @@
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { handler as inventoryRoutes } from './aws-handler.mjs';
-import { authorizedScanner, json, scannerPath } from './routes/shared.mjs';
+import { authorizedScanner, json, requestOrigin, scannerPath } from './routes/shared.mjs';
 
 // The function URL has no authorizer, so this entry checks the Cognito ID token
 // before it calls the routes. The routes keep reading the claims from
 // `requestContext.authorizer.jwt.claims`, the same shape API Gateway supplied.
 const unauthorized = () => json(401, { error: 'Sign in again to continue.' });
-const preflight = {
-  statusCode: 204,
-  headers: {
-    'access-control-allow-origin': '*',
-    'access-control-allow-methods': 'GET, POST, OPTIONS',
-    'access-control-allow-headers': 'authorization, content-type',
-    'access-control-max-age': '3600',
-  },
-  body: '',
-};
+function preflight(event) {
+  const origin = requestOrigin(event);
+  return {
+    statusCode: 204,
+    headers: {
+      ...(origin && { 'access-control-allow-origin': origin }),
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'access-control-allow-headers': 'authorization, content-type',
+      'access-control-max-age': '3600',
+      vary: 'Origin',
+    },
+    body: '',
+  };
+}
 
 function clientIds() {
   return [process.env.COGNITO_CLIENT_ID, process.env.COGNITO_PAGES_CLIENT_ID].filter(Boolean);
@@ -48,7 +52,7 @@ export function createHandler(verify = verifyIdToken) {
   return async event => {
     const method = event.requestContext?.http?.method || 'GET';
     const path = event.rawPath || '';
-    if (method === 'OPTIONS') return preflight;
+    if (method === 'OPTIONS') return preflight(event);
     if (method === 'GET' && path === '/api/health') return json(200, { ok: true });
     // Home Assistant has no Cognito account; it uses its own scanner token.
     if (method === 'POST' && path === scannerPath) {

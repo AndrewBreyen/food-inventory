@@ -7,7 +7,7 @@ Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: GitHub Pages app -> Function URL/JWT -> Lambda -> DynamoDB Products/Events/Scans/Settings tables; Cognito SRP login
+    arch: GitHub Pages app -> Function URL/JWT -> Lambda -> DynamoDB Products/Events/Scans/Settings tables; Cognito SRP and hosted authorization-code login
     must:
       - Keep browser AWS credentials out of the app; call only the JWT-protected API
       - Keep HOME#primary partition key stable unless all stored inventory is migrated
@@ -31,15 +31,9 @@ Parameters:
     Default: ''
     AllowedPattern: '^$|^[a-z0-9-]+_[A-Za-z0-9]+$'
     Description: ID of a retained Cognito user pool to reuse instead of creating a pool.
-  GitHubPagesUserPoolClientId:
-    Type: String
-    Default: ''
-    AllowedPattern: '^([a-zA-Z0-9]+)?$'
-    Description: Optional public OAuth client ID in the household user pool for GitHub Pages.
 Conditions:
   HasExistingHouseholdUserPool: !Not [!Equals [!Ref ExistingHouseholdUserPoolId, '']]
   CreateHouseholdUserPool: !Equals [!Ref ExistingHouseholdUserPoolId, '']
-  HasGitHubPagesClient: !Not [!Equals [!Ref GitHubPagesUserPoolClientId, '']]
 Resources:
   ProductsTable:
     Type: AWS::DynamoDB::Table
@@ -172,6 +166,9 @@ Resources:
         RecoveryMechanisms:
           - Name: verified_email
             Priority: 1
+      MfaConfiguration: OPTIONAL
+      EnabledMfas:
+        - SOFTWARE_TOKEN_MFA
       Policies:
         PasswordPolicy:
           MinimumLength: 12
@@ -205,6 +202,34 @@ Resources:
         AccessToken: minutes
         IdToken: minutes
         RefreshToken: days
+  GitHubPagesWebClient:
+    Type: AWS::Cognito::UserPoolClient
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Public GitHub Pages client uses the OAuth authorization code flow with PKCE at the hosted domain
+        must:
+          - Keep GenerateSecret false and the callback and logout URLs equal to the Pages site URL
+          - Keep the authorization code flow and openid/email scopes aligned with PagesSignInGate
+    Properties:
+      UserPoolId: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]
+      ClientName: !Sub ${InventoryRuntimeNamePrefix}-GitHubPages
+      GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+      CallbackURLs:
+        - https://andrewbreyen.github.io/food-inventory/
+      LogoutURLs:
+        - https://andrewbreyen.github.io/food-inventory/
+      SupportedIdentityProviders:
+        - COGNITO
+      ExplicitAuthFlows:
+        - ALLOW_REFRESH_TOKEN_AUTH
   InventoryLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -306,6 +331,7 @@ Resources:
       Role: !GetAtt InventoryLambdaRole.Arn
       MemorySize: 256
       Timeout: 10
+      ReservedConcurrentExecutions: 5
       LoggingConfig:
         LogGroup: !Ref InventoryLogGroup
       Environment:
@@ -317,7 +343,7 @@ Resources:
           SCANNER_TOKEN_SHA256: !Ref ScannerTokenSha256
           COGNITO_USER_POOL_ID: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]
           COGNITO_CLIENT_ID: !Ref HouseholdWebClient
-          COGNITO_PAGES_CLIENT_ID: !If [HasGitHubPagesClient, !Ref GitHubPagesUserPoolClientId, '']
+          COGNITO_PAGES_CLIENT_ID: !Ref GitHubPagesWebClient
       Description: Household inventory API used by the React pantry app
       Tags:
         App: pantry-food-inventory
@@ -339,7 +365,10 @@ Resources:
           - GET
           - POST
         AllowOrigins:
-          - '*'
+          - https://andrewbreyen.github.io
+          - capacitor://localhost
+          - https://localhost
+          - http://localhost
         MaxAge: 3600
   # A public Function URL needs both permissions: one for the URL call and one
   # for the function invoke behind it.
@@ -379,3 +408,6 @@ Outputs:
   UserPoolClientId:
     Description: Public Cognito client ID used by the React app.
     Value: !Ref HouseholdWebClient
+  GitHubPagesUserPoolClientId:
+    Description: Public Cognito client ID used by the GitHub Pages app.
+    Value: !Ref GitHubPagesWebClient

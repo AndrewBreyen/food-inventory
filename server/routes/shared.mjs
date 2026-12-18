@@ -7,6 +7,16 @@ import { scanLocation } from '../../src/locations.js';
 import { legacyAuditId, scanModes } from '../../src/scan-commands.js';
 
 export const scannerPath = '/api/integrations/home-assistant/scans';
+export const allowedOrigins = [
+  'https://andrewbreyen.github.io',
+  'capacitor://localhost',
+  'https://localhost',
+  'http://localhost',
+];
+export function requestOrigin(event) {
+  const origin = event.headers?.origin || event.headers?.Origin;
+  return allowedOrigins.includes(origin) ? origin : null;
+}
 export const home = 'HOME#primary';
 export const scannerModeKey = { pk: home, sk: 'SETTINGS#SCANNER' };
 
@@ -56,7 +66,7 @@ export const clean = value => String(value || '').replace(/\s/g, '');
 // Reads go through the storage layer. Both drivers answer the same calls.
 export const getItem = (key, options) => store.readOne(key, options);
 export const rows = (prefix, consistentRead = true) => store.readMany(prefix, { consistentRead });
-export const recentEvents = (limit, since) => store.recentEvents(limit, since);
+export const recentEvents = (limit, since, options) => store.recentEvents(limit, since, options);
 
 export const productRow = item => { const { pk, sk, kind, revision, ...product } = item; return product; };
 export const eventRow = item => { const { pk, sk, kind, ...event } = item; return event; };

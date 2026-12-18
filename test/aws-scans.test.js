@@ -242,3 +242,21 @@ test('scans without a barcode and audits from an ended audit are rejected', asyn
   assert.equal(JSON.parse(endedAudit.body).error, 'This audit has already ended.');
   assert.equal(writes.length, 0);
 });
+
+test('scan input rejects fractions, huge quantities, long barcodes, and non-text values', async t => {
+  const db = fakeDb();
+  db.install(t);
+
+  const checks = [
+    [{ action: 'add', barcode: '0001', quantity: 1.5 }, 'Enter a valid scan quantity.'],
+    [{ action: 'add', barcode: '0001', quantity: 10000 }, 'Enter a valid scan quantity.'],
+    [{ action: 'add', barcode: '0001', quantity: 'many' }, 'Enter a valid scan quantity.'],
+    [{ action: 'add', barcode: 'x'.repeat(1001) }, 'Barcode is too long.'],
+    [{ action: 'add', barcode: 123 }, 'Barcode must be text.'],
+  ];
+  for (const [body, error] of checks) {
+    const response = await post(body);
+    assert.equal(response.statusCode, 400, JSON.stringify(body));
+    assert.equal(JSON.parse(response.body).error, error);
+  }
+});

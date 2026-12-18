@@ -17,7 +17,7 @@ export async function stateRoute(event) {
   if (query.scannerEvents === '1') {
     // Overlap polls because a scan's timestamp is assigned before its write reaches DynamoDB.
     const nextSince = new Date().toISOString();
-    const events = await recentEvents(50, query.since);
+    const events = await recentEvents(50, query.since, { source: 'scanner' });
     return json(200, { events: events.map(eventRow).filter(item => item.source === 'scanner'), nextSince });
   }
   if (query.scanner === '1') {

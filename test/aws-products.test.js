@@ -100,6 +100,24 @@ test('editing a product can move its stock to another location', async t => {
   assert.deepEqual(events.map(event => event.delta).sort(), [-2, 2]);
 });
 
+test('editing a product with lots moves and re-dates them', async t => {
+  const lotProduct = milk({
+    expirationDate: '2026-02-01',
+    lots: [{ expirationDate: '2026-02-01', quantity: 2, location: 'Fridge' }],
+  });
+  const db = fakeDb({ [sk]: lotProduct });
+  db.install(t);
+
+  const response = await post('/api/products', {
+    productId: '0001', barcode: '0001', name: 'Milk', location: 'Freezer', moveStockFrom: 'Fridge',
+    expirationDate: '2026-03-01',
+  });
+  assert.equal(response.statusCode, 200);
+  const { product } = JSON.parse(response.body);
+  assert.equal(product.expirationDate, '2026-03-01');
+  assert.deepEqual(product.lots, [{ expirationDate: '2026-03-01', quantity: 2, location: 'Freezer' }]);
+});
+
 test('an expiration prompt saved through the product form closes the prompt and keeps each date as a lot', async t => {
   const db = fakeDb({
     [sk]: milk(),
@@ -198,4 +216,29 @@ test('removing a pending scan cancels units and clears the entry', async t => {
   db.failNextWrite(conditionalFailure());
   const retried = await post('/api/scans', { action: 'add', barcode: '0004', location: 'Fridge' });
   assert.equal(retried.statusCode, 200);
+});
+
+test('product input is checked for types, length limits, and whole-number quantities', async t => {
+  fakeDb().install(t);
+
+  const checks = [
+    [{ name: 'Milk', quantity: 1.5 }, 'Enter a valid quantity.'],
+    [{ name: 'Milk', quantity: 10000 }, 'Enter a valid quantity.'],
+    [{ name: 'Milk', quantity: 'many' }, 'Enter a valid quantity.'],
+    [{ name: 'x'.repeat(121) }, 'Product name must be 120 characters or fewer.'],
+    [{ name: 5 }, 'Product name must be text.'],
+    [{ name: 'Milk', brand: 5 }, 'Brand must be text.'],
+    [{ name: 'Milk', brand: 'x'.repeat(81) }, 'Brand must be 80 characters or fewer.'],
+    [{ name: 'Milk', category: 5 }, 'Category must be text.'],
+    [{ name: 'Milk', category: 'x'.repeat(61) }, 'Category must be 60 characters or fewer.'],
+    [{ name: 'Milk', unit: 5 }, 'Unit must be text.'],
+    [{ name: 'Milk', unit: 'x'.repeat(31) }, 'Unit must be 30 characters or fewer.'],
+    [{ name: 'Milk', barcode: 'x'.repeat(1001) }, 'Barcode is too long.'],
+    [{ name: 'Milk', pendingDelta: 1.5 }, 'Enter a valid quantity.'],
+  ];
+  for (const [body, error] of checks) {
+    const response = await post('/api/products', body);
+    assert.equal(response.statusCode, 400, JSON.stringify(body));
+    assert.equal(JSON.parse(response.body).error, error);
+  }
 });

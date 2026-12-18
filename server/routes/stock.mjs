@@ -48,5 +48,6 @@ export async function applyStock(write, item, requestedDelta, source, now, recei
       item = await getItem(key);
     }
   }
+  if (!item) return json(404, { error: 'Product not found.' });
   return json(409, { error: 'Stock changed on another device. Refresh and try again.' });
 }
