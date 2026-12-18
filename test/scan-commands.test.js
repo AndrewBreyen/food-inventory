@@ -3,18 +3,18 @@ import { test } from 'node:test';
 import { applyScannerModeCommand, scanModeCommand, scanModes, scannerModeOptions } from '../src/scan-commands.js';
 
 test('scanner mode options are the single list of modes and labels', () => {
-  assert.deepEqual(scanModes, ['add', 'remove', 'audit', 'expiration']);
+  assert.deepEqual(scanModes, ['add', 'remove', 'audit']);
   assert.deepEqual(scannerModeOptions.map(option => option.id), scanModes);
-  assert.deepEqual(scannerModeOptions.map(option => option.label), ['Add', 'Remove', 'Audit', 'Expiration']);
-  assert.deepEqual(scannerModeOptions.map(option => option.buttonLabel), ['＋ Add', '− Remove', 'Audit', 'Expiration']);
-  assert.deepEqual(scannerModeOptions.map(option => option.submitLabel), ['Add item', 'Remove item', 'Check barcode', 'Find product']);
+  assert.deepEqual(scannerModeOptions.map(option => option.label), ['Add', 'Remove', 'Audit']);
+  assert.deepEqual(scannerModeOptions.map(option => option.buttonLabel), ['＋ Add', '− Remove', 'Audit']);
+  assert.deepEqual(scannerModeOptions.map(option => option.submitLabel), ['Add item', 'Remove item', 'Check barcode']);
 });
 
 test('mode QR labels map to a scanner mode and destination', () => {
   assert.deepEqual(scanModeCommand('PANTRY-MODE-ADD'), { mode: 'add' });
   assert.deepEqual(scanModeCommand(' pantrY-mode-remove '), { mode: 'remove' });
   assert.deepEqual(scanModeCommand('PANTRY-MODE-AUDIT'), { mode: 'audit' });
-  assert.deepEqual(scanModeCommand('PANTRY-MODE-EXPIRATION'), { mode: 'expiration' });
+  assert.equal(scanModeCommand('PANTRY-MODE-EXPIRATION'), null);
   assert.deepEqual(scanModeCommand('PANTRY-MODE-FRIDGE'), { mode: 'add', location: 'Fridge' });
   assert.deepEqual(scanModeCommand('PANTRY-MODE-FREEZER'), { mode: 'add', location: 'Freezer' });
   assert.deepEqual(scanModeCommand('PANTRY-MODE-CABINETS'), { mode: 'add', location: 'Cabinets' });
@@ -29,7 +29,6 @@ test('saved mode-label changes announce the new mode and destination', async () 
     [{ mode: 'add' }, 'Scanner mode: Add'],
     [{ mode: 'remove' }, 'Scanner mode: Remove'],
     [{ mode: 'audit' }, 'Scanner mode: Audit'],
-    [{ mode: 'expiration' }, 'Scanner mode: Expiration'],
   ];
   for (const [saved, expected] of cases) {
     const choices = [];

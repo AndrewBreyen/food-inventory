@@ -56,7 +56,8 @@ export async function resolveExpirationRequest(write, input, savedProduct, produ
   if (saving) {
     fields = { expirationDate };
     const product = savedProduct || await getItem({ pk: home, sk: `PRODUCT#${barcode}` });
-    if (product) Object.assign(fields, expirationFieldsForProduct(product, expirationDate, prompt));
+    const requestPrompt = prompt || await getItem(expirationKey(requestId));
+    if (product) Object.assign(fields, expirationFieldsForProduct(product, expirationDate, requestPrompt));
     if (productDetails) Object.assign(fields, productDetails, { revision: randomUUID() });
     operations.push({ type: 'update', sk: `PRODUCT#${barcode}`, set: fields, if: { exists: true } });
   }

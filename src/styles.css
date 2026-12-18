@@ -246,6 +246,7 @@
 @media (max-width: 680px) {
   .scan-header .scan-actions { width: 100%; }
   .scan-destination button { min-height: 40px; }
+  .scan-toggle { min-height: 40px; }
   .toolbar { flex-wrap: wrap; }
   .toolbar .search-wrap { flex: 1 0 100%; }
   .toolbar .filter-wrap { flex: 1; }
@@ -327,50 +328,56 @@
 .expiration-add:disabled { cursor: wait; opacity: .65; }
 
 .manual-entry-toggle { margin-top: 12px; padding: 6px 9px; font-size: 10px; }
-.expiration-queue { margin-top: 14px; }
-.expiration-toggle {
+.scan-toggles { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.scan-toggle {
+  position: relative;
   display: flex;
+  width: fit-content;
   align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-  font-weight: 600;
+  gap: 9px;
+  padding: 7px 12px 7px 9px;
+  border: 1px solid #e1e8df;
+  border-radius: 10px;
+  background: #f8faf7;
+  color: #536357;
+  font-size: 11px;
+  font-weight: 700;
   cursor: pointer;
+  user-select: none;
 }
-
-.expiration-row-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.5rem 1rem;
-  align-items: end;
-  width: 100%;
+.scan-toggle input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
 }
-
-.expiration-row-info {
-  grid-column: 1 / -1;
-  min-width: 0;
+.scan-toggle-track {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 17px;
+  border-radius: 20px;
+  background: #d8e0d7;
+  transition: background .15s ease;
 }
-
-.expiration-row-actions {
-  display: flex;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-  align-items: center;
+.scan-toggle-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px #1b302026;
+  transition: transform .15s ease;
 }
-
-.expiration-row + .expiration-row {
-  border-top: 1px solid var(--line, #e5e0d8);
-  padding-top: 0.75rem;
-}
-
-.expiration-queue-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.expiration-queue-heading h3 { margin: 0; font-size: 12px; }
-.expiration-queue-heading > span { border-radius: 20px; background: #fff; color: #778279; padding: 2px 7px; font-size: 10px; }
-.expiration-queue > ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.expiration-queue li { display: flex; align-items: center; justify-content: space-between; gap: 10px; border: 1px solid #eee2c9; background: #fff; border-radius: 7px; padding: 7px 9px; }
-.expiration-queue li strong, .expiration-queue li small { display: block; }
-.expiration-queue li strong { font-size: 11px; }
-.expiration-queue li small { margin-top: 3px; color: #9b8a68; font-size: 9px; }
-.expiration-queue li .button { flex: none; padding: 6px 9px; font-size: 10px; }
+.scan-toggle input:checked + .scan-toggle-track { background: #3f7657; }
+.scan-toggle input:checked + .scan-toggle-track::after { transform: translateX(13px); }
+.scan-toggle input:focus-visible + .scan-toggle-track { outline: 2px solid #9db59a; outline-offset: 2px; }
+.scan-toggle:has(input:checked) { border-color: #b9d0be; background: #eef5ef; color: #2e664b; }
+.scan-toggle:has(input:disabled) { cursor: default; opacity: .55; }
 
 .side-navigation { display: grid; gap: 3px; }
 .side-navigation .nav-item { width: 100%; text-decoration: none; }
@@ -593,6 +600,9 @@ button.scan-pill:focus-visible { outline: 2px solid #9db59a; outline-offset: 1px
 .scanner-mode-dialog .mode-locations { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .scanner-mode-dialog .mode-locations button, .scanner-mode-dialog .mode-choice { border: 1px solid #dce5da; border-radius: 9px; background: #fff; color: #536357; font-size: 11px; font-weight: 700; padding: 9px 8px; text-align: left; }
 .scanner-mode-dialog .mode-choice { width: 100%; padding: 11px 12px; }
+.scanner-mode-dialog .mode-toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 6px; margin-top: 8px; }
+.scanner-mode-dialog .mode-toggles .scan-toggle { display: flex; width: 100%; margin: 0; color: #536357; font-size: 11px; line-height: 1.25; }
+.scanner-mode-dialog .mode-toggles .scan-toggle:has(input:checked) { border-color: #b9d0be; background: #eef5ef; color: #2e664b; }
 .scanner-mode-dialog .mode-locations button[aria-pressed="true"], .scanner-mode-dialog .mode-choice[aria-pressed="true"] { border-color: #79a085; background: #eaf3eb; color: #29573e; }
 .scanner-mode-dialog button:disabled { cursor: default; opacity: .55; }
 @media (max-width: 680px) {

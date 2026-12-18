@@ -18,35 +18,45 @@ test('a test scan and an audit match only show a message', () => {
   assert.equal(matched.refresh, false);
 });
 
-test('an unknown barcode without a location asks for the product details', () => {
+test('an unknown barcode asks for details when the switch is on', () => {
   const outcome = scanOutcome({
     status: 'needs_product',
-    pending: { count: 2, delta: 2, stockByLocation: { Fridge: 2 }, productDetails: { name: 'Milk' } },
-  }, { ...base, location: undefined });
+    pending: { count: 2, delta: 2, stockByLocation: { Fridge: 2 } },
+  }, { ...base, location: undefined, askDetails: true });
   assert.equal(outcome.toast, 'Barcode 0001 saved for product setup');
   assert.deepEqual(outcome.dialog, {
     type: 'product', barcode: '0001', pendingCount: 2, pendingDelta: 2,
-    pendingStock: { Fridge: 2 }, details: { name: 'Milk' }, lookUpOnOpen: true,
+    pendingStock: { Fridge: 2 }, details: undefined, lookUpOnOpen: true,
   });
   assert.equal(outcome.refresh, true);
 });
 
-test('an unknown barcode with a location is only queued in cloud mode', () => {
-  const outcome = scanOutcome({ status: 'needs_product', pending: {} }, { ...base, cloudAuth: true });
-  assert.equal(outcome.toast, 'Barcode queued for Fridge');
-  assert.equal(outcome.dialog, null);
-});
-
-test('a local unknown barcode with a location opens the product form at that place', () => {
+test('an unknown barcode with details already loaded does not look them up again', () => {
   const outcome = scanOutcome({
     status: 'needs_product',
-    pending: { count: 1, delta: 1, stockByLocation: { Fridge: 1 } },
-  }, { ...base, location: 'Fridge' });
-  assert.equal(outcome.toast, 'Barcode 0001 saved for product setup');
-  assert.equal(outcome.dialog.type, 'product');
-  assert.equal(outcome.dialog.barcode, '0001');
+    pending: { count: 2, delta: 2, stockByLocation: { Fridge: 2 }, productDetails: { name: 'Milk' }, lookupAfter: Date.now() + 60_000 },
+  }, { ...base, cloudAuth: true, askDetails: true });
+  assert.equal(outcome.dialog.details.name, 'Milk');
   assert.equal(outcome.dialog.initialLocation, 'Fridge');
-  assert.equal(outcome.dialog.lookUpOnOpen, true);
+  assert.equal(outcome.dialog.lookUpOnOpen, false);
+});
+
+test('an unknown item is queued when the ask details switch is off', () => {
+  for (const cloudAuth of [true, false]) {
+    const outcome = scanOutcome({ status: 'needs_product', pending: {} }, { ...base, cloudAuth, askDetails: false });
+    assert.equal(outcome.toast, 'Barcode queued for Fridge');
+    assert.equal(outcome.dialog, null);
+  }
+  const noPlace = scanOutcome({ status: 'needs_product', pending: {} }, { ...base, location: undefined, askDetails: false });
+  assert.equal(noPlace.toast, 'Barcode queued for product setup');
+});
+
+test('an unknown item with an expiration prompt counts as asking for details', () => {
+  const request = { id: 'req-1', barcode: '0001' };
+  const outcome = scanOutcome({ status: 'needs_product', pending: {}, expirationRequest: request }, { ...base, cloudAuth: true, askDetails: true });
+  assert.equal(outcome.prompt, request);
+  assert.equal(outcome.dialog, null);
+  assert.equal(outcome.toast, 'Barcode 0001 saved for product setup');
 });
 
 test('the remaining statuses map to their messages', () => {

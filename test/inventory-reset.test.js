@@ -8,7 +8,7 @@ test('only an admin can clear inventory, and interrupted resets can finish witho
   const resetKey = 'SETTINGS#RESET';
   const scannerKey = 'SETTINGS#SCANNER';
   const entries = new Map([
-    [scannerKey, { pk, sk: scannerKey, mode: 'expiration', location: 'Freezer', auditId: 'legacy' }],
+    [scannerKey, { pk, sk: scannerKey, mode: 'audit', location: 'Freezer', auditId: 'legacy' }],
     ['SCAN#receipt', { pk, sk: 'SCAN#receipt', expiresAt: 1900000000 }],
   ]);
   for (const prefix of ['PENDING#', 'EXPIRATION#', 'EVENT#', 'AUDIT#', 'AUDITSCAN#', 'AUDITMISS#', 'AUDITFEED#']) {

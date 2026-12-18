@@ -101,6 +101,7 @@ const entry = `
 export { useScanAction } from './src/hooks/useScanAction.js';
 export { useHardwareScanner } from './src/hooks/useHardwareScanner.js';
 export { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';
+export { ScanToggles } from './src/components/ScanToggles.jsx';
 export { __createRuntime } from 'react';
 export { __capacitorState } from '@capacitor/core';
 export { __apiState } from 'test:api';
@@ -136,7 +137,7 @@ async function load() {
 }
 
 const {
-  useScanAction, useHardwareScanner, ScannerModeDialog,
+  useScanAction, useHardwareScanner, ScannerModeDialog, ScanToggles,
   __createRuntime: createRuntime, __apiState: apiState,
   __feedbackState: feedbackState, __capacitorState: capacitorState,
 } = await load();
@@ -168,7 +169,7 @@ function renderHook(hook, props) {
 function scanActionProps(overrides = {}) {
   return {
     refresh: async () => {}, applyAudit() {}, auditIdRef: { current: 'audit-1' },
-    remember() {}, hasResolved: () => false, openExpirationRequest() {},
+    openExpirationRequest() {},
     announce() {}, setError() {}, setDialog() {}, onScanFailed() {},
     onModeCommand: async () => {},
     ...overrides,
@@ -217,23 +218,6 @@ test('a failed mode label shows an error and gives failure feedback', async () =
   assert.deepEqual(feedbackState.calls, [false]);
 });
 
-test('an expiration scan opens the date popup immediately instead of using a queue list', async () => {
-  const prompts = [];
-  const remembered = [];
-  apiState.calls = [];
-  apiState.response = { status: 'expiration_requested', request: { id: 'r1', barcode: '0001' } };
-  const { result } = renderHook(useScanAction, scanActionProps({
-    remember: request => remembered.push(request),
-    openExpirationRequest: request => prompts.push(request),
-  }));
-  result.scan('0001', 'expiration', undefined);
-  await result.scanQueue.current;
-  assert.equal(remembered[0].id, 'r1');
-  assert.equal(prompts[0].id, 'r1');
-  assert.equal(JSON.parse(apiState.calls.find(call => call.path === '/api/scans').options.body).askExpiration, undefined);
-  apiState.response = {};
-});
-
 test('Add mode with the expiration switch adds stock, checks details, and opens the date popup', async () => {
   const prompts = [];
   apiState.calls = [];
@@ -251,8 +235,43 @@ test('Add mode with the expiration switch adds stock, checks details, and opens 
   const body = JSON.parse(apiState.calls.find(call => call.path === '/api/scans').options.body);
   assert.equal(body.action, 'add');
   assert.equal(body.location, 'Fridge');
+  assert.equal(body.askDetails, true);
   assert.equal(body.askExpiration, true);
   assert.equal(prompts[0].id, 'r2');
+  apiState.response = {};
+});
+
+test('Add mode with the details switch off queues an unknown item without opening the form', async () => {
+  const dialogs = [];
+  const toasts = [];
+  apiState.calls = [];
+  apiState.response = { status: 'needs_product', pending: { count: 1, delta: 1, stockByLocation: { Fridge: 1 } } };
+  const { result } = renderHook(useScanAction, scanActionProps({
+    setDialog: dialog => dialogs.push(dialog), announce: message => toasts.push(message),
+  }));
+  result.scan('UNKNOWN', 'add', 'Fridge', false, false);
+  await result.scanQueue.current;
+  const body = JSON.parse(apiState.calls.find(call => call.path === '/api/scans').options.body);
+  assert.equal(body.askDetails, false);
+  assert.deepEqual(dialogs, []);
+  assert.deepEqual(toasts, ['Barcode queued for Fridge']);
+  apiState.response = {};
+});
+
+test('Add mode with the details switch on opens the product form for an unknown item', async () => {
+  const dialogs = [];
+  apiState.calls = [];
+  apiState.response = { status: 'needs_product', pending: { count: 1, delta: 1, stockByLocation: { Fridge: 1 } } };
+  const { result } = renderHook(useScanAction, scanActionProps({
+    setDialog: dialog => dialogs.push(dialog),
+  }));
+  result.scan('UNKNOWN', 'add', 'Fridge', false, true);
+  await result.scanQueue.current;
+  const body = JSON.parse(apiState.calls.find(call => call.path === '/api/scans').options.body);
+  assert.equal(body.askDetails, true);
+  assert.equal(dialogs[0].type, 'product');
+  assert.equal(dialogs[0].barcode, 'UNKNOWN');
+  assert.equal(dialogs[0].initialLocation, 'Fridge');
   apiState.response = {};
 });
 
@@ -267,12 +286,33 @@ test('mode dialog clicks close the dialog and pass the chosen mode and location'
   click(result, 'Freezer');
   click(result, '− Remove');
   click(result, 'Audit');
-  click(result, 'Expiration');
 
   assert.deepEqual(choices, [
-    ['add', 'Freezer'], ['remove', undefined], ['audit', undefined], ['expiration', undefined],
+    ['add', 'Freezer'], ['remove', undefined], ['audit', undefined],
   ]);
-  assert.equal(closed, 4);
+  assert.equal(closed, 3);
+});
+
+test('mode dialog shows the Add switches and changes them without closing', () => {
+  const expiration = [];
+  const details = [];
+  let closed = 0;
+  const { result: dialog } = renderHook(ScannerModeDialog, {
+    action: 'add', destination: 'Fridge', locations: ['Fridge', 'Freezer', 'Cabinets'], busy: false,
+    onChoose() {}, onClose: () => { closed += 1; },
+    askExpiration: false, setAskExpiration: value => expiration.push(value),
+    askDetails: true, setAskDetails: value => details.push(value),
+  });
+  const toggles = findNode(dialog, node => node.type === ScanToggles);
+  assert.ok(toggles);
+  const { result } = renderHook(ScanToggles, toggles.props);
+  const inputs = nodes(result).filter(node => node.type === 'input');
+  assert.equal(inputs.length, 2);
+  inputs[0].props.onChange({ target: { checked: true } });
+  inputs[1].props.onChange({ target: { checked: false } });
+  assert.deepEqual(expiration, [true]);
+  assert.deepEqual(details, [false]);
+  assert.equal(closed, 0);
 });
 
 test('mode dialog closes on close, escape, and backdrop clicks but not an inside click', () => {

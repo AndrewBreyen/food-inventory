@@ -1,14 +1,16 @@
 import { scannerModeOptions } from '../scan-commands.js';
+import { ScanToggles } from '../components/ScanToggles.jsx';
 
-export function ScanPage({ scanner, form, locations, audit, expiration }) {
+export function ScanPage({ scanner, form, locations, audit }) {
   const {
     cloudAuth, saving: savingScanner, settings: scannerSettings, label: scannerLabel, action,
-    busy: scannerBusy, chooseMode, auditing, settingExpiration, disabled: scanDisabled,
+    busy: scannerBusy, chooseMode, auditing, disabled: scanDisabled,
     scanLabel, rememberedLocation, askExpiration = false, setAskExpiration,
+    askDetails = true, setAskDetails,
   } = scanner;
   const { open: manualBarcodeOpen, setOpen: setManualBarcodeOpen, inputRef, barcode, setBarcode, submit: submitScan, submitDisabled } = form;
-  const { list: scanLocations, destination: activeDestination, openDialog, expiration: expirationLocation, setExpiration: setExpirationLocation } = locations;
-  const { feedError: auditFeedError, scans: auditScans, misses: auditMisses, dateFormat: auditDate } = audit;
+  const { list: scanLocations, destination: activeDestination, openDialog } = locations;
+  const { feedError: auditFeedError, scans: auditScans, misses: auditMisses, dateFormat: auditDate, shortDate } = audit;
 
   return <>
 
@@ -42,16 +44,7 @@ export function ScanPage({ scanner, form, locations, audit, expiration }) {
               {scanLocations.map(location => <button type="button" key={location} aria-pressed={activeDestination === location} disabled={scannerBusy} onClick={() => chooseMode('add', location)}>{location}</button>)}
             </div>
           </div>}
-          {action === 'add' && <label className="expiration-toggle">
-            <input type="checkbox" checked={Boolean(askExpiration)} disabled={scannerBusy} onChange={event => setAskExpiration?.(event.target.checked)} />
-            Ask for expiration date
-          </label>}
-          {settingExpiration && <div className="scan-destination" role="group" aria-label="Storage location for new foods">
-            <span>Add to</span>
-            <div>
-              {scanLocations.map(location => <button type="button" key={location} aria-pressed={expirationLocation === location} disabled={scannerBusy} onClick={() => setExpirationLocation(location)}>{location}</button>)}
-            </div>
-          </div>}
+          {action === 'add' && <ScanToggles busy={scannerBusy} askExpiration={askExpiration} setAskExpiration={setAskExpiration} askDetails={askDetails} setAskDetails={setAskDetails} />}
           <button type="button" className="button button-light manual-entry-toggle" aria-expanded={manualBarcodeOpen} onClick={() => setManualBarcodeOpen(open => !open)}>
             {manualBarcodeOpen ? 'Hide barcode entry' : 'Enter barcode'}
           </button>
@@ -64,12 +57,10 @@ export function ScanPage({ scanner, form, locations, audit, expiration }) {
             ? 'Wait for the scanner mode to update before scanning.'
             : action === 'add'
               ? activeDestination
-                ? `Keep scanning to add items to ${activeDestination}.${askExpiration ? ' Each scan opens its expiration date form.' : ''}`
+                ? `Keep scanning to add items to ${activeDestination}.${askExpiration ? ' Each scan opens its expiration date form.' : ''}${askDetails ? '' : ' Unknown items go to the pending queue.'}`
                 : 'Choose Fridge, Freezer, or Cabinets before scanning.'
               : auditing ? 'Each scan appears below with its inventory match.'
-                : settingExpiration
-                  ? expiration.error ? 'Could not load expiration scans.' : 'Scan a product to open its expiration date form.'
-                  : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
+                : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
         </section>
         {auditing && <section className="audit-feed" aria-labelledby="audit-feed-heading">
           <div className="audit-feed-header">
@@ -101,7 +92,7 @@ export function ScanPage({ scanner, form, locations, audit, expiration }) {
               {auditMisses.map(({ barcode, count, lastSeenAt }) => <li key={barcode}>
                 <code>{barcode}</code>
                 <span>{count} scan{count === 1 ? '' : 's'}</span>
-                <time dateTime={lastSeenAt}>{expiration.shortDate(lastSeenAt)}</time>
+                <time dateTime={lastSeenAt}>{shortDate(lastSeenAt)}</time>
               </li>)}
             </ul>
           </> : <p>No missing barcodes reported.</p>}

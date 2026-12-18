@@ -1,4 +1,3 @@
-import { expirationQueueOrder } from '../../src/expiration.js';
 import { resetInProgress } from '../inventory-reset.mjs';
 import { auditMisses, recentAuditScans } from './audit.mjs';
 import { currentScannerMode, eventRow, isInventoryAdmin, json, pendingRow, productRow, recentEvents, reset, rows } from './shared.mjs';
@@ -10,10 +9,6 @@ export async function stateRoute(event) {
     if (!isInventoryAdmin(event)) return json(200, {});
     const state = await reset.read();
     return json(200, { inventoryReset: { id: state?.id ?? null, active: resetInProgress(state) } });
-  }
-  if (query.expirationQueue === '1') {
-    const requests = await rows('EXPIRATION#', false);
-    return json(200, { expirationRequests: requests.map(pendingRow).sort(expirationQueueOrder) });
   }
   if (query.auditFeed === '1') {
     const { auditId } = await currentScannerMode(false);

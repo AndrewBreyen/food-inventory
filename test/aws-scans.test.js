@@ -145,6 +145,32 @@ test('adding an unknown barcode records a pending scan instead of stock', async 
   assert.equal(body.pending.sk, undefined);
 });
 
+test('an unknown scan with ask details off queues no expiration prompt', async t => {
+  const pending = {
+    pk: 'HOME#primary', sk: 'PENDING#UNKNOWN1', kind: 'pending', id: 'pending-1', barcode: 'UNKNOWN1',
+    count: 1, delta: 1, stockByLocation: { Fridge: 1 }, revision: 'rev-pending',
+    firstSeenAt: '2026-01-02T00:00:00.000Z', lastSeenAt: '2026-01-02T00:00:00.000Z',
+  };
+  let pendingReads = 0;
+  t.mock.method(DynamoDBDocumentClient.prototype, 'send', async command => {
+    if (command instanceof GetCommand) {
+      if (command.input.Key.sk === 'PENDING#UNKNOWN1') {
+        pendingReads += 1;
+        return pendingReads > 1 ? { Item: pending } : {};
+      }
+      return {};
+    }
+    assert(command instanceof TransactWriteCommand);
+    return {};
+  });
+
+  const response = await post({ action: 'add', barcode: 'UNKNOWN1', location: 'Fridge', askExpiration: true, askDetails: false });
+  assert.equal(response.statusCode, 200);
+  const body = JSON.parse(response.body);
+  assert.equal(body.status, 'needs_product');
+  assert.equal(body.expirationRequest, undefined);
+});
+
 test('an audit scan reports a match and adds it to the audit feed', async t => {
   let written;
   t.mock.method(DynamoDBDocumentClient.prototype, 'send', async command => {

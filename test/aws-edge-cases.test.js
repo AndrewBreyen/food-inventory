@@ -34,9 +34,9 @@ test('an audit that keeps conflicting gives up with a clear message', async t =>
   assert.equal(JSON.parse(response.body).error, 'Inventory changed while checking this barcode. Scan it again.');
 });
 
-test('the scanner queues an expiration prompt without reading it back', async t => {
+test('a retired expiration scanner mode falls back to Add without an expiration prompt', async t => {
   const db = fakeDb({
-    'SETTINGS#SCANNER': { pk: 'HOME#primary', sk: 'SETTINGS#SCANNER', mode: 'expiration', auditId: 'legacy' },
+    'SETTINGS#SCANNER': { pk: 'HOME#primary', sk: 'SETTINGS#SCANNER', mode: 'expiration', location: 'Fridge', auditId: 'legacy' },
     'PRODUCT#0001': milk(),
   });
   db.install(t);
@@ -44,11 +44,11 @@ test('the scanner queues an expiration prompt without reading it back', async t 
   const response = await post('/api/integrations/home-assistant/scans',
     { barcode: '0001', eventId: '01M8G1EF6TPQT2351TT9YEWDA5' }, { authorization: `Bearer ${scannerToken}` });
   assert.equal(response.statusCode, 200);
-  assert.deepEqual(JSON.parse(response.body), { status: 'expiration_requested', request: null });
-  const promptKey = [...db.store.keys()].find(key => key.startsWith('EXPIRATION#'));
-  assert.match(promptKey, /^EXPIRATION#/);
-  assert.equal(db.item(promptKey).barcode, '0001');
-  assert.equal(db.item(promptKey).id, promptKey.slice('EXPIRATION#'.length));
+  const body = JSON.parse(response.body);
+  assert.equal(body.status, 'recorded');
+  assert.equal(body.event.location, 'Fridge');
+  assert.equal(body.expirationRequest, undefined);
+  assert.equal([...db.store.keys()].some(key => key.startsWith('EXPIRATION#')), false);
 });
 
 test('a replayed scanner scan for an unknown barcode is a duplicate', async t => {

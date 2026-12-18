@@ -44,10 +44,6 @@ export function makeExpirationRequest(id, barcode, product, requestedAt, afterAd
   };
 }
 
-export function expirationQueueOrder(a, b) {
-  return a.requestedAt.localeCompare(b.requestedAt) || a.id.localeCompare(b.id);
-}
-
 // A product can carry several dated groups. Older products with one date read as one group.
 export function productLots(product) {
   const lots = Array.isArray(product?.lots)

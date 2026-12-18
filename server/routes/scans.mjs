@@ -33,7 +33,7 @@ export async function scansRoute({ input, scannerRequest, write }) {
   if (!scannerRequest && input.action === 'set_scanner_mode') {
     const { mode } = input;
     const location = scanLocation(input.location);
-    if (!scanModes.includes(mode)) return json(400, { error: 'Choose Add, Remove, Audit, or Expiration.' });
+    if (!scanModes.includes(mode)) return json(400, { error: 'Choose Add, Remove, or Audit.' });
     if (input.location != null && (!location || mode !== 'add')) {
       return json(400, { error: 'Choose Fridge, Freezer, or Cabinets for Add mode.' });
     }
@@ -61,10 +61,6 @@ export async function scansRoute({ input, scannerRequest, write }) {
   const scanner = scannerRequest ? settings : { mode: input.action, location: scanLocation(input.location) };
   const now = new Date().toISOString();
   const source = scannerRequest ? 'scanner' : input.source || 'scanner';
-  if (scanner.mode === 'expiration') {
-    if (Buffer.byteLength(barcode) > 1000) return json(400, { error: 'Barcode is too long.' });
-    return await queueExpirationRequest(write, product, barcode, now, receipt);
-  }
   if (scanner.mode === 'audit') {
     if (input.auditId != null && input.auditId !== settings.auditId) {
       return json(409, { error: 'This audit has already ended.' });
@@ -81,6 +77,7 @@ export async function scansRoute({ input, scannerRequest, write }) {
   if (!Number.isFinite(amount)) return json(400, { error: 'Enter a valid scan quantity.' });
   const change = removing ? -amount : amount;
   const askExpiration = scanner.mode === 'add' && input.askExpiration === true;
+  const askDetails = input.askDetails !== false;
   const response = !product
     ? await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location)
     : await applyStock(write, product, change, source, now, receipt, location);
@@ -88,6 +85,7 @@ export async function scansRoute({ input, scannerRequest, write }) {
   const body = JSON.parse(response.body);
   if (response.statusCode !== 200 || body.status === 'duplicate') return response;
   if (body.status === 'recorded' ? !(body.event?.delta > 0) : body.status !== 'needs_product') return response;
+  if (body.status === 'needs_product' && !askDetails) return response;
   const named = body.product || (body.pending?.productDetails ? { name: body.pending.productDetails.name } : null);
   const queued = await queueExpirationRequest(write, named, barcode, now, null, true, { quantity: amount, location });
   const payload = JSON.parse(queued.body);
