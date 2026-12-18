@@ -9,6 +9,13 @@ export function __createRuntime() {
   const slots = [];
   let index = 0;
   const runtime = {
+    useState(initial) {
+      const slot = index++;
+      if (!(slot in slots)) slots[slot] = { value: typeof initial === 'function' ? initial() : initial };
+      return [slots[slot].value, value => {
+        slots[slot].value = typeof value === 'function' ? value(slots[slot].value) : value;
+      }];
+    },
     useRef(initial) {
       const slot = index++;
       if (!(slot in slots)) slots[slot] = { current: initial };
@@ -50,8 +57,10 @@ export function __createRuntime() {
   return runtime;
 }
 export function useRef(initial) { return active.useRef(initial); }
+export function useState(initial) { return active.useState(initial); }
 export function useCallback(fn, deps) { return active.useCallback(fn, deps); }
 export function useEffect(fn, deps) { active.useEffect(fn, deps); }
+export default { useRef, useState, useCallback, useEffect };
 `;
 
 const jsxStub = `
@@ -76,7 +85,7 @@ export function registerPlugin() {
 `;
 
 const apiStub = `
-export const cloudAuth = true;
+export const cloudAuth = false;
 export const __apiState = { calls: [], response: {} };
 export async function api(path, options) {
   __apiState.calls.push({ path, options });
@@ -100,6 +109,7 @@ const stubs = {
 const entry = `
 export { useScanAction } from './src/hooks/useScanAction.js';
 export { useHardwareScanner } from './src/hooks/useHardwareScanner.js';
+export { useScanner } from './src/hooks/useScanner.js';
 export { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';
 export { ScanToggles } from './src/components/ScanToggles.jsx';
 export { __createRuntime } from 'react';
@@ -137,7 +147,7 @@ async function load() {
 }
 
 const {
-  useScanAction, useHardwareScanner, ScannerModeDialog, ScanToggles,
+  useScanAction, useHardwareScanner, useScanner, ScannerModeDialog, ScanToggles,
   __createRuntime: createRuntime, __apiState: apiState,
   __feedbackState: feedbackState, __capacitorState: capacitorState,
 } = await load();
@@ -273,6 +283,36 @@ test('Add mode with the details switch on opens the product form for an unknown 
   assert.equal(dialogs[0].barcode, 'UNKNOWN');
   assert.equal(dialogs[0].initialLocation, 'Fridge');
   apiState.response = {};
+});
+
+test('scanner settings stay when the inventory load updates the audit id first', async () => {
+  globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
+  const auditIdRef = { current: 'legacy' };
+  const auditCalls = [];
+  let resolveScanner;
+  apiState.calls = [];
+  apiState.response = new Promise(resolve => { resolveScanner = resolve; });
+  const props = {
+    inventoryReady: true, applyAudit: (snapshot, expected) => auditCalls.push({ snapshot, expected }),
+    auditIdRef, readAuditReport: { current: false }, manualBarcodeOpen: false,
+    scanInput: { current: null }, setError() {}, announce() {},
+  };
+  const { runtime, result } = renderHook(useScanner, props);
+  runtime.flushEffects();
+  auditIdRef.current = 'loaded-audit';
+  resolveScanner({ mode: 'add', location: 'Cabinets', auditId: 'loaded-audit' });
+  await settle();
+  const next = runtime.render(useScanner, props);
+  assert.equal(apiState.calls[0].path, '/api/state?scanner=1');
+  assert.equal(result.rememberedLocation, undefined);
+  assert.equal(next.rememberedLocation, 'Cabinets');
+  assert.equal(next.action, 'add');
+  assert.equal(auditCalls[0].expected, 'legacy');
+  runtime.unmount();
+  apiState.response = {};
+  delete globalThis.document;
+  delete globalThis.window;
 });
 
 test('mode dialog clicks close the dialog and pass the chosen mode and location', () => {

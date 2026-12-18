@@ -16,9 +16,11 @@ export function useScanner({ inventoryReady, applyAudit, auditIdRef, readAuditRe
     const requestId = ++scannerRequestId.current;
     const expectedAuditId = auditIdRef.current;
     const { auditMisses, ...settings } = await api(readAuditReport.current ? '/api/state?scanner=1&audit=1' : '/api/state?scanner=1');
-    if (requestId === scannerRequestId.current && expectedAuditId === auditIdRef.current && scanModes.includes(settings.mode)) {
+    if (requestId === scannerRequestId.current && scanModes.includes(settings.mode)) {
       readAuditReport.current = settings.mode === 'audit';
       setScannerSettings(settings);
+      // The inventory load can update the audit ID before this answer arrives.
+      // Keep the scanner settings, and let applyAudit ignore a stale audit report.
       applyAudit({ auditId: settings.auditId, auditMisses }, expectedAuditId);
     }
   }, [applyAudit, auditIdRef, readAuditReport]);
