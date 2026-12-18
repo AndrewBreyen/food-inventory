@@ -108,10 +108,40 @@ test('a scan in Add mode with the expiration switch queues one prompt per scan',
   const second = await post({ action: 'add', barcode: '0001', location: 'Fridge', askExpiration: true });
   const secondBody = JSON.parse(second.body);
   assert.notEqual(secondBody.expirationRequest.id, firstBody.expirationRequest.id);
+  assert.equal(db.transactions.length, 2, 'each stock add and its prompt share one transaction');
   const prompts = [...db.store.values()].filter(item => item.sk?.startsWith('EXPIRATION#'));
   assert.equal(prompts.length, 2);
   assert.ok(prompts.some(item => item.sk === `EXPIRATION#${firstBody.expirationRequest.id}`));
   assert.ok(prompts.some(item => item.sk === `EXPIRATION#${secondBody.expirationRequest.id}`));
+  for (const prompt of prompts) {
+    assert.ok(prompt.expiresAt > Date.now() / 1000 + 29 * 86400);
+    assert.ok(prompt.expiresAt < Date.now() / 1000 + 31 * 86400);
+  }
+});
+
+test('a new product from pending scans dates the whole batch in one write', async t => {
+  const barcode = '0012345678905';
+  const pending = {
+    pk: 'HOME#primary', sk: `PENDING#${barcode}`, kind: 'pending', id: 'pending-1', barcode,
+    count: 2, delta: 2, stockByLocation: { Fridge: 2 }, revision: 'rev-pending',
+    firstSeenAt: '2026-01-02T00:00:00.000Z', lastSeenAt: '2026-01-02T00:00:00.000Z',
+    productDetails: { name: 'Oat milk', brand: 'Oatly', category: 'Dairy', code: barcode },
+  };
+  const db = fakeDb({ [`PENDING#${barcode}`]: pending });
+  db.install(t);
+
+  const response = await post({ action: 'add', barcode, location: 'Fridge', askExpiration: true });
+  assert.equal(response.statusCode, 200);
+  const body = JSON.parse(response.body);
+  assert.equal(body.status, 'recorded');
+  assert.equal(body.product.quantity, 3);
+  assert.equal(body.expirationRequest.afterAdd, true);
+  assert.equal(body.expirationRequest.quantity, 3);
+  const prompt = db.item(`EXPIRATION#${body.expirationRequest.id}`);
+  assert.ok(prompt);
+  const lastWrite = db.transactions.at(-1);
+  assert.ok(lastWrite.some(op => op.Put?.Item?.sk === `PRODUCT#${barcode}`));
+  assert.ok(lastWrite.some(op => op.Put?.Item?.sk === `EXPIRATION#${body.expirationRequest.id}`));
 });
 
 test('adding an unknown barcode records a pending scan instead of stock', async t => {

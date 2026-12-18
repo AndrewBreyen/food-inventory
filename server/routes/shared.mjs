@@ -68,6 +68,12 @@ export const getItem = (key, options) => store.readOne(key, options);
 export const rows = (prefix, consistentRead = true) => store.readMany(prefix, { consistentRead });
 export const recentEvents = (limit, since, options) => store.recentEvents(limit, since, options);
 
+const expiredPrompt = prompt => prompt?.expiresAt !== undefined && prompt.expiresAt <= Math.floor(Date.now() / 1000);
+export const livePrompt = prompt => (prompt && !expiredPrompt(prompt) ? prompt : null);
+export async function expirationRows() {
+  return (await rows('EXPIRATION#')).filter(prompt => !expiredPrompt(prompt));
+}
+
 export const productRow = item => { const { pk, sk, kind, revision, ...product } = item; return product; };
 export const eventRow = item => { const { pk, sk, kind, ...event } = item; return event; };
 export const pendingRow = item => { const { pk, sk, kind, revision, ...pending } = item; return pending; };

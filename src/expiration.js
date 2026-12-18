@@ -1,3 +1,5 @@
+import { locationName } from './locations.js';
+
 export function validExpirationDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) return false;
   const date = new Date(`${value}T00:00:00Z`);
@@ -44,6 +46,8 @@ export function makeExpirationRequest(id, barcode, product, requestedAt, afterAd
   };
 }
 
+const lotLocation = lot => locationName(lot?.location) || 'Cabinets';
+
 // A product can carry several dated groups. Older products with one date read as one group.
 export function productLots(product) {
   const lots = Array.isArray(product?.lots)
@@ -51,7 +55,7 @@ export function productLots(product) {
     : [];
   if (lots.length) return lots;
   return validExpirationDate(product?.expirationDate)
-    ? [{ expirationDate: product.expirationDate, quantity: Number(product.quantity || 0), location: product.location || 'Cabinets' }]
+    ? [{ expirationDate: product.expirationDate, quantity: Number(product.quantity || 0), location: lotLocation(product) }]
     : [];
 }
 
@@ -64,59 +68,114 @@ export function expirationDates(product) {
   return [...new Set(productLots(product).map(lot => lot.expirationDate))].sort();
 }
 
-function mergeLots(lots) {
+export function mergeLots(lots) {
   const merged = [];
-  for (const lot of lots) {
-    const location = lot.location || 'Cabinets';
+  for (const lot of lots || []) {
+    if (!lot || !validExpirationDate(lot.expirationDate)) continue;
+    const quantity = Math.max(0, Number(lot.quantity || 0));
+    if (!quantity) continue;
+    const location = lotLocation(lot);
     const same = merged.find(item => item.expirationDate === lot.expirationDate && item.location === location);
-    if (same) same.quantity = Number(same.quantity || 0) + Number(lot.quantity || 0);
-    else merged.push({ ...lot, location, quantity: Math.max(0, Number(lot.quantity || 0)) });
+    if (same) same.quantity += quantity;
+    else merged.push({ ...lot, expirationDate: lot.expirationDate, location, quantity });
   }
   return merged.sort((a, b) => a.expirationDate.localeCompare(b.expirationDate) || a.location.localeCompare(b.location));
 }
 
 // Adds a new dated group, or grows the group with the same date and place.
 export function addProductLot(product, { expirationDate, quantity = 1, location } = {}) {
-  const lots = productLots(product).map(lot => ({ ...lot }));
-  const place = location || product?.location || 'Cabinets';
+  const lots = mergeLots(productLots(product));
+  const place = locationName(location) || lotLocation(product);
   const amount = Math.max(0, Number(quantity) || 0);
-  const existing = lots.find(lot => lot.expirationDate === expirationDate && (lot.location || 'Cabinets') === place);
-  if (existing) existing.quantity = Number(existing.quantity || 0) + amount;
+  if (!amount) return lots;
+  const existing = lots.find(lot => lot.expirationDate === expirationDate && lot.location === place);
+  if (existing) existing.quantity += amount;
   else lots.push({ expirationDate, quantity: amount, location: place });
   return mergeLots(lots);
 }
 
 // Changes the date on a single group. A product with several groups updates its earliest group.
 export function lotsWithDate(product, expirationDate, { quantity, location } = {}) {
-  const lots = productLots(product).map(lot => ({ ...lot }));
-  const place = location || product?.location || 'Cabinets';
+  const lots = mergeLots(productLots(product));
+  const place = locationName(location) || lotLocation(product);
   if (lots.length <= 1) {
-    if (lots.length === 1) lots[0] = { ...lots[0], expirationDate, location: lots[0].location || place };
+    if (lots.length === 1) lots[0] = { ...lots[0], expirationDate };
     else lots.push({ expirationDate, quantity: Math.max(0, Number(quantity ?? product?.quantity ?? 0)), location: place });
     return mergeLots(lots);
   }
-  lots.sort((a, b) => a.expirationDate.localeCompare(b.expirationDate));
   return mergeLots([{ ...lots[0], expirationDate }, ...lots.slice(1)]);
 }
 
+// Moves units from one existing group to a new date. It keeps the total quantity the same.
+export function moveLotUnitsToDate(product, expirationDate, { quantity = 1, fromLot } = {}) {
+  const lots = mergeLots(productLots(product));
+  if (!lots.length) return lotsWithDate(product, expirationDate, { quantity: product?.quantity });
+  const index = Number.isInteger(fromLot) ? Math.min(Math.max(fromLot, 0), lots.length - 1) : 0;
+  const source = lots[index];
+  const amount = Math.min(source.quantity, Math.max(0, Number(quantity) || 0));
+  if (!amount) return lots;
+  const kept = lots.filter((_, lotIndex) => lotIndex !== index);
+  if (source.quantity > amount) kept.push({ ...source, quantity: source.quantity - amount });
+  kept.push({ expirationDate, quantity: amount, location: source.location });
+  return mergeLots(kept);
+}
+
+function stockAtLocation(product, location) {
+  const stock = product?.stockByLocation;
+  if (stock && typeof stock === 'object') {
+    const key = Object.keys(stock).find(name => locationName(name) === locationName(location));
+    return key === undefined ? 0 : Math.max(0, Number(stock[key] || 0));
+  }
+  if (product?.quantity === undefined) return undefined;
+  return locationName(product?.location) === locationName(location) ? Math.max(0, Number(product.quantity || 0)) : 0;
+}
+
+function totalStockCount(product) {
+  const stock = product?.stockByLocation;
+  if (stock && typeof stock === 'object') return Object.values(stock).reduce((sum, amount) => sum + Math.max(0, Number(amount || 0)), 0);
+  return product?.quantity === undefined ? undefined : Math.max(0, Number(product.quantity || 0));
+}
+
+function lotsAreInconsistent(product, lots) {
+  const totalStock = totalStockCount(product);
+  const totalLots = lots.reduce((sum, lot) => sum + lot.quantity, 0);
+  if (totalStock !== undefined && totalLots > totalStock) return true;
+  const byLocation = new Map();
+  for (const lot of lots) byLocation.set(lot.location, (byLocation.get(lot.location) || 0) + lot.quantity);
+  for (const [location, lotQuantity] of byLocation) {
+    const stock = stockAtLocation(product, location);
+    if (stock !== undefined && lotQuantity > stock) return true;
+  }
+  return false;
+}
+
 // Takes units from the earliest dated groups at the place they left.
-export function lotsAfterRemoval(product, { amount, location } = {}) {
+// It only uses groups at other places to repair lot data that is already inconsistent.
+export function lotsAfterRemoval(product, { amount, location, onCrossLocation } = {}) {
   let left = Math.max(0, Number(amount) || 0);
-  const lots = productLots(product).map(lot => ({ ...lot }));
+  const lots = mergeLots(productLots(product));
+  const place = locationName(location || product?.location) || 'Cabinets';
+  const inconsistent = lotsAreInconsistent(product, lots);
   const ordered = [
-    ...lots.filter(lot => !location || lot.location === location),
-    ...lots.filter(lot => location && lot.location !== location),
+    { items: lots.filter(lot => lot.location === place), elsewhere: false },
+    { items: lots.filter(lot => lot.location !== place), elsewhere: true },
   ];
   const kept = [];
-  for (const lot of ordered) {
-    if (left <= 0) {
-      kept.push(lot);
+  for (const group of ordered) {
+    if (left <= 0 || (group.elsewhere && !inconsistent)) {
+      kept.push(...group.items);
       continue;
     }
-    const take = Math.min(Number(lot.quantity || 0), left);
-    left -= take;
-    const remaining = Number(lot.quantity || 0) - take;
-    if (remaining > 0) kept.push({ ...lot, quantity: remaining });
+    for (const lot of group.items) {
+      if (left <= 0) {
+        kept.push(lot);
+        continue;
+      }
+      const take = Math.min(lot.quantity, left);
+      left -= take;
+      if (take > 0 && group.elsewhere) onCrossLocation?.({ requestedLocation: place, lot });
+      if (lot.quantity > take) kept.push({ ...lot, quantity: lot.quantity - take });
+    }
   }
   return mergeLots(kept);
 }

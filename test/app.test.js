@@ -302,6 +302,31 @@ test('an existing food asks for a new expiration date and shows its current date
   assert.doesNotMatch(html, /Food name/);
 });
 
+test('an existing food lists each expiration date with a remove button', async () => {
+  stubBrowser('/');
+  const { ProductDialog } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const html = renderToStaticMarkup(createElement(ProductDialog, {
+    existingProduct: {
+      id: 'FAKE123', barcode: 'FAKE123', name: 'Test', brand: '', category: 'Other', unit: 'item',
+      location: 'Fridge', quantity: 2, stockByLocation: { Fridge: 2 },
+      expirationDate: '2027-01-10', lots: [
+        { expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' },
+        { expirationDate: '2027-04-01', quantity: 1, location: 'Fridge' },
+      ],
+    },
+    onClose() {}, onSave() {},
+  }));
+  assert.match(html, /<h2 id="product-heading">Edit food<\/h2>/);
+  assert.match(html, /Expiration dates/);
+  assert.match(html, /1 item · Fridge/);
+  assert.match(html, /value="01\/10\/27"/);
+  assert.match(html, /value="04\/01\/27"/);
+  assert.match(html, /Remove<\/button>/);
+  assert.match(html, />Save changes</);
+});
+
 test('the app source still exports App', async () => {
   const source = await readFile('src/App.jsx', 'utf8');
   assert.match(source, /export function App/);

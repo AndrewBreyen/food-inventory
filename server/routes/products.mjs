@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import foodFacts from '../open-food-facts.cjs';
-import { addProductLot, lotsWithDate, productLots, productsWithLots, validExpirationDate } from '../../src/expiration.js';
+import { addProductLot, lotsWithDate, mergeLots, productLots, productsWithLots, validExpirationDate } from '../../src/expiration.js';
 import { initialStock, locationName } from '../../src/locations.js';
 import { parseProductInput } from '../validation.mjs';
-import { getItem, home, json, productRow, store } from './shared.mjs';
+import { getItem, home, json, livePrompt, productRow, store } from './shared.mjs';
 import { deleteExpirationRequest, deletePending, expirationKey, initialEvents, resolveExpirationRequest, stockEvent, writeEvent } from './writes.mjs';
 
 const { canLookUpBarcode, lookUpBarcode } = foodFacts;
@@ -31,9 +31,10 @@ export async function productsRoute(input, write) {
   const id = barcode || productId || randomUUID();
   const key = { pk: home, sk: `PRODUCT#${id}` };
   const pendingKey = { pk: home, sk: `PENDING#${barcode}` };
-  const [old, foundPending, prompt] = barcode ? await Promise.all([
+  const [old, foundPending, storedPrompt] = barcode ? await Promise.all([
     getItem(key), getItem(pendingKey), fromExpiration ? getItem(expirationKey(expirationRequestId)) : null,
   ]) : productId ? [await getItem(key), null, null] : [];
+  const prompt = fromExpiration ? livePrompt(storedPrompt) : null;
   const pending = fromExpiration && !prompt?.afterAdd ? null : foundPending;
   if (productId && (!old || old.id !== productId)) return json(404, { error: 'This food no longer exists. Refresh and try again.' });
   if (fromExpiration && (prompt?.id !== expirationRequestId || prompt.barcode !== barcode)) return json(409, { error: 'This expiration prompt has already been handled.' });
@@ -53,7 +54,7 @@ export async function productsRoute(input, write) {
       name: details.name, brand: details.brand, category: details.category,
       unit: details.unit, updatedAt: now,
     } : null, prompt);
-    if (productId) return await editProduct({ productId, moveStockFrom: parsed.values.moveStockFrom }, old, details, key, expirationDate, now, write);
+    if (productId) return await editProduct({ productId, moveStockFrom: parsed.values.moveStockFrom, lots: parsed.values.lots }, old, details, key, expirationDate, now, write);
     const saved = await store.update({ sk: key.sk }, { set: details, if: { createdAt: old.createdAt } });
     return json(201, { product: productRow(saved) });
   }
@@ -96,7 +97,8 @@ async function editProduct(input, old, details, key, expirationDate, now, write)
     : Object.keys(stockByLocation).find(name => locationName(name) === locationName(old.location)) || old.location;
   const target = details.location;
   const operations = [];
-  let lots = productLots(old).map(lot => ({ ...lot }));
+  let lots = mergeLots(productLots(old));
+  let moved = false;
   if (target !== source) {
     const moving = Number(stockByLocation[source] || 0);
     if (moving > 0) {
@@ -107,19 +109,32 @@ async function editProduct(input, old, details, key, expirationDate, now, write)
     fields.stockByLocation = stockByLocation;
     fields.quantity = quantity;
     if (moving > 0) {
+      moved = true;
       if (source === primarySource) fields.location = target;
-      if (lots.length) lots = lots.map(lot => (locationName(lot.location) === locationName(source) ? { ...lot, location: target } : lot));
+      if (lots.length) lots = mergeLots(lots.map(lot => (locationName(lot.location) === locationName(source) ? { ...lot, location: target } : lot)));
       const movedProduct = { ...productRow(old), ...fields, id: old.id, barcode: old.barcode };
       operations.push(writeEvent(stockEvent(movedProduct, source, -moving, 'app', now)));
       operations.push(writeEvent(stockEvent(movedProduct, target, moving, 'app', now)));
     }
   }
-  if (expirationDate !== undefined) {
+  if (input.lots !== undefined) {
+    lots = mergeLots(input.lots.map(lot => {
+      const location = moved && locationName(lot.location) === locationName(source) ? target : locationName(lot.location) || target;
+      return { ...lot, location };
+    }));
+    const totals = new Map();
+    for (const lot of lots) totals.set(lot.location, (totals.get(lot.location) || 0) + lot.quantity);
+    for (const [location, lotQuantity] of totals) {
+      const stock = Object.hasOwn(stockByLocation, location) ? Number(stockByLocation[location] || 0) : 0;
+      if (lotQuantity > stock) return json(400, { error: `Expiration dates for ${location} cannot exceed the stock there.` });
+    }
+    Object.assign(fields, productsWithLots(old, lots));
+  } else if (expirationDate !== undefined) {
     lots = lotsWithDate({ ...old, lots }, expirationDate, {
       quantity: old.quantity, location: target !== source ? target : old.location,
     });
-  }
-  if (lots.length && (expirationDate !== undefined || (target !== source && productLots(old).length))) {
+    if (lots.length) Object.assign(fields, productsWithLots(old, lots));
+  } else if (moved && productLots(old).length) {
     Object.assign(fields, productsWithLots(old, lots));
   }
   const condition = { id: input.productId, ...(old.revision ? { revision: old.revision } : { noRevision: true }) };

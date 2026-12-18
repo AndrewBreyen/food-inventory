@@ -1,3 +1,5 @@
+import { validExpirationDate } from '../src/expiration.js';
+
 // Boundary checks for request bodies. Routes return the first error as a 400
 // before they read or write inventory records.
 export const limits = {
@@ -78,6 +80,20 @@ export function parseProductInput(input) {
   if (!barcode.ok) return barcode;
   const quantity = parseQuantity(input.quantity, { fallback: 0 });
   if (!quantity.ok) return quantity;
+  let lots;
+  if (input.lots !== undefined) {
+    if (!Array.isArray(input.lots)) return failure('Expiration lots must be a list.');
+    lots = [];
+    for (const lot of input.lots) {
+      if (!lot || typeof lot !== 'object' || Array.isArray(lot)) return failure('Each expiration lot must be an object.');
+      if (!validExpirationDate(lot.expirationDate)) return failure('Enter a valid expiration date.');
+      const lotQuantity = parseQuantity(lot.quantity, { min: 1 });
+      if (!lotQuantity.ok) return lotQuantity;
+      const lotLocation = text(lot, 'location', 'Location', limits.location);
+      if (!lotLocation.ok) return lotLocation;
+      lots.push({ expirationDate: lot.expirationDate, quantity: lotQuantity.value, location: lotLocation.value });
+    }
+  }
   let pendingDelta;
   if (input.pendingDelta !== undefined && input.pendingDelta !== null && input.pendingDelta !== '') {
     const parsed = parseQuantity(input.pendingDelta);
@@ -97,6 +113,7 @@ export function parseProductInput(input) {
       expirationRequestId: expirationRequestId.value,
       barcode: barcode.value,
       quantity: quantity.value,
+      ...(lots !== undefined && { lots }),
       pendingDelta,
     },
   };

@@ -31,7 +31,10 @@ export function stateToRecords(state) {
     add(auditFeedKey(scan.auditId ?? state.auditId, scan), 'audit', scan);
   }
   for (const miss of state.auditMisses || []) add(auditMissKey(miss.auditId ?? state.auditId, miss), 'miss', miss);
-  for (const request of state.expirationRequests || []) add(`EXPIRATION#${request.id}`, 'expiration', request);
+  for (const request of state.expirationRequests || []) {
+    if (request.expiresAt !== undefined && request.expiresAt <= nowSeconds) continue;
+    add(`EXPIRATION#${request.id}`, 'expiration', request);
+  }
   // The legacy audit was stored without an audit ID, and the routes test for that.
   // Keep the scanner mode even before the first audit, so it survives a restart.
   if (state.auditId !== undefined || state.scannerMode !== undefined || state.scannerLocation !== undefined) add('SETTINGS#SCANNER', 'settings', {

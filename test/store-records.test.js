@@ -58,6 +58,18 @@ test('expired audit scans are not loaded', () => {
   assert.equal([...records.keys()].some(key => key.startsWith('AUDITFEED#')), false);
 });
 
+test('expired expiration prompts are not loaded', () => {
+  const records = stateToRecords({
+    ...state(newAuditId),
+    expirationRequests: [
+      { ...request, id: 'old', expiresAt: 1 },
+      { ...request, id: 'live', expiresAt: Math.floor(Date.now() / 1000) + 3600 },
+    ],
+  });
+  assert.equal(records.has('EXPIRATION#old'), false);
+  assert.equal(records.has('EXPIRATION#live'), true);
+});
+
 test('records without a kind still go back to the right list', () => {
   const records = new Map([
     ['PRODUCT#0001', { pk: 'HOME#primary', sk: 'PRODUCT#0001', ...product }],

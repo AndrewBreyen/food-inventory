@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../services/api.js';
 import { categories, expirationDateFormat, productLookupPath } from '../../app/constants.js';
 import { scanLocation, scanLocations, totalStock, stockLocations } from '../../locations.js';
-import { expirationDates, formatExpirationEntry, parseExpirationEntry } from '../../expiration.js';
+import { expirationDates, formatExpirationEntry, parseExpirationEntry, productLots } from '../../expiration.js';
 import { stockSummary } from '../../app/formatters.js';
 import { ExpirationDateField } from './ExpirationDateField.jsx';
 import { isBackdropClick } from '../../app/dialog-click.js';
@@ -27,13 +27,17 @@ export function ProductDialog({ onClose, onSave, onSkipExpiration, existingProdu
   });
   const [source, setSource] = useState(initialDetails);
   const [lookup, setLookup] = useState('');
-  const [date, setDate] = useState(() => formatExpirationEntry(addingExpiration ? '' : (expirationRequest?.expirationDate || existingProduct?.expirationDate)));
+  const initialLots = existingProduct ? productLots(existingProduct) : [];
+  const [lots, setLots] = useState(() => initialLots.map(lot => ({ ...lot, date: formatExpirationEntry(lot.expirationDate) })));
+  const [date, setDate] = useState(() => formatExpirationEntry(addingExpiration ? '' : (expirationRequest?.expirationDate || (initialLots.length ? '' : existingProduct?.expirationDate))));
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
   const currentDates = existingProduct ? expirationDates(existingProduct) : [];
   const addedQuantity = expirationRequest?.quantity ?? 1;
   const addedLocation = expirationRequest?.location || existingProduct?.location || form.location;
   const set = (key, value) => setForm(old => ({ ...old, [key]: value }));
+  const setLotDate = (index, value) => setLots(old => old.map((lot, lotIndex) => lotIndex === index ? { ...lot, date: value } : lot));
+  const removeLot = index => setLots(old => old.filter((_, lotIndex) => lotIndex !== index));
   useEffect(() => {
     const element = dialog.current;
     element.showModal();
@@ -84,7 +88,15 @@ export function ProductDialog({ onClose, onSave, onSkipExpiration, existingProdu
       if (!details.expirationDate) return setSaveError('Enter a valid expiration date in MM/DD/YY format.');
       details.expirationRequestId = expirationRequest.id;
     }
-    if (existingProduct && !expirationRequest && date.trim()) {
+    if (existingProduct && !expirationRequest && initialLots.length > 0) {
+      const editedLots = [];
+      for (const lot of lots) {
+        const expirationDate = parseExpirationEntry(lot.date);
+        if (!expirationDate) return setSaveError('Enter a valid expiration date in MM/DD/YY format.');
+        editedLots.push({ expirationDate, quantity: lot.quantity, location: lot.location });
+      }
+      details.lots = editedLots;
+    } else if (existingProduct && !expirationRequest && date.trim()) {
       details.expirationDate = parseExpirationEntry(date);
       if (!details.expirationDate) return setSaveError('Enter a valid expiration date in MM/DD/YY format.');
     }
@@ -101,7 +113,7 @@ export function ProductDialog({ onClose, onSave, onSkipExpiration, existingProdu
       ? `Add a date for ${addedQuantity} new ${existingProduct.unit || 'item'}${addedQuantity === 1 ? '' : 's'} in ${addedLocation}.`
       : 'Add an expiration date for this food.'
     : expirationRequest ? 'Add the food and its expiration date.'
-      : existingProduct ? 'Update the food details, location, or expiration date.'
+      : existingProduct ? 'Update the food details, location, or expiration dates.'
         : 'Save it once, then every scan can update its quantity.';
   return <dialog ref={dialog} className="dialog product-dialog" aria-labelledby="product-heading" onCancel={event => {
     event.preventDefault();
@@ -132,7 +144,16 @@ export function ProductDialog({ onClose, onSave, onSkipExpiration, existingProdu
           </label>}
         </>}
       </>}
-      {(expirationRequest || existingProduct) && <ExpirationDateField value={date} onChange={setDate} autoFocus={Boolean(expirationRequest)} required={Boolean(expirationRequest)} />}
+      {expirationRequest ? <ExpirationDateField value={date} onChange={setDate} autoFocus required />
+        : existingProduct && initialLots.length > 0 ? <div className="lot-editor">
+          <span className="lookup-note">Expiration dates</span>
+          {lots.map((lot, index) => <div className="lot-edit-row" key={`${index}-${lot.expirationDate}-${lot.location}`}>
+            <ExpirationDateField label={`${lot.quantity} ${existingProduct.unit || 'item'}${lot.quantity === 1 ? '' : 's'} · ${lot.location || 'Cabinets'}`} hint={false} required value={lot.date} onChange={value => setLotDate(index, value)}
+              action={<button type="button" className="button button-light" onClick={() => removeLot(index)}>Remove</button>} />
+          </div>)}
+          {!lots.length && <p className="lookup-note">No expiration dates. Save changes to clear the dates.</p>}
+        </div>
+        : existingProduct ? <ExpirationDateField value={date} onChange={setDate} required={false} /> : null}
       {saveError && <p className="error-banner" role="alert">{saveError}</p>}
       <div className="dialog-actions"><button type="button" className="button button-light" disabled={saving} onClick={onClose}>Cancel</button>{expirationRequest && <button type="button" className="button button-light" disabled={saving} onClick={() => onSkipExpiration?.(expirationRequest)}>Skip expiration</button>}<button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : addingExpiration ? 'Save date' : existingProduct ? 'Save changes' : expirationRequest ? 'Save food and date' : 'Save food'}</button></div>
     </form>

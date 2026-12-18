@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fakeDb, conditionalFailure } from './fake-dynamodb.js';
+import { fakeDb, conditionalFailure, updateValue } from './fake-dynamodb.js';
 
 process.env.PRODUCTS_TABLE_NAME = 'Products';
 process.env.EVENTS_TABLE_NAME = 'Events';
@@ -120,7 +120,7 @@ test('editing a product with lots moves and re-dates them', async t => {
 
 test('an expiration prompt saved through the product form closes the prompt and keeps each date as a lot', async t => {
   const db = fakeDb({
-    [sk]: milk(),
+    [sk]: milk({ quantity: 3, stockByLocation: { Fridge: 3 } }),
     'EXPIRATION#r9': { pk: 'HOME#primary', sk: 'EXPIRATION#r9', id: 'r9', barcode: '0001', requestedAt: '2026-01-02T00:00:00.000Z', lastScannedAt: '2026-01-02T00:00:00.000Z', productName: 'Milk' },
     'EXPIRATION#r10': { pk: 'HOME#primary', sk: 'EXPIRATION#r10', id: 'r10', barcode: '0001', requestedAt: '2026-01-03T00:00:00.000Z', lastScannedAt: '2026-01-03T00:00:00.000Z', productName: 'Milk', afterAdd: true, quantity: 1, location: 'Fridge' },
   });
@@ -134,6 +134,7 @@ test('an expiration prompt saved through the product form closes the prompt and 
   assert.equal(JSON.parse(response.body).product.lots.length, 1);
   assert.equal(db.item('EXPIRATION#r9'), undefined);
 
+  db.put(sk, { ...db.item(sk), quantity: 4, stockByLocation: { Fridge: 4 } });
   const later = await post('/api/products', {
     name: 'Milk', brand: 'Farm', barcode: '0001', expirationRequestId: 'r10', expirationDate: '2026-04-01',
   });
@@ -141,13 +142,145 @@ test('an expiration prompt saved through the product form closes the prompt and 
   const product = JSON.parse(later.body).product;
   assert.equal(product.expirationDate, '2026-03-01');
   assert.equal(product.lots.length, 2);
+  assert.equal(product.lots.reduce((sum, lot) => sum + lot.quantity, 0), 4);
   assert.deepEqual(product.lots.map(lot => lot.expirationDate), ['2026-03-01', '2026-04-01']);
   assert.equal(product.lots[1].quantity, 1);
 
   const stale = await post('/api/products', {
-    name: 'Milk', barcode: '0001', expirationRequestId: 'other', expirationDate: '2026-03-01',
+    name: 'Milk', barcode: '0001', expirationRequestId: 'r9', expirationDate: '2026-03-01',
   });
   assert.equal(stale.statusCode, 409);
+});
+
+test('a second expiration date moves one unit out of the earliest lot', async t => {
+  const db = fakeDb({
+    [sk]: milk({
+      quantity: 3, stockByLocation: { Fridge: 3 }, expirationDate: '2027-01-10',
+      lots: [{ expirationDate: '2027-01-10', quantity: 3, location: 'Fridge' }],
+    }),
+    'EXPIRATION#r2': { pk: 'HOME#primary', sk: 'EXPIRATION#r2', id: 'r2', barcode: '0001', requestedAt: '2026-01-04T00:00:00.000Z', lastScannedAt: '2026-01-04T00:00:00.000Z', productName: 'Milk' },
+  });
+  db.install(t);
+
+  const response = await post('/api/products', {
+    name: 'Milk', brand: 'Farm', barcode: '0001', expirationRequestId: 'r2', expirationDate: '2027-03-01',
+  });
+  assert.equal(response.statusCode, 201);
+  const product = JSON.parse(response.body).product;
+  assert.equal(product.quantity, 3);
+  assert.equal(product.lots.reduce((sum, lot) => sum + lot.quantity, 0), 3);
+  assert.deepEqual(product.lots, [
+    { expirationDate: '2027-01-10', quantity: 2, location: 'Fridge' },
+    { expirationDate: '2027-03-01', quantity: 1, location: 'Fridge' },
+  ]);
+});
+
+test('saving an expiration bumps revision and conditions on the revision read', async t => {
+  const db = fakeDb({
+    [sk]: milk(),
+    'EXPIRATION#r1': { pk: 'HOME#primary', sk: 'EXPIRATION#r1', id: 'r1', barcode: '0001', requestedAt: '2026-01-02T00:00:00.000Z', lastScannedAt: '2026-01-02T00:00:00.000Z', productName: 'Milk' },
+  });
+  db.install(t);
+
+  const response = await post('/api/products', {
+    name: 'Milk', brand: 'Farm', barcode: '0001', expirationRequestId: 'r1', expirationDate: '2027-01-01',
+  });
+  assert.equal(response.statusCode, 201);
+  const update = db.transactions.at(-1).find(op => op.Update?.TableName === 'Products').Update;
+  assert.match(update.ConditionExpression, /Revision/);
+  assert.ok(Object.values(update.ExpressionAttributeValues).includes('rev-1'));
+  const newRevision = updateValue(update, 'revision');
+  assert.ok(newRevision);
+  assert.notEqual(newRevision, 'rev-1');
+});
+
+test('editing later lots can correct dates, remove a lot, and clear all dates', async t => {
+  const product = milk({
+    quantity: 2, stockByLocation: { Fridge: 2 }, expirationDate: '2027-01-10',
+    lots: [
+      { expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' },
+      { expirationDate: '2027-04-01', quantity: 1, location: 'Fridge' },
+    ],
+  });
+  const db = fakeDb({ [sk]: product });
+  db.install(t);
+
+  const corrected = await post('/api/products', {
+    productId: '0001', barcode: '0001', name: 'Milk', location: 'Fridge',
+    lots: [
+      { expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' },
+      { expirationDate: '2027-02-01', quantity: 1, location: 'Fridge' },
+    ],
+  });
+  assert.equal(corrected.statusCode, 200);
+  const correctedProduct = JSON.parse(corrected.body).product;
+  assert.deepEqual(correctedProduct.lots, [
+    { expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' },
+    { expirationDate: '2027-02-01', quantity: 1, location: 'Fridge' },
+  ]);
+  assert.notEqual(db.item(sk).revision, product.revision);
+
+  const removed = await post('/api/products', {
+    productId: '0001', barcode: '0001', name: 'Milk', location: 'Fridge',
+    lots: [{ expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' }],
+  });
+  assert.equal(removed.statusCode, 200);
+  assert.deepEqual(JSON.parse(removed.body).product.lots, [{ expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' }]);
+
+  const cleared = await post('/api/products', {
+    productId: '0001', barcode: '0001', name: 'Milk', location: 'Fridge', lots: [],
+  });
+  assert.equal(cleared.statusCode, 200);
+  const clearedProduct = JSON.parse(cleared.body).product;
+  assert.deepEqual(clearedProduct.lots, []);
+  assert.equal(clearedProduct.expirationDate, null);
+  assert.equal(db.item(sk).expirationDate, null);
+});
+
+test('editing lots rejects bad dates and more lot units than stock', async t => {
+  const db = fakeDb({ [sk]: milk() });
+  db.install(t);
+
+  const tooMany = await post('/api/products', {
+    productId: '0001', barcode: '0001', name: 'Milk', location: 'Fridge',
+    lots: [{ expirationDate: '2027-01-10', quantity: 3, location: 'Fridge' }],
+  });
+  assert.equal(tooMany.statusCode, 400);
+  assert.equal(JSON.parse(tooMany.body).error, 'Expiration dates for Fridge cannot exceed the stock there.');
+
+  const badDate = await post('/api/products', {
+    productId: '0001', barcode: '0001', name: 'Milk', location: 'Fridge',
+    lots: [{ expirationDate: '2027-02-30', quantity: 1, location: 'Fridge' }],
+  });
+  assert.equal(badDate.statusCode, 400);
+  assert.equal(JSON.parse(badDate.body).error, 'Enter a valid expiration date.');
+
+  const badList = await post('/api/products', {
+    productId: '0001', barcode: '0001', name: 'Milk', location: 'Fridge', lots: 'none',
+  });
+  assert.equal(badList.statusCode, 400);
+  assert.equal(JSON.parse(badList.body).error, 'Expiration lots must be a list.');
+});
+
+test('moving stock merges matching lots at the destination', async t => {
+  const product = milk({
+    quantity: 2, location: 'Fridge', stockByLocation: { Fridge: 1, Cabinets: 1 },
+    expirationDate: '2027-01-10',
+    lots: [
+      { expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' },
+      { expirationDate: '2027-01-10', quantity: 1, location: 'Cabinets' },
+    ],
+  });
+  const db = fakeDb({ [sk]: product });
+  db.install(t);
+
+  const response = await post('/api/products', {
+    productId: '0001', barcode: '0001', name: 'Milk', location: 'Cabinets', moveStockFrom: 'Fridge',
+  });
+  assert.equal(response.statusCode, 200);
+  const moved = JSON.parse(response.body).product;
+  assert.deepEqual(moved.stockByLocation, { Cabinets: 2 });
+  assert.deepEqual(moved.lots, [{ expirationDate: '2027-01-10', quantity: 2, location: 'Cabinets' }]);
 });
 
 test('a pending scan with product details becomes a product', async t => {

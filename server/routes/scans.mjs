@@ -75,15 +75,20 @@ export async function scansRoute({ input, scannerRequest, write }) {
   const askExpiration = scanner.mode === 'add' && input.askExpiration === true;
   const askDetails = input.askDetails !== false;
   const response = !product
-    ? await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location)
-    : await applyStock(write, product, change, source, now, receipt, location);
+    ? await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location, askExpiration)
+    : await applyStock(write, product, change, source, now, receipt, location, askExpiration);
   if (!askExpiration) return response;
   const body = JSON.parse(response.body);
-  if (response.statusCode !== 200 || body.status === 'duplicate') return response;
+  if (response.statusCode !== 200 || body.status === 'duplicate' || body.expirationRequest) return response;
   if (body.status === 'recorded' ? !(body.event?.delta > 0) : body.status !== 'needs_product') return response;
   if (body.status === 'needs_product' && !askDetails) return response;
   const named = body.product || (body.pending?.productDetails ? { name: body.pending.productDetails.name } : null);
-  const queued = await queueExpirationRequest(write, named, barcode, now, null, true, { quantity: amount, location });
+  const addedQuantity = body.status === 'recorded'
+    ? Number(body.event?.delta ?? body.product?.quantity ?? amount)
+    : Number(body.pending?.delta ?? body.pending?.count ?? amount);
+  const queued = await queueExpirationRequest(write, named, barcode, now, null, true, {
+    quantity: addedQuantity > 0 ? addedQuantity : amount, location,
+  });
   const payload = JSON.parse(queued.body);
   return payload.request ? json(response.statusCode, { ...body, expirationRequest: payload.request }) : response;
 }

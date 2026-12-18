@@ -609,3 +609,10 @@ button.scan-pill:focus-visible { outline: 2px solid #9db59a; outline-offset: 1px
   .topbar-right { gap: 8px; }
   .scan-pill { max-width: 48vw; overflow: hidden; }
 }
+
+/* Each expiration date can be corrected or removed in the edit form. */
+.lot-editor { display: grid; gap: 8px; margin-top: 12px; }
+.lot-edit-row > label { margin: 0; }
+.field-with-action { display: flex; align-items: stretch; gap: 8px; margin-top: 6px; }
+.field-with-action input { flex: 1; width: auto; min-width: 0; margin-top: 0; }
+.field-with-action .button { flex: none; padding: 0 12px; }

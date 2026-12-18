@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addProductLot, earliestExpiration, expirationDates, formatExpirationEntry, formatExpirationInput, lotsAfterRemoval, lotsWithDate, makeExpirationRequest, parseExpirationEntry, productLots, productsWithLots, validExpirationDate } from '../src/expiration.js';
+import { addProductLot, earliestExpiration, expirationDates, formatExpirationEntry, formatExpirationInput, lotsAfterRemoval, lotsWithDate, makeExpirationRequest, mergeLots, moveLotUnitsToDate, parseExpirationEntry, productLots, productsWithLots, validExpirationDate } from '../src/expiration.js';
 
 test('expiration date validation rejects malformed dates and years', () => {
   assert.equal(validExpirationDate('2028-02-29'), true);
@@ -84,7 +84,74 @@ test('adding, editing, and removing lots keep dates in order', () => {
     { expirationDate: '2026-05-01', quantity: 2, location: 'Fridge' },
   ]);
   const partial = lotsAfterRemoval({ lots: added }, { amount: 2, location: 'Freezer' });
-  assert.deepEqual(partial, [
-    { expirationDate: '2026-05-01', quantity: 1, location: 'Fridge' },
+  assert.deepEqual(partial, added);
+});
+
+test('removing units from one location leaves dates at other locations alone', () => {
+  const product = {
+    quantity: 5, stockByLocation: { Fridge: 2, Freezer: 3 },
+    lots: [{ expirationDate: '2027-01-10', quantity: 3, location: 'Freezer' }],
+  };
+  let crossed = false;
+  const kept = lotsAfterRemoval(product, { amount: 1, location: 'Fridge', onCrossLocation: () => { crossed = true; } });
+  assert.deepEqual(kept, product.lots);
+  assert.equal(crossed, false);
+});
+
+test('removing units repairs inconsistent lots in another location and reports it', () => {
+  const product = {
+    quantity: 5, stockByLocation: { Fridge: 2, Freezer: 3 },
+    lots: [{ expirationDate: '2027-01-10', quantity: 5, location: 'Cabinets' }],
+  };
+  const warnings = [];
+  const kept = lotsAfterRemoval(product, { amount: 1, location: 'Fridge', onCrossLocation: info => warnings.push(info) });
+  assert.deepEqual(kept, [{ expirationDate: '2027-01-10', quantity: 4, location: 'Cabinets' }]);
+  assert.equal(warnings.length, 1);
+  assert.equal(warnings[0].requestedLocation, 'Fridge');
+  assert.equal(warnings[0].lot.location, 'Cabinets');
+});
+
+test('removing units sorts stored dates and uses dated groups before undated stock', () => {
+  const unsorted = {
+    quantity: 2, stockByLocation: { Fridge: 2 },
+    lots: [
+      { expirationDate: '2027-06-01', quantity: 1, location: 'Fridge' },
+      { expirationDate: '2027-01-01', quantity: 1, location: 'Fridge' },
+    ],
+  };
+  assert.deepEqual(lotsAfterRemoval(unsorted, { amount: 1, location: 'Fridge' }), [
+    { expirationDate: '2027-06-01', quantity: 1, location: 'Fridge' },
+  ]);
+
+  const mixed = {
+    quantity: 4, stockByLocation: { Fridge: 4 },
+    lots: [{ expirationDate: '2027-01-01', quantity: 2, location: 'Fridge' }],
+  };
+  assert.deepEqual(lotsAfterRemoval(mixed, { amount: 1, location: 'Fridge' }), [
+    { expirationDate: '2027-01-01', quantity: 1, location: 'Fridge' },
+  ]);
+});
+
+test('moving a unit to a new date keeps the total lot count the same', () => {
+  const product = {
+    quantity: 3, stockByLocation: { Fridge: 3 }, location: 'Fridge',
+    lots: [{ expirationDate: '2027-01-10', quantity: 3, location: 'Fridge' }],
+  };
+  const moved = moveLotUnitsToDate(product, '2027-03-01');
+  assert.deepEqual(moved, [
+    { expirationDate: '2027-01-10', quantity: 2, location: 'Fridge' },
+    { expirationDate: '2027-03-01', quantity: 1, location: 'Fridge' },
+  ]);
+  assert.equal(moved.reduce((sum, lot) => sum + lot.quantity, 0), product.quantity);
+});
+
+test('mergeLots combines matching dates and places in date order', () => {
+  assert.deepEqual(mergeLots([
+    { expirationDate: '2027-05-01', quantity: 1, location: 'Fridge' },
+    { expirationDate: '2027-05-01', quantity: 2, location: 'Fridge' },
+    { expirationDate: '2027-04-01', quantity: 1, location: 'Freezer' },
+  ]), [
+    { expirationDate: '2027-04-01', quantity: 1, location: 'Freezer' },
+    { expirationDate: '2027-05-01', quantity: 3, location: 'Fridge' },
   ]);
 });

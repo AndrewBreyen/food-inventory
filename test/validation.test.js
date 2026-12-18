@@ -68,6 +68,15 @@ test('product input checks text lengths, types, and quantities', () => {
     expirationRequestId: undefined, barcode: '', quantity: 0, pendingDelta: undefined,
   });
   assert.equal(parseProductInput({ name: 'Rice', pendingDelta: '' }).values.pendingDelta, undefined);
+
+  assert.equal(parseProductInput({ name: 'Milk', lots: 'none' }).error, 'Expiration lots must be a list.');
+  assert.equal(parseProductInput({ name: 'Milk', lots: [null] }).error, 'Each expiration lot must be an object.');
+  assert.equal(parseProductInput({ name: 'Milk', lots: [{ expirationDate: '2027-02-30', quantity: 1 }] }).error, 'Enter a valid expiration date.');
+  assert.equal(parseProductInput({ name: 'Milk', lots: [{ expirationDate: '2027-01-01', quantity: 0 }] }).error, 'Enter a valid quantity.');
+  assert.equal(parseProductInput({ name: 'Milk', lots: [{ expirationDate: '2027-01-01', quantity: 1, location: 5 }] }).error, 'Location must be text.');
+  assert.deepEqual(parseProductInput({ name: 'Milk', lots: [{ expirationDate: '2027-01-01', quantity: '2', location: ' Fridge ' }] }).values.lots, [
+    { expirationDate: '2027-01-01', quantity: 2, location: 'Fridge' },
+  ]);
 });
 
 test('scan input checks the barcode, quantity, and location', () => {

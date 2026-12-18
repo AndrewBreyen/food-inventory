@@ -1,6 +1,6 @@
 import { formatExpirationInput } from '../../expiration.js';
 
-export function ExpirationDateField({ value, onChange, autoFocus, required = true }) {
+export function ExpirationDateField({ value, onChange, autoFocus, required = true, label = 'Expiration date', hint = true, action }) {
   function update(event) {
     const input = event.currentTarget;
     const typed = input.value;
@@ -16,10 +16,10 @@ export function ExpirationDateField({ value, onChange, autoFocus, required = tru
       if (document.activeElement === input && input.value === formatted) input.setSelectionRange(position, position);
     });
   }
-  return <label>Expiration date
-    <input type="text" inputMode="numeric" autoComplete="off" required={required} autoFocus={autoFocus} placeholder="MM/DD/YY"
-      value={value} onChange={update} />
-    <small className="lookup-note">MM/DD/YY or six digits</small>
+  const input = <input type="text" inputMode="numeric" autoComplete="off" required={required} autoFocus={autoFocus} placeholder="MM/DD/YY"
+    value={value} onChange={update} />;
+  return <label>{label}
+    {action ? <div className="field-with-action">{input}{action}</div> : input}
+    {hint && <small className="lookup-note">MM/DD/YY or six digits</small>}
   </label>;
 }
-

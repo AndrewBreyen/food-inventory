@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { fakeDb } from './fake-dynamodb.js';
 
 process.env.PRODUCTS_TABLE_NAME = 'Products';
 process.env.EVENTS_TABLE_NAME = 'Events';
@@ -67,6 +68,37 @@ test('an unknown product returns 404 without a transaction', async t => {
   assert.equal(JSON.parse(response.body).error, 'Product not found.');
   assert.deepEqual(requests.map(request => request.kind), ['get', 'get']);
   assert.equal(requests.some(request => request.kind === 'query'), false);
+});
+
+test('removing from one location leaves dated lots at another location alone', async t => {
+  const db = fakeDb({
+    'PRODUCT#abc': {
+      ...product, quantity: 5, stockByLocation: { Fridge: 2, Freezer: 3 },
+      expirationDate: '2027-01-10', lots: [{ expirationDate: '2027-01-10', quantity: 3, location: 'Freezer' }],
+    },
+  });
+  db.install(t);
+
+  const response = await changeStock({ productId: 'abc', delta: -1, location: 'Fridge' });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(db.item('PRODUCT#abc').stockByLocation, { Fridge: 1, Freezer: 3 });
+  assert.deepEqual(db.item('PRODUCT#abc').lots, [{ expirationDate: '2027-01-10', quantity: 3, location: 'Freezer' }]);
+});
+
+test('removing repairs mismatched lots in another location and logs a warning', async t => {
+  const db = fakeDb({
+    'PRODUCT#abc': {
+      ...product, quantity: 5, stockByLocation: { Fridge: 2, Freezer: 3 },
+      expirationDate: '2027-01-10', lots: [{ expirationDate: '2027-01-10', quantity: 5, location: 'Cabinets' }],
+    },
+  });
+  db.install(t);
+  const warn = t.mock.method(console, 'warn', () => {});
+
+  const response = await changeStock({ productId: 'abc', delta: -1, location: 'Fridge' });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(db.item('PRODUCT#abc').lots, [{ expirationDate: '2027-01-10', quantity: 4, location: 'Cabinets' }]);
+  assert.equal(warn.mock.callCount(), 1);
 });
 
 test('a missing or invalid request is rejected before any inventory write', async t => {

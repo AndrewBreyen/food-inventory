@@ -1,23 +1,36 @@
 import { randomUUID } from 'node:crypto';
 import { earliestExpiration, lotsAfterRemoval, productLots } from '../../src/expiration.js';
 import { stockChange } from '../../src/locations.js';
-import { stockEvent, writeEvent } from './writes.mjs';
-import { getItem, home, json, productRow, rows } from './shared.mjs';
+import { expirationPrompt, stockEvent, writeEvent } from './writes.mjs';
+import { expirationRows, getItem, home, json, productRow } from './shared.mjs';
 import { canRetryTransaction, commitScan } from './transactions.mjs';
 
 // Adds or removes stock. It reads the product again when another device wins the race.
-export async function applyStock(write, item, requestedDelta, source, now, receipt, requestedLocation) {
+export async function applyStock(write, item, requestedDelta, source, now, receipt, requestedLocation, expiration = false) {
   const key = { pk: home, sk: item.sk };
   for (let attempt = 0; attempt < 5 && item; attempt++) {
     const { delta, location, quantity, stockByLocation } = stockChange(item, requestedDelta, requestedLocation);
     if (receipt && delta === 0) return commitScan(write, receipt, { status: 'nothing_to_remove' });
     const lotsChanged = delta < 0 && productLots(item).length > 0;
-    const lots = lotsChanged ? lotsAfterRemoval(item, { amount: -delta, location }) : null;
+    let crossedLocation = null;
+    const lots = lotsChanged ? lotsAfterRemoval(item, {
+      amount: -delta,
+      location,
+      onCrossLocation: info => { crossedLocation = info; },
+    }) : null;
+    if (crossedLocation) {
+      console.warn('Expiration lots did not match stock while removing units', {
+        barcode: item.barcode, requestedLocation: crossedLocation.requestedLocation, lotLocation: crossedLocation.lot.location,
+      });
+    }
     const product = {
       ...productRow(item), quantity, stockByLocation, updatedAt: now,
       ...(lotsChanged && { lots, expirationDate: earliestExpiration({ lots }) || null }),
     };
     const event = stockEvent(product, location, delta, source, now);
+    const prompt = expiration && delta > 0
+      ? expirationPrompt(product, product.barcode || item.barcode, now, true, { quantity: delta, location })
+      : null;
     const condition = {
       exists: true,
       ...(item.revision ? { revision: item.revision } : { noRevision: true }),
@@ -34,15 +47,18 @@ export async function applyStock(write, item, requestedDelta, source, now, recei
         },
         if: condition,
       };
-    const operations = [stockOperation, writeEvent(event)];
+    const operations = [stockOperation, writeEvent(event), ...(prompt ? [prompt.operation] : [])];
     if (quantity === 0 && product.barcode) {
-      const prompts = (await rows('EXPIRATION#')).filter(prompt => prompt.barcode === product.barcode);
+      const prompts = (await expirationRows()).filter(prompt => prompt.barcode === product.barcode);
       for (const prompt of prompts) {
         operations.push({ type: 'delete', sk: prompt.sk, ...(prompt.id ? { if: { id: prompt.id } } : {}) });
       }
     }
     try {
-      return await commitScan(write, receipt, { product, event, status: quantity === 0 ? 'removed' : 'recorded' }, ...operations);
+      return await commitScan(write, receipt, () => ({
+        product, event, status: quantity === 0 ? 'removed' : 'recorded',
+        ...(prompt?.request && !receipt && { expirationRequest: prompt.request }),
+      }), ...operations);
     } catch (error) {
       if (!canRetryTransaction(error)) throw error;
       item = await getItem(key);

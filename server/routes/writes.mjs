@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { addProductLot, lotsWithDate, makeExpirationRequest, productLots, productsWithLots, validExpirationDate } from '../../src/expiration.js';
-import { clean, getItem, home, json, productRow } from './shared.mjs';
+import { addProductLot, lotsWithDate, makeExpirationRequest, mergeLots, moveLotUnitsToDate, productLots, productsWithLots, validExpirationDate } from '../../src/expiration.js';
+import { locationName } from '../../src/locations.js';
+import { clean, getItem, home, json, livePrompt, productRow } from './shared.mjs';
 import { canRetryTransaction, commitScan } from './transactions.mjs';
 
+export const expirationRequestLifetimeSeconds = 30 * 24 * 60 * 60;
 export const expirationKey = requestId => ({ pk: home, sk: `EXPIRATION#${requestId}` });
 
 export function deleteExpirationRequest(requestId, barcode) {
@@ -15,13 +17,14 @@ export function deleteExpirationRequest(requestId, barcode) {
 
 export function expirationPrompt(product, barcode, at, afterAdd = false, details = {}) {
   const id = randomUUID();
+  const expiresAt = Math.floor(Date.now() / 1000) + expirationRequestLifetimeSeconds;
   const request = makeExpirationRequest(id, barcode, product, at, afterAdd, details);
   return {
     request: { ...request, lastScannedAt: at },
     operation: {
       type: 'put',
       sk: expirationKey(id).sk,
-      item: { kind: 'expiration', ...request, lastScannedAt: at },
+      item: { kind: 'expiration', ...request, lastScannedAt: at, expiresAt },
       if: { exists: false },
     },
   };
@@ -32,13 +35,32 @@ export async function queueExpirationRequest(write, product, barcode, at, receip
   return commitScan(write, receipt, { status: 'expiration_requested', request: receipt ? null : request }, operation);
 }
 
+function undatedAtLocation(product, lots, place) {
+  const stock = product?.stockByLocation;
+  let atLocation;
+  if (stock && typeof stock === 'object') {
+    const key = Object.keys(stock).find(name => locationName(name) === place);
+    atLocation = key === undefined ? 0 : Math.max(0, Number(stock[key] || 0));
+  } else {
+    atLocation = (locationName(product?.location) || 'Cabinets') === place ? Math.max(0, Number(product?.quantity || 0)) : 0;
+  }
+  const dated = lots.filter(lot => lot.location === place).reduce((sum, lot) => sum + lot.quantity, 0);
+  return Math.max(0, atLocation - dated);
+}
+
 // The dated groups to write when an expiration scan is answered.
 export function expirationFieldsForProduct(product, expirationDate, prompt) {
-  const lots = prompt?.afterAdd
-    ? addProductLot(product, { expirationDate, quantity: prompt.quantity ?? 1, location: prompt.location })
-    : productLots(product).length
-      ? addProductLot(product, { expirationDate, quantity: 1, location: product.location })
-      : lotsWithDate(product, expirationDate, { quantity: product.quantity, location: product.location });
+  let lots;
+  if (prompt?.afterAdd) {
+    lots = mergeLots(productLots(product));
+    const place = locationName(prompt.location) || locationName(product.location) || 'Cabinets';
+    const quantity = Math.min(Math.max(0, Number(prompt.quantity ?? 1)), undatedAtLocation(product, lots, place));
+    lots = quantity > 0 ? addProductLot(product, { expirationDate, quantity, location: place }) : lots;
+  } else if (productLots(product).length) {
+    lots = moveLotUnitsToDate(product, expirationDate, { quantity: prompt?.quantity ?? 1 });
+  } else {
+    lots = lotsWithDate(product, expirationDate, { quantity: product.quantity, location: product.location });
+  }
   return productsWithLots(product, lots);
 }
 
@@ -56,10 +78,14 @@ export async function resolveExpirationRequest(write, input, savedProduct, produ
   if (saving) {
     fields = { expirationDate };
     const product = savedProduct || await getItem({ pk: home, sk: `PRODUCT#${barcode}` });
-    const requestPrompt = prompt || await getItem(expirationKey(requestId));
+    const requestPrompt = livePrompt(prompt || await getItem(expirationKey(requestId)));
     if (product) Object.assign(fields, expirationFieldsForProduct(product, expirationDate, requestPrompt));
+    if (product) fields.revision = randomUUID();
     if (productDetails) Object.assign(fields, productDetails, { revision: randomUUID() });
-    operations.push({ type: 'update', sk: `PRODUCT#${barcode}`, set: fields, if: { exists: true } });
+    const condition = product
+      ? { exists: true, ...(product.revision ? { revision: product.revision } : { noRevision: true }) }
+      : { exists: true };
+    operations.push({ type: 'update', sk: `PRODUCT#${barcode}`, set: fields, if: condition });
   }
   try {
     if (savedProduct) {
