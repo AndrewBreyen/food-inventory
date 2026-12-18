@@ -9,7 +9,6 @@ import { undoEntry } from './app/undo.js';
 import { InventoryGate } from './inventory-gate.js';
 import { useAudit } from './hooks/useAudit.js';
 import { useAuditFeed } from './hooks/useAuditFeed.js';
-import { useExpirationQueue } from './hooks/useExpirationQueue.js';
 import { useInventory } from './hooks/useInventory.js';
 import { useScanAction } from './hooks/useScanAction.js';
 import { useHardwareScanner } from './hooks/useHardwareScanner.js';
@@ -30,7 +29,7 @@ import { applyScannerModeCommand, scanModeCommand } from './scan-commands.js';
 
 const pageHeadings = {
   dashboard: ['Dashboard', 'Inventory totals, recent activity, and what needs using soon.'],
-  scan: ['Scan', 'Scan items, update quantities, and review expiration scans.'],
+  scan: ['Scan', 'Scan items, update quantities, and manage expiration dates.'],
   items: ['Item list', 'Search and update the foods in your inventory.'],
   profile: ['Profile', 'Manage your account and sign-in settings.'],
 };
@@ -44,7 +43,12 @@ export function App({ signedInEmail, onSignOut }) {
   const [category, setCategory] = useState('All foods');
   const [sortOrder, setSortOrder] = useState('name');
   const [locationFilter, setLocationFilter] = useState('');
-  const [expirationLocation, setExpirationLocation] = useState('Cabinets');
+  const [askExpiration, setAskExpiration] = useState(() => {
+    try { return window.localStorage?.getItem('pantry-ask-expiration') === 'true'; } catch { return false; }
+  });
+  const [askDetails, setAskDetails] = useState(() => {
+    try { return window.localStorage?.getItem('pantry-ask-details') !== 'false'; } catch { return true; }
+  });
   const [clearingPendingScans, setClearingPendingScans] = useState(false);
   const [manualBarcodeOpen, setManualBarcodeOpen] = useState(false);
   const [barcode, setBarcode] = useState('');
@@ -72,7 +76,6 @@ export function App({ signedInEmail, onSignOut }) {
   });
   const action = scanner.action;
   const auditing = page === 'scan' && action === 'audit';
-  const settingExpiration = page === 'scan' && action === 'expiration';
   const feed = useAuditFeed({ auditing, applyAudit, auditIdRef });
   useScannerEvents({ inventoryReady: inventory.inventoryReady, refresh, setError, setScannerPopup });
 
@@ -87,16 +90,15 @@ export function App({ signedInEmail, onSignOut }) {
         productName: request.productName || product?.name || details?.name || null,
         expirationDate: request.expirationDate || product?.expirationDate || null,
       },
-      initialLocation: expirationLocation,
+      initialLocation: request.location || scanner.rememberedLocation || 'Cabinets',
       pendingCount: pending?.count, pendingDelta: pending?.delta,
       pendingStock: pending?.stockByLocation, details,
       lookUpOnOpen: !product && !details && (!pending?.lookupAfter || pending.lookupAfter <= Date.now()),
     });
-  }, [data.products, data.pendingScans, expirationLocation]);
+  }, [data.products, data.pendingScans, scanner.rememberedLocation]);
 
-  const expiration = useExpirationQueue({ enabled: settingExpiration, openExpirationRequest });
   const { scan, scanQueue } = useScanAction({
-    refresh, applyAudit, auditIdRef, remember: expiration.remember, hasResolved: expiration.hasResolved,
+    refresh, applyAudit, auditIdRef,
     openExpirationRequest, announce, setError, setDialog, onScanFailed: setFailedScan,
     onModeCommand: command => applyScannerModeCommand(command, { chooseScanMode: scanner.chooseScanMode, announce }),
   });
@@ -185,9 +187,19 @@ export function App({ signedInEmail, onSignOut }) {
     event.preventDefault();
     if (submitDisabled) return;
     setFailedScan(null);
-    scan(barcode, action, activeDestination);
+    scan(barcode, action, activeDestination, askExpiration, askDetails);
     setBarcode('');
     if (manualBarcodeOpen) scanInput.current?.focus();
+  }
+
+  function changeAskExpiration(next) {
+    setAskExpiration(next);
+    try { window.localStorage?.setItem('pantry-ask-expiration', next ? 'true' : 'false'); } catch { /* Keep the switch for this session. */ }
+  }
+
+  function changeAskDetails(next) {
+    setAskDetails(next);
+    try { window.localStorage?.setItem('pantry-ask-details', next ? 'true' : 'false'); } catch { /* Keep the switch for this session. */ }
   }
 
   async function changeStock(product, delta) {
@@ -256,7 +268,7 @@ export function App({ signedInEmail, onSignOut }) {
     if (failedScan) {
       const retry = failedScan;
       setFailedScan(null);
-      scan(retry.barcode, retry.mode, retry.location);
+      scan(retry.barcode, retry.mode, retry.location, retry.askExpiration, retry.askDetails);
       return;
     }
     await refresh().catch(failure => setError(failure.message));
@@ -276,7 +288,6 @@ export function App({ signedInEmail, onSignOut }) {
     audit.readAuditReport.current = false;
     audit.applyAudit({ auditId: cleared.auditId, auditMisses: [], auditScans: [] }, audit.auditIdRef.current);
     scanner.setScannerSettings({ mode: 'add', location: cloudAuth ? cleared.location : rememberedLocation });
-    expiration.reset();
     feed.clearError();
     inventory.setData({ products: [], events: [], pendingScans: [], inventoryReset: { id: cloudAuth ? request.id : null, active: false } });
     inventory.clearCached();
@@ -308,7 +319,6 @@ export function App({ signedInEmail, onSignOut }) {
 
   async function saveProduct(form) {
     await api('/api/products', { method: 'POST', body: JSON.stringify(form) });
-    if (form.expirationRequestId) expiration.forget(form.expirationRequestId);
     setDialog(null);
     announce(form.productId ? `${form.name} updated` : `${form.name} saved`);
     await refresh().catch(err => setError(err.message));
@@ -321,15 +331,25 @@ export function App({ signedInEmail, onSignOut }) {
         action: 'skip_expiration', barcode: request.barcode, requestId: request.id,
       }),
     });
-    expiration.forget(request.id);
-    setDialog(null);
+    if (dialog?.expirationRequest?.id === request.id) setDialog(null);
     announce(`Expiration scan skipped for ${request.productName || request.barcode}`);
+  }
+
+  function closeProductDialog() {
+    if (dialog?.type === 'product' && dialog.expirationRequest) {
+      skipExpirationRequest(dialog.expirationRequest).catch(failure => {
+        setDialog(null);
+        setError(failure.message);
+      });
+      return;
+    }
+    setDialog(null);
   }
 
   const cameraScan = useCallback(code => {
     if (!auditing) setDialog(null);
-    if (!scanDisabled || scanModeCommand(code)) scan(code, action, activeDestination);
-  }, [action, activeDestination, auditing, scan, scanDisabled]);
+    if (!scanDisabled || scanModeCommand(code)) scan(code, action, activeDestination, askExpiration, askDetails);
+  }, [action, activeDestination, auditing, scan, scanDisabled, askExpiration, askDetails]);
 
   // A scan from the built-in hardware engine works from any page and stays
   // on that page. It uses the current mode and destination.
@@ -351,8 +371,9 @@ export function App({ signedInEmail, onSignOut }) {
   const scanPage = {
     scanner: {
       cloudAuth, saving: scanner.savingScanner, settings: scanner.scannerSettings, label: scannerLabel,
-      action, busy: scannerBusy, chooseMode: scanner.chooseScanMode, auditing, settingExpiration,
+      action, busy: scannerBusy, chooseMode: scanner.chooseScanMode, auditing,
       disabled: scanDisabled, scanLabel, rememberedLocation,
+      askExpiration, setAskExpiration: changeAskExpiration, askDetails, setAskDetails: changeAskDetails,
     },
     form: {
       open: manualBarcodeOpen, setOpen: setManualBarcodeOpen, inputRef: scanInput,
@@ -360,15 +381,10 @@ export function App({ signedInEmail, onSignOut }) {
     },
     locations: {
       list: scanLocations, destination: activeDestination, openDialog: setDialog,
-      expiration: expirationLocation, setExpiration: setExpirationLocation,
     },
     audit: {
       auditing, feedError: feed.error, scans: audit.audit.auditScans,
-      misses: audit.audit.auditMisses, dateFormat: auditDate,
-    },
-    expiration: {
-      enabled: settingExpiration, error: expiration.error,
-      requests: expiration.requests, open: openExpirationRequest, shortDate,
+      misses: audit.audit.auditMisses, dateFormat: auditDate, shortDate,
     },
   };
 
@@ -405,10 +421,10 @@ export function App({ signedInEmail, onSignOut }) {
         <footer>Made for the everyday rhythm of a home kitchen <span>✳</span></footer>
       </div>
     </main>
-    {dialog?.type === 'product' && <ProductDialog key={dialog.product?.id || dialog.barcode || 'new'} existingProduct={dialog.product} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} initialCategory={dialog.initialCategory} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={() => setDialog(null)} onSkipExpiration={skipExpirationRequest} onSave={saveProduct}/>}
+    {dialog?.type === 'product' && <ProductDialog key={dialog.product?.id || dialog.barcode || 'new'} existingProduct={dialog.product} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation} initialCategory={dialog.initialCategory} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={closeProductDialog} onSkipExpiration={skipExpirationRequest} onSave={saveProduct}/>}
     {dialog?.type === 'info' && <ProductInfoDialog product={dialog.product} onClose={() => setDialog(null)}/>}
-    {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} expiration={settingExpiration} error={error}/>}
-    {dialog?.type === 'scanner-mode' && <ScannerModeDialog action={action} destination={activeDestination} locations={scanLocations} busy={scannerBusy} onChoose={(mode, location) => scanner.chooseScanMode(mode, location)} onClose={() => setDialog(null)}/>}
+    {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} error={error}/>}
+    {dialog?.type === 'scanner-mode' && <ScannerModeDialog action={action} destination={activeDestination} locations={scanLocations} busy={scannerBusy} onChoose={(mode, location) => scanner.chooseScanMode(mode, location)} onClose={() => setDialog(null)} askExpiration={askExpiration} setAskExpiration={changeAskExpiration} askDetails={askDetails} setAskDetails={changeAskDetails}/>}
     {dialog?.type === 'delete-inventory' && <DeleteInventoryDialog reset={dialog.reset} onDelete={deleteInventory}
       onClose={() => { setDialog(null); refresh().catch(err => setError(err.message)); }}
       onComplete={() => { setDialog(null); requestAnimationFrame(() => window.scrollTo(0, 0)); }}

@@ -32,7 +32,7 @@ test('an abandoned reset that cannot be claimed still blocks inventory writes', 
   assert.equal(JSON.parse(response.body).error, 'Inventory is being cleared. Wait for the reset to finish before trying again.');
 });
 
-test('an unexpected database error while fencing a write is a bad request', async t => {
+test('an unexpected database error while fencing a write is a server error', async t => {
   const db = fakeDb({
     'SETTINGS#RESET': { pk, sk: 'SETTINGS#RESET', id: otherId, active: true, leaseUntil: Date.now() - 1000 },
   });
@@ -41,7 +41,7 @@ test('an unexpected database error while fencing a write is a bad request', asyn
   db.failNextUpdate(new Error('boom'));
 
   const response = await post({ action: 'set_scanner_mode', mode: 'add', location: 'Fridge' });
-  assert.equal(response.statusCode, 400);
+  assert.equal(response.statusCode, 500);
   assert.equal(JSON.parse(response.body).error, 'Request failed. Please try again.');
 });
 

@@ -18,7 +18,7 @@ Run `./launch.sh --help` for the options. See [docs/development.md](docs/develop
 
 - `src/` is the React app. It calls one `/api` contract, so the same code runs on local data and on AWS.
 - `server/` holds the API routes. `server/index.mjs` serves them with a JSON file for local use. `server/lambda-entry.mjs` runs them in Lambda and checks the Cognito ID token.
-- `infra/food-inventory.yaml` is the AWS SAM stack: Lambda, a Function URL, and four DynamoDB tables. The stack reuses the household Cognito user pool.
+- `infra/food-inventory.yaml` is the AWS SAM stack: Lambda with a Function URL with restricted CORS, and four DynamoDB tables. All four tables keep point-in-time recovery off because it is not part of the AWS free tier. The stack reuses the household Cognito user pool and defines its web and GitHub Pages clients.
 - `public-pages/`, `public-aws/`, `public-ios/`, and `public-android/` hold the runtime config for each build. The `ApiUrl` stack output goes in all four as `apiBaseUrl`.
 - `data/` is local test data and is not in Git.
 - `test/` holds the tests. `./test.sh` enforces the coverage limits.
@@ -27,7 +27,7 @@ Run `./launch.sh --help` for the options. See [docs/development.md](docs/develop
 
 - Stay inside the AWS free tier. The account is past the 12-month window, so use only services with always-free allowances. Do not add API Gateway: its free tier ends after 12 months.
 - Keep the Cognito token check in the Lambda. The Function URL has no authorizer.
-- Keep the four tables at 2 read and 2 write units each. The four tables use 8 of the free-tier 25 units.
+- Keep the four tables at 2 read and 2 write units each. The four tables use 8 of the free-tier 25 units. The Lambda keeps no reserved concurrency because the account concurrency limit is 10 and AWS requires 10 unreserved executions.
 - Add or update a test in `test/` with every code change under `src/`, `server/`, or `scripts/`. Run `node scripts/check-code-has-tests.mjs` before you push. CI runs the same check against `origin/main` and fails a branch that changes code with no test change. `./test.sh` also holds `src/app`, `src/services`, `src/*.js` at 100% coverage and `server/` at 99%.
 - Run `npm run lint` and `./test.sh` before you commit.
 - Do not commit secrets, AWS credentials, or `data/`.

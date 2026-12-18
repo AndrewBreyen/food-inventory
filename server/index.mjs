@@ -7,6 +7,7 @@ import { productLookupRoute, productsRoute } from './routes/products.mjs';
 import { inventoryResetRoute } from './routes/reset.mjs';
 import { scansRoute, stockRoute } from './routes/scans.mjs';
 import { json, scannerPath, setAdminCheck, setReset, setStore } from './routes/shared.mjs';
+import { readBody } from './read-body.mjs';
 import { stateRoute } from './routes/state.mjs';
 import { jsonReset } from './store/json-reset.mjs';
 import { jsonStore } from './store/json-store.mjs';
@@ -34,13 +35,6 @@ function localAdmin(req) {
   return loopback.test(req.socket.remoteAddress) && (!forwarded || loopback.test(forwarded)) &&
     /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(requestHost) &&
     (!origin || origin === `http://${requestHost}` || origin === `https://${requestHost}`);
-}
-
-async function readBody(req) {
-  let raw = '';
-  for await (const chunk of req) raw += chunk;
-  if (raw.length > 100_000) throw new Error('Request too large');
-  return raw || undefined;
 }
 
 // The routes take a Lambda event, so the node request is wrapped in one shape.
@@ -78,6 +72,9 @@ const server = createServer(async (req, res) => {
   try {
     const event = await toEvent(req, url);
     const input = event.body ? JSON.parse(event.body) : {};
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+      return await respond(res, json(400, { error: 'Request body must be a JSON object.' }));
+    }
     const method = req.method;
     const path = url.pathname;
 
@@ -97,7 +94,10 @@ const server = createServer(async (req, res) => {
     return await staticFile(res, url);
   } catch (error) {
     if (res.headersSent) return res.end();
-    return await respond(res, json(400, { error: error.message || 'Request failed.' }));
+    if (error instanceof SyntaxError) return await respond(res, json(400, { error: 'Invalid request body.' }));
+    if (error?.statusCode === 413) return await respond(res, json(413, { error: 'Request too large.' }));
+    console.error('Local request failed', { name: error.name, message: error.message });
+    return await respond(res, json(500, { error: 'Request failed. Please try again.' }));
   }
 });
 

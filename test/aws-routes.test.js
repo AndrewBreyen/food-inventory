@@ -20,7 +20,7 @@ test('the health route answers without touching the database', async t => {
   assert.deepEqual(db.calls, []);
 });
 
-test('the state route answers the scanner, audit feed, event, and queue requests', async t => {
+test('the state route answers the scanner, audit feed, and event requests', async t => {
   const scannedAt = new Date().toISOString();
   const db = fakeDb({
     'SETTINGS#SCANNER': { pk: 'HOME#primary', sk: 'SETTINGS#SCANNER', mode: 'audit', location: 'Fridge', auditId: 'audit-1' },
@@ -31,8 +31,6 @@ test('the state route answers the scanner, audit feed, event, and queue requests
     },
     [`EVENT#${scannedAt}#1`]: { pk: 'HOME#primary', sk: `EVENT#${scannedAt}#1`, id: '1', at: scannedAt, delta: 1, productName: 'Milk', source: 'scanner' },
     [`EVENT#${scannedAt}#2`]: { pk: 'HOME#primary', sk: `EVENT#${scannedAt}#2`, id: '2', at: scannedAt, delta: 1, productName: 'Bread', source: 'app' },
-    'EXPIRATION#0002': { pk: 'HOME#primary', sk: 'EXPIRATION#0002', id: 'r2', barcode: '0002', requestedAt: '2026-01-02T00:00:00.000Z', lastScannedAt: '2026-01-02T00:00:00.000Z' },
-    'EXPIRATION#0001': { pk: 'HOME#primary', sk: 'EXPIRATION#0001', id: 'r1', barcode: '0001', requestedAt: '2026-01-01T00:00:00.000Z', lastScannedAt: '2026-01-01T00:00:00.000Z' },
   });
   db.install(t);
 
@@ -50,9 +48,6 @@ test('the state route answers the scanner, audit feed, event, and queue requests
   const events = JSON.parse((await get('/api/state', { scannerEvents: '1', since: new Date().toISOString() })).body);
   assert.deepEqual(events.events.map(event => event.id), ['1']);
   assert.equal(Number.isNaN(Date.parse(events.nextSince)), false);
-
-  const queue = JSON.parse((await get('/api/state', { expirationQueue: '1' })).body);
-  assert.deepEqual(queue.expirationRequests.map(request => request.id), ['r1', 'r2']);
 });
 
 test('only an inventory admin sees the reset state', async t => {
@@ -111,10 +106,20 @@ test('a busy or broken database gets a plain answer', async t => {
 
   db.failNext(new Error('boom'));
   const failed = await get('/api/state');
-  assert.equal(failed.statusCode, 400);
+  assert.equal(failed.statusCode, 500);
   assert.equal(JSON.parse(failed.body).error, 'Request failed. Please try again.');
 
   const unknown = await get('/api/nothing');
   assert.equal(unknown.statusCode, 404);
   assert.deepEqual(JSON.parse(unknown.body), { error: 'Not found.' });
+});
+
+test('malformed JSON or a non-object body gets a bad request', async () => {
+  const malformed = await handler({ rawPath: '/api/state', body: '{', requestContext: { http: { method: 'POST' } } });
+  assert.equal(malformed.statusCode, 400);
+  assert.deepEqual(JSON.parse(malformed.body), { error: 'Invalid request body.' });
+
+  const array = await handler({ rawPath: '/api/products', body: '[]', requestContext: { http: { method: 'POST' } } });
+  assert.equal(array.statusCode, 400);
+  assert.deepEqual(JSON.parse(array.body), { error: 'Request body must be a JSON object.' });
 });

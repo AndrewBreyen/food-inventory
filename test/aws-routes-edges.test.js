@@ -25,25 +25,25 @@ function milk(overrides = {}) {
   };
 }
 
-test('an unexpected error while stopping an audit is a bad request, not a crash', async t => {
+test('an unexpected error while stopping an audit is a server error, not a crash', async t => {
   const db = fakeDb({ 'SETTINGS#SCANNER': { pk, sk: 'SETTINGS#SCANNER', mode: 'audit', auditId: 'legacy' } });
   db.install(t);
   t.mock.method(console, 'error', () => {});
   db.failNextUpdate(new Error('boom'));
 
   const response = await post('/api/scans', { action: 'stop_audit', auditId: 'legacy' });
-  assert.equal(response.statusCode, 400);
+  assert.equal(response.statusCode, 500);
   assert.equal(JSON.parse(response.body).error, 'Request failed. Please try again.');
 });
 
-test('an unexpected error while saving an expiration is a bad request', async t => {
+test('an unexpected error while saving an expiration is a server error', async t => {
   const db = fakeDb({ 'PRODUCT#0001': milk() });
   db.install(t);
   t.mock.method(console, 'error', () => {});
   db.failNextWrite(new Error('boom'));
 
   const response = await post('/api/scans', { action: 'save_expiration', barcode: '0001', requestId: 'req-1', expirationDate: '2027-01-01' });
-  assert.equal(response.statusCode, 400);
+  assert.equal(response.statusCode, 500);
 });
 
 test('a pending scan saved without a revision is still matched by its details', async t => {
@@ -85,14 +85,14 @@ test('a pending product names the expiration prompt that was waiting for it', as
       firstSeenAt: '2026-01-02T00:00:00.000Z', lastSeenAt: '2026-01-02T00:00:00.000Z',
       productDetails: { name: 'Oat milk', brand: 'Oatly', category: 'Dairy', code: barcode },
     },
-    [`EXPIRATION#${barcode}`]: { pk, sk: `EXPIRATION#${barcode}`, id: 'req-1', barcode },
+    'EXPIRATION#req-1': { pk, sk: 'EXPIRATION#req-1', id: 'req-1', barcode },
   });
   db.install(t);
 
   const response = await post('/api/scans', { action: 'add', barcode, location: 'Fridge' });
   assert.equal(response.statusCode, 200);
   assert.equal(JSON.parse(response.body).status, 'recorded');
-  assert.equal(db.item(`EXPIRATION#${barcode}`).productName, 'Oat milk');
+  assert.equal(db.item('EXPIRATION#req-1').productName, 'Oat milk');
 });
 
 test('pending scans are cleared one by one and a changed one is skipped', async t => {
@@ -187,7 +187,7 @@ test('an edit that loses a race is refused and a new food that loses a race too'
   assert.equal(JSON.parse(created.body).error, 'Inventory changed while saving. Refresh and try again.');
 });
 
-test('an unexpected database error while saving a food is a bad request', async t => {
+test('an unexpected database error while saving a food is a server error', async t => {
   const db = fakeDb({ 'PRODUCT#0003': {
     pk, sk: 'PRODUCT#0003', kind: 'product', id: 'prod-3', barcode: '0003',
     name: 'Peas', category: 'Frozen', unit: 'item', location: 'Freezer',
@@ -198,11 +198,11 @@ test('an unexpected database error while saving a food is a bad request', async 
 
   db.failNextWrite(new Error('boom'));
   const edited = await post('/api/products', { productId: 'prod-3', barcode: '0003', name: 'Peas', location: 'Cabinets' });
-  assert.equal(edited.statusCode, 400);
+  assert.equal(edited.statusCode, 500);
 
   db.failNextWrite(new Error('boom'));
   const created = await post('/api/products', { barcode: '0042', name: 'Rice', location: 'Cabinets' });
-  assert.equal(created.statusCode, 400);
+  assert.equal(created.statusCode, 500);
 });
 
 test('a move from a location written in another case keeps the stored stock', async t => {
@@ -221,7 +221,7 @@ test('a move from a location written in another case keeps the stored stock', as
 test('a food added from an expiration prompt keeps the pending count', async t => {
   const barcode = '0012345678909';
   const db = fakeDb({
-    [`EXPIRATION#${barcode}`]: { pk, sk: `EXPIRATION#${barcode}`, id: 'req-9', barcode, afterAdd: true },
+    'EXPIRATION#req-9': { pk, sk: 'EXPIRATION#req-9', id: 'req-9', barcode, afterAdd: true },
     [`PENDING#${barcode}`]: {
       pk, sk: `PENDING#${barcode}`, kind: 'pending', id: 'pending-9', barcode,
       count: 1, delta: 1, stockByLocation: { Cabinets: 1 }, revision: 'rev-9',
@@ -243,4 +243,19 @@ test('stock that keeps changing on other devices is reported after five tries', 
   const response = await post('/api/scans', { action: 'add', barcode: '0001', location: 'Fridge' });
   assert.equal(response.statusCode, 409);
   assert.equal(JSON.parse(response.body).error, 'Stock changed on another device. Refresh and try again.');
+});
+
+test('stock for a product deleted during retries is a missing product', async t => {
+  const db = fakeDb({ 'PRODUCT#0001': milk() });
+  db.install(t);
+  let writes = 0;
+  t.mock.method(DynamoDBDocumentClient.prototype, 'send', async command => {
+    if (command instanceof TransactWriteCommand) { writes += 1; throw conflict(); }
+    if (command instanceof GetCommand && command.input.Key.sk === 'PRODUCT#0001' && writes > 0) return {};
+    return db.send(command);
+  });
+
+  const response = await post('/api/scans', { action: 'add', barcode: '0001', location: 'Fridge' });
+  assert.equal(response.statusCode, 404);
+  assert.equal(JSON.parse(response.body).error, 'Product not found.');
 });

@@ -1,38 +1,48 @@
 import { randomUUID } from 'node:crypto';
-import { makeExpirationRequest, validExpirationDate } from '../../src/expiration.js';
-import { clean, getItem, home, json, pendingRow, productRow } from './shared.mjs';
+import { addProductLot, lotsWithDate, makeExpirationRequest, productLots, productsWithLots, validExpirationDate } from '../../src/expiration.js';
+import { clean, getItem, home, json, productRow } from './shared.mjs';
 import { canRetryTransaction, commitScan } from './transactions.mjs';
 
-export const expirationKey = barcode => ({ pk: home, sk: `EXPIRATION#${barcode}` });
+export const expirationKey = requestId => ({ pk: home, sk: `EXPIRATION#${requestId}` });
 
-export function deleteExpirationRequest(barcode, requestId) {
-  return { type: 'delete', sk: `EXPIRATION#${barcode}`, if: { id: requestId } };
+export function deleteExpirationRequest(requestId, barcode) {
+  return {
+    type: 'delete',
+    sk: expirationKey(requestId).sk,
+    if: { id: requestId, ...(barcode ? { barcode } : {}) },
+  };
 }
 
-export function expirationPrompt(product, barcode, at, afterAdd = false) {
-  const request = makeExpirationRequest(randomUUID(), barcode, product, at, afterAdd);
+export function expirationPrompt(product, barcode, at, afterAdd = false, details = {}) {
+  const id = randomUUID();
+  const request = makeExpirationRequest(id, barcode, product, at, afterAdd, details);
   return {
-    type: 'update',
-    sk: `EXPIRATION#${barcode}`,
-    ifNotExists: { id: request.id, requestedAt: at, afterAdd: false },
-    set: {
-      barcode,
-      lastScannedAt: at,
-      productName: request.productName,
-      expirationDate: request.expirationDate,
-      ...(afterAdd ? { afterAdd: true } : {}),
+    request: { ...request, lastScannedAt: at },
+    operation: {
+      type: 'put',
+      sk: expirationKey(id).sk,
+      item: { kind: 'expiration', ...request, lastScannedAt: at },
+      if: { exists: false },
     },
   };
 }
 
-export async function queueExpirationRequest(write, product, barcode, at, receipt) {
-  return commitScan(write, receipt, async () => {
-    const queued = receipt ? null : await getItem(expirationKey(barcode));
-    return { status: 'expiration_requested', request: queued ? pendingRow(queued) : null };
-  }, expirationPrompt(product, barcode, at));
+export async function queueExpirationRequest(write, product, barcode, at, receipt, afterAdd = false, details = {}) {
+  const { request, operation } = expirationPrompt(product, barcode, at, afterAdd, details);
+  return commitScan(write, receipt, { status: 'expiration_requested', request: receipt ? null : request }, operation);
 }
 
-export async function resolveExpirationRequest(write, input, savedProduct, productDetails) {
+// The dated groups to write when an expiration scan is answered.
+export function expirationFieldsForProduct(product, expirationDate, prompt) {
+  const lots = prompt?.afterAdd
+    ? addProductLot(product, { expirationDate, quantity: prompt.quantity ?? 1, location: prompt.location })
+    : productLots(product).length
+      ? addProductLot(product, { expirationDate, quantity: 1, location: product.location })
+      : lotsWithDate(product, expirationDate, { quantity: product.quantity, location: product.location });
+  return productsWithLots(product, lots);
+}
+
+export async function resolveExpirationRequest(write, input, savedProduct, productDetails, prompt) {
   const barcode = clean(input.barcode);
   const { requestId, expirationDate } = input;
   const saving = input.action === 'save_expiration';
@@ -41,16 +51,21 @@ export async function resolveExpirationRequest(write, input, savedProduct, produ
   }
   if (saving && !validExpirationDate(expirationDate)) return json(400, { error: 'Enter a valid expiration date.' });
 
-  const operations = [deleteExpirationRequest(barcode, requestId)];
+  const operations = [deleteExpirationRequest(requestId, barcode)];
+  let fields = null;
   if (saving) {
-    const fields = { expirationDate };
+    fields = { expirationDate };
+    const product = savedProduct || await getItem({ pk: home, sk: `PRODUCT#${barcode}` });
+    const requestPrompt = prompt || await getItem(expirationKey(requestId));
+    if (product) Object.assign(fields, expirationFieldsForProduct(product, expirationDate, requestPrompt));
     if (productDetails) Object.assign(fields, productDetails, { revision: randomUUID() });
     operations.push({ type: 'update', sk: `PRODUCT#${barcode}`, set: fields, if: { exists: true } });
   }
   try {
     if (savedProduct) {
       await write(operations);
-      return json(201, { product: { ...productRow(savedProduct), ...(saving && { ...productDetails, expirationDate }) } });
+      const { revision, ...savedFields } = fields || {};
+      return json(201, { product: { ...productRow(savedProduct), ...(saving && savedFields) } });
     }
     return await commitScan(write, null, { status: saving ? 'expiration_saved' : 'expiration_skipped' }, ...operations);
   } catch (error) {

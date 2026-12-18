@@ -3,7 +3,7 @@ import foodFacts from '../open-food-facts.cjs';
 import { initialStock, pendingChange } from '../../src/locations.js';
 import { applyStock } from './stock.mjs';
 import { deleteExpirationRequest, deletePending, expirationKey, initialEvents, pendingCondition, writeEvent } from './writes.mjs';
-import { getItem, home, json, pendingRow, productRow, store } from './shared.mjs';
+import { getItem, home, json, pendingRow, productRow, rows, store } from './shared.mjs';
 import { canRetryTransaction, isConditionalFailure, isDuplicateScan } from './transactions.mjs';
 
 const { canLookUpBarcode, lookUpBarcode } = foodFacts;
@@ -41,8 +41,8 @@ export async function applyPendingScan(write, productKey, barcode, amount, sourc
 
     const operations = [productAbsent, change];
     if (removing && pending && next.delta === 0 && Buffer.byteLength(barcode) <= 1000) {
-      const prompt = await getItem(expirationKey(barcode));
-      if (prompt?.afterAdd) operations.push(deleteExpirationRequest(barcode, prompt.id));
+      const prompts = (await rows('EXPIRATION#')).filter(prompt => prompt.barcode === barcode && prompt.afterAdd);
+      for (const prompt of prompts) operations.push(deleteExpirationRequest(prompt.id, barcode));
     }
     if (receipt) operations.unshift(receipt);
     try {
@@ -112,10 +112,10 @@ export async function resolvePendingProduct(write, pending, source) {
         deletePending(key, pending),
         ...events.map(writeEvent),
       ];
-      const prompt = await getItem(expirationKey(barcode));
-      if (prompt) operations.push({
+      const prompts = (await rows('EXPIRATION#')).filter(prompt => prompt.barcode === barcode);
+      for (const prompt of prompts) operations.push({
         type: 'update',
-        sk: expirationKey(barcode).sk,
+        sk: expirationKey(prompt.id).sk,
         set: { productName: product.name },
         if: { id: prompt.id },
       });

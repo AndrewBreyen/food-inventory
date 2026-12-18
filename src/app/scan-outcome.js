@@ -1,6 +1,6 @@
 // Turns one scan answer from the server into what the app must do next.
 // Keep this pure so the message and dialog rules can be read in one place.
-export function scanOutcome(result, { barcode, location, mode, cloudAuth }) {
+export function scanOutcome(result, { barcode, location, mode, askDetails = false }) {
   const prompt = result.expirationRequest || result.request || null;
   const outcome = { prompt, auditScan: result.auditScan || null, refresh: false, toast: null, dialog: null };
 
@@ -13,13 +13,17 @@ export function scanOutcome(result, { barcode, location, mode, cloudAuth }) {
   if (result.status === 'audit_unmatched') {
     outcome.toast = `${result.barcode} is missing from inventory`;
   } else if (result.status === 'needs_product') {
-    if (!location && !prompt) outcome.dialog = {
+    const opensDialog = !prompt && askDetails;
+    if (opensDialog) outcome.dialog = {
       type: 'product', barcode,
       pendingCount: result.pending.count, pendingDelta: result.pending.delta,
       pendingStock: result.pending.stockByLocation, details: result.pending.productDetails,
-      lookUpOnOpen: !cloudAuth,
+      lookUpOnOpen: !result.pending.productDetails && (!result.pending.lookupAfter || result.pending.lookupAfter <= Date.now()),
+      ...(location && { initialLocation: location }),
     };
-    outcome.toast = location ? `Barcode queued for ${location}` : `Barcode ${barcode} saved for product setup`;
+    outcome.toast = opensDialog || prompt
+      ? `Barcode ${barcode} saved for product setup`
+      : location ? `Barcode queued for ${location}` : 'Barcode queued for product setup';
   } else if (result.status === 'pending_removed') {
     outcome.toast = `Barcode ${barcode} removed from pending scans`;
   } else if (result.status === 'nothing_to_remove' || result.event?.delta === 0) {

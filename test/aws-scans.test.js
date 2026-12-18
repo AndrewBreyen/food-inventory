@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
-import { updateValue } from './fake-dynamodb.js';
+import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
+import { fakeDb, updateValue } from './fake-dynamodb.js';
 
 process.env.PRODUCTS_TABLE_NAME = 'Products';
 process.env.EVENTS_TABLE_NAME = 'Events';
@@ -61,6 +61,11 @@ test('removing takes one unit and deletes the product at zero', async t => {
     if (command instanceof GetCommand) {
       return command.input.Key.sk === 'PRODUCT#0001' ? { Item: item } : {};
     }
+    if (command instanceof QueryCommand) {
+      return command.input.ExpressionAttributeValues[':prefix'] === 'EXPIRATION#'
+        ? { Items: [{ pk: 'HOME#primary', sk: 'EXPIRATION#r1', id: 'r1', barcode: '0001' }] }
+        : { Items: [] };
+    }
     assert(command instanceof TransactWriteCommand);
     writes.push(command.input.TransactItems);
     return {};
@@ -83,8 +88,30 @@ test('removing takes one unit and deletes the product at zero', async t => {
 
   const ops = writes.at(-1);
   assert.ok(ops.some(op => op.Delete?.TableName === 'Products'), 'the empty product is deleted');
-  assert.ok(ops.some(op => op.Delete?.TableName === 'Scans' && op.Delete.Key.sk === 'EXPIRATION#0001'));
+  assert.ok(ops.some(op => op.Delete?.TableName === 'Scans' && op.Delete.Key.sk === 'EXPIRATION#r1'));
   assert.ok(ops.some(op => op.Put?.TableName === 'Events' && op.Put.Item.delta === -1));
+});
+
+test('a scan in Add mode with the expiration switch queues one prompt per scan', async t => {
+  const db = fakeDb({ 'PRODUCT#0001': productItem() });
+  db.install(t);
+
+  const first = await post({ action: 'add', barcode: '0001', location: 'Fridge', askExpiration: true });
+  assert.equal(first.statusCode, 200);
+  const firstBody = JSON.parse(first.body);
+  assert.equal(firstBody.event.delta, 1);
+  assert.equal(firstBody.expirationRequest.barcode, '0001');
+  assert.equal(firstBody.expirationRequest.afterAdd, true);
+  assert.equal(firstBody.expirationRequest.quantity, 1);
+  assert.equal(firstBody.expirationRequest.location, 'Fridge');
+
+  const second = await post({ action: 'add', barcode: '0001', location: 'Fridge', askExpiration: true });
+  const secondBody = JSON.parse(second.body);
+  assert.notEqual(secondBody.expirationRequest.id, firstBody.expirationRequest.id);
+  const prompts = [...db.store.values()].filter(item => item.sk?.startsWith('EXPIRATION#'));
+  assert.equal(prompts.length, 2);
+  assert.ok(prompts.some(item => item.sk === `EXPIRATION#${firstBody.expirationRequest.id}`));
+  assert.ok(prompts.some(item => item.sk === `EXPIRATION#${secondBody.expirationRequest.id}`));
 });
 
 test('adding an unknown barcode records a pending scan instead of stock', async t => {
@@ -116,6 +143,32 @@ test('adding an unknown barcode records a pending scan instead of stock', async 
   assert.equal(body.pending.count, 1);
   assert.deepEqual(body.pending.stockByLocation, { Fridge: 1 });
   assert.equal(body.pending.sk, undefined);
+});
+
+test('an unknown scan with ask details off queues no expiration prompt', async t => {
+  const pending = {
+    pk: 'HOME#primary', sk: 'PENDING#UNKNOWN1', kind: 'pending', id: 'pending-1', barcode: 'UNKNOWN1',
+    count: 1, delta: 1, stockByLocation: { Fridge: 1 }, revision: 'rev-pending',
+    firstSeenAt: '2026-01-02T00:00:00.000Z', lastSeenAt: '2026-01-02T00:00:00.000Z',
+  };
+  let pendingReads = 0;
+  t.mock.method(DynamoDBDocumentClient.prototype, 'send', async command => {
+    if (command instanceof GetCommand) {
+      if (command.input.Key.sk === 'PENDING#UNKNOWN1') {
+        pendingReads += 1;
+        return pendingReads > 1 ? { Item: pending } : {};
+      }
+      return {};
+    }
+    assert(command instanceof TransactWriteCommand);
+    return {};
+  });
+
+  const response = await post({ action: 'add', barcode: 'UNKNOWN1', location: 'Fridge', askExpiration: true, askDetails: false });
+  assert.equal(response.statusCode, 200);
+  const body = JSON.parse(response.body);
+  assert.equal(body.status, 'needs_product');
+  assert.equal(body.expirationRequest, undefined);
 });
 
 test('an audit scan reports a match and adds it to the audit feed', async t => {
@@ -188,4 +241,22 @@ test('scans without a barcode and audits from an ended audit are rejected', asyn
   assert.equal(endedAudit.statusCode, 409);
   assert.equal(JSON.parse(endedAudit.body).error, 'This audit has already ended.');
   assert.equal(writes.length, 0);
+});
+
+test('scan input rejects fractions, huge quantities, long barcodes, and non-text values', async t => {
+  const db = fakeDb();
+  db.install(t);
+
+  const checks = [
+    [{ action: 'add', barcode: '0001', quantity: 1.5 }, 'Enter a valid scan quantity.'],
+    [{ action: 'add', barcode: '0001', quantity: 10000 }, 'Enter a valid scan quantity.'],
+    [{ action: 'add', barcode: '0001', quantity: 'many' }, 'Enter a valid scan quantity.'],
+    [{ action: 'add', barcode: 'x'.repeat(1001) }, 'Barcode is too long.'],
+    [{ action: 'add', barcode: 123 }, 'Barcode must be text.'],
+  ];
+  for (const [body, error] of checks) {
+    const response = await post(body);
+    assert.equal(response.statusCode, 400, JSON.stringify(body));
+    assert.equal(JSON.parse(response.body).error, error);
+  }
 });

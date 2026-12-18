@@ -57,6 +57,22 @@ test('events come newest first and respect the limit and the cursor', async t =>
   assert.deepEqual((await store.recentEvents(5, 'not a date')).map(event => event.id), ['e2', 'e1']);
 });
 
+test('events can be filtered by source before the limit is applied', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'json-store-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'inventory.json');
+  await writeFile(file, JSON.stringify({
+    ...state,
+    events: [
+      { id: 'a1', at: '2026-06-01T12:00:00.000Z', source: 'app' },
+      { id: 's1', at: '2026-06-01T11:00:00.000Z', source: 'scanner' },
+      { id: 's2', at: '2026-06-01T10:00:00.000Z', source: 'scanner' },
+    ],
+  }));
+  const store = jsonStore(file);
+  assert.deepEqual((await store.recentEvents(1, undefined, { source: 'scanner' })).map(event => event.id), ['s1']);
+});
+
 test('a missing or broken file reads as an empty store', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'json-store-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

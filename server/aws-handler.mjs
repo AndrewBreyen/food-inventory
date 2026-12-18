@@ -11,6 +11,9 @@ export const handler = async event => {
     const scannerRequest = method === 'POST' && path === scannerPath;
     if (scannerRequest && !authorizedScanner(event)) return json(401, { error: 'Unauthorized.' });
     const input = event.body ? JSON.parse(event.body) : {};
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+      return json(400, { error: 'Request body must be a JSON object.' });
+    }
     if (method === 'POST' && path === '/api/scans' && input.action === 'delete_all_inventory') {
       return await inventoryResetRoute(event, input);
     }
@@ -29,10 +32,11 @@ export const handler = async event => {
     return json(404, { error: 'Not found.' });
   } catch (error) {
     console.error('Inventory request failed', { name: error.name, message: error.message });
+    if (error instanceof SyntaxError) return json(400, { error: 'Invalid request body.' });
     if (['ProvisionedThroughputExceededException', 'ThrottlingException', 'RequestLimitExceeded'].includes(error.name) ||
         error.CancellationReasons?.some(reason => ['ProvisionedThroughputExceeded', 'ThrottlingError'].includes(reason.Code))) {
       return json(503, { error: 'Inventory is busy. Try again in a moment.' });
     }
-    return json(400, { error: 'Request failed. Please try again.' });
+    return json(500, { error: 'Request failed. Please try again.' });
   }
 };

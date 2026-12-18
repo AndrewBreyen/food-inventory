@@ -1,4 +1,3 @@
-import { expirationQueueOrder } from '../../src/expiration.js';
 import { resetInProgress } from '../inventory-reset.mjs';
 import { auditMisses, recentAuditScans } from './audit.mjs';
 import { currentScannerMode, eventRow, isInventoryAdmin, json, pendingRow, productRow, recentEvents, reset, rows } from './shared.mjs';
@@ -11,10 +10,6 @@ export async function stateRoute(event) {
     const state = await reset.read();
     return json(200, { inventoryReset: { id: state?.id ?? null, active: resetInProgress(state) } });
   }
-  if (query.expirationQueue === '1') {
-    const requests = await rows('EXPIRATION#', false);
-    return json(200, { expirationRequests: requests.map(pendingRow).sort(expirationQueueOrder) });
-  }
   if (query.auditFeed === '1') {
     const { auditId } = await currentScannerMode(false);
     return json(200, { auditId, auditScans: await recentAuditScans(auditId) });
@@ -22,7 +17,7 @@ export async function stateRoute(event) {
   if (query.scannerEvents === '1') {
     // Overlap polls because a scan's timestamp is assigned before its write reaches DynamoDB.
     const nextSince = new Date().toISOString();
-    const events = await recentEvents(50, query.since);
+    const events = await recentEvents(50, query.since, { source: 'scanner' });
     return json(200, { events: events.map(eventRow).filter(item => item.source === 'scanner'), nextSince });
   }
   if (query.scanner === '1') {

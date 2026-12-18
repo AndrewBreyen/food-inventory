@@ -1,11 +1,12 @@
 import { locationName, scanLocation } from '../../src/locations.js';
 import { scanModes, testScanBarcode, testScanResult } from '../../src/scan-commands.js';
+import { limits, parseQuantity, parseScanInput } from '../validation.mjs';
 import { auditScan } from './audit.mjs';
 import { applyPendingScan } from './pending.mjs';
 import { applyStock } from './stock.mjs';
 import { scannerModeLabels, setScannerMode, stopAudit } from './scanner.mjs';
 import { queueExpirationRequest, resolveExpirationRequest } from './writes.mjs';
-import { clean, currentScannerMode, getItem, home, json, rows } from './shared.mjs';
+import { currentScannerMode, getItem, home, json, rows } from './shared.mjs';
 import { commitScan, scanReceipt } from './transactions.mjs';
 
 // POST /api/scans and the Home Assistant scanner route.
@@ -33,18 +34,15 @@ export async function scansRoute({ input, scannerRequest, write }) {
   if (!scannerRequest && input.action === 'set_scanner_mode') {
     const { mode } = input;
     const location = scanLocation(input.location);
-    if (!scanModes.includes(mode)) return json(400, { error: 'Choose Add, Remove, Audit, or Expiration.' });
+    if (!scanModes.includes(mode)) return json(400, { error: 'Choose Add, Remove, or Audit.' });
     if (input.location != null && (!location || mode !== 'add')) {
       return json(400, { error: 'Choose Fridge, Freezer, or Cabinets for Add mode.' });
     }
     return await setScannerMode(write, { mode, location });
   }
-  if (scannerRequest && (typeof input.barcode !== 'string' || !/^[A-Z0-9]{26}$/.test(input.eventId || ''))) {
-    return json(400, { error: 'A barcode string and Home Assistant event ID are required.' });
-  }
-  const barcode = scannerRequest ? input.barcode.trim() : clean(input.barcode);
-  if (!barcode) return json(400, { error: 'Barcode is required.' });
-  if (scannerRequest && Buffer.byteLength(barcode) > 1000) return json(400, { error: 'Barcode is too long.' });
+  const parsed = parseScanInput(input, { scannerRequest });
+  if (!parsed.ok) return json(400, { error: parsed.error });
+  const { barcode, quantity: amount, location: requestedLocation } = parsed.values;
   const receipt = scannerRequest ? scanReceipt(input.eventId) : null;
   if (barcode === testScanBarcode) {
     return receipt ? await commitScan(write, receipt, testScanResult) : json(200, testScanResult);
@@ -58,13 +56,9 @@ export async function scansRoute({ input, scannerRequest, write }) {
   const [product, settings] = await Promise.all([
     getItem(productKey), scannerRequest || input.action === 'audit' ? currentScannerMode() : null,
   ]);
-  const scanner = scannerRequest ? settings : { mode: input.action, location: scanLocation(input.location) };
+  const scanner = scannerRequest ? settings : { mode: input.action, location: scanLocation(requestedLocation) };
   const now = new Date().toISOString();
   const source = scannerRequest ? 'scanner' : input.source || 'scanner';
-  if (scanner.mode === 'expiration') {
-    if (Buffer.byteLength(barcode) > 1000) return json(400, { error: 'Barcode is too long.' });
-    return await queueExpirationRequest(write, product, barcode, now, receipt);
-  }
   if (scanner.mode === 'audit') {
     if (input.auditId != null && input.auditId !== settings.auditId) {
       return json(409, { error: 'This audit has already ended.' });
@@ -76,20 +70,31 @@ export async function scansRoute({ input, scannerRequest, write }) {
   if (scannerRequest && !removing && !location) {
     return await commitScan(write, receipt, { status: 'needs_location', message: 'Choose Fridge, Freezer, or Cabinets before scanning items.' });
   }
-  if (!scannerRequest && !removing && input.location != null && !location) return json(400, { error: 'Choose Fridge, Freezer, or Cabinets.' });
-  const amount = scannerRequest ? 1 : Math.max(1, Number(input.quantity || 1));
-  if (!Number.isFinite(amount)) return json(400, { error: 'Enter a valid scan quantity.' });
+  if (!scannerRequest && !removing && requestedLocation != null && !location) return json(400, { error: 'Choose Fridge, Freezer, or Cabinets.' });
   const change = removing ? -amount : amount;
-  if (!product) return await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location);
-  return await applyStock(write, product, change, source, now, receipt, location);
+  const askExpiration = scanner.mode === 'add' && input.askExpiration === true;
+  const askDetails = input.askDetails !== false;
+  const response = !product
+    ? await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location)
+    : await applyStock(write, product, change, source, now, receipt, location);
+  if (!askExpiration) return response;
+  const body = JSON.parse(response.body);
+  if (response.statusCode !== 200 || body.status === 'duplicate') return response;
+  if (body.status === 'recorded' ? !(body.event?.delta > 0) : body.status !== 'needs_product') return response;
+  if (body.status === 'needs_product' && !askDetails) return response;
+  const named = body.product || (body.pending?.productDetails ? { name: body.pending.productDetails.name } : null);
+  const queued = await queueExpirationRequest(write, named, barcode, now, null, true, { quantity: amount, location });
+  const payload = JSON.parse(queued.body);
+  return payload.request ? json(response.statusCode, { ...body, expirationRequest: payload.request }) : response;
 }
 
 // POST /api/stock: products are keyed by ID, so one GetItem replaces a full read.
 export async function stockRoute(input, write) {
   const productId = typeof input.productId === 'string' ? input.productId : '';
-  const item = productId ? await getItem({ pk: home, sk: `PRODUCT#${productId}` }) : null;
+  if (!productId) return json(404, { error: 'Product not found.' });
+  const delta = parseQuantity(input.delta, { min: -limits.quantity, max: limits.quantity });
+  if (!delta.ok) return json(400, { error: delta.error });
+  const item = await getItem({ pk: home, sk: `PRODUCT#${productId}` });
   if (!item || item.id !== productId) return json(404, { error: 'Product not found.' });
-  const delta = Math.trunc(Number(input.delta));
-  if (!Number.isFinite(delta)) return json(400, { error: 'Enter a valid quantity.' });
-  return await applyStock(write, item, delta, 'app', new Date().toISOString(), null, locationName(input.location));
+  return await applyStock(write, item, delta.value, 'app', new Date().toISOString(), null, locationName(input.location));
 }

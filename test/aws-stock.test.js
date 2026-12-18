@@ -88,4 +88,13 @@ test('a missing or invalid request is rejected before any inventory write', asyn
   assert.equal(badDelta.statusCode, 400);
   assert.equal(JSON.parse(badDelta.body).error, 'Enter a valid quantity.');
   assert.equal(requests.includes('write'), false);
+
+  const fractional = await changeStock({ productId: 'abc', delta: 1.5 });
+  assert.equal(fractional.statusCode, 400);
+  assert.equal(JSON.parse(fractional.body).error, 'Enter a valid quantity.');
+
+  const huge = await changeStock({ productId: 'abc', delta: 10000 });
+  assert.equal(huge.statusCode, 400);
+  assert.equal(JSON.parse(huge.body).error, 'Enter a valid quantity.');
+  assert.equal(requests.includes('write'), false);
 });

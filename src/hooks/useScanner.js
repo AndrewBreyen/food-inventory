@@ -16,25 +16,28 @@ export function useScanner({ inventoryReady, applyAudit, auditIdRef, readAuditRe
     const requestId = ++scannerRequestId.current;
     const expectedAuditId = auditIdRef.current;
     const { auditMisses, ...settings } = await api(readAuditReport.current ? '/api/state?scanner=1&audit=1' : '/api/state?scanner=1');
-    if (requestId === scannerRequestId.current && expectedAuditId === auditIdRef.current && scanModes.includes(settings.mode)) {
+    if (requestId === scannerRequestId.current && scanModes.includes(settings.mode)) {
       readAuditReport.current = settings.mode === 'audit';
       setScannerSettings(settings);
+      // The inventory load can update the audit ID before this answer arrives.
+      // Keep the scanner settings, and let applyAudit ignore a stale audit report.
       applyAudit({ auditId: settings.auditId, auditMisses }, expectedAuditId);
     }
   }, [applyAudit, auditIdRef, readAuditReport]);
 
   useEffect(() => {
-    // The first state request gets the inventory; these polls start after it arrives.
-    if (!cloudAuth || !inventoryReady) return;
+    // The first state request gets the inventory; this sync starts after it arrives.
+    // Local mode reads the saved destination once so Add mode remembers it too.
+    if (!inventoryReady) return;
     const sync = () => {
       if (!document.hidden) refreshScanner().catch(() => {});
     };
     sync();
-    const interval = window.setInterval(sync, 4000);
+    const interval = cloudAuth ? window.setInterval(sync, 4000) : 0;
     window.addEventListener('focus', sync);
     document.addEventListener('visibilitychange', sync);
     return () => {
-      window.clearInterval(interval);
+      if (interval) window.clearInterval(interval);
       window.removeEventListener('focus', sync);
       document.removeEventListener('visibilitychange', sync);
     };

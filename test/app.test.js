@@ -42,13 +42,13 @@ async function loadApp() {
   if (appModule) return appModule;
   await mkdir(dir, { recursive: true });
   await build({
-    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
     plugins: [stubPlugin],
   });
   const loaded = await import(pathToFileURL(outfile).href);
-  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary, ScanPage: loaded.ScanPage };
+  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary, ScanPage: loaded.ScanPage, ItemListPage: loaded.ItemListPage, ProductDialog: loaded.ProductDialog };
   return appModule;
 }
 
@@ -126,13 +126,52 @@ test('the expired and expiring lists do not show a use one button', async () => 
     products: [
       { id: '1', name: 'Old Milk', quantity: 2, location: 'Fridge', expirationDate: date(-2) },
       { id: '2', name: 'Fresh Eggs', quantity: 3, location: 'Fridge', expirationDate: date(2) },
+      { id: '3', name: 'Greek Yogurt', quantity: 2, location: 'Fridge', lots: [
+        { expirationDate: date(1), quantity: 1, location: 'Fridge' },
+        { expirationDate: date(3), quantity: 1, location: 'Fridge' },
+      ] },
     ],
     onEdit() {},
   }));
   assert.match(html, /Old Milk/);
   assert.match(html, /Fresh Eggs/);
+  assert.match(html, /Greek Yogurt/);
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+  assert.ok(html.includes(format.format(new Date(`${date(1)}T00:00:00Z`))));
+  assert.ok(html.includes(format.format(new Date(`${date(3)}T00:00:00Z`))));
   assert.doesNotMatch(html, /Use one/);
   assert.doesNotMatch(html, />−1</);
+});
+
+test('the item list shows every expiration date for a food', async () => {
+  stubBrowser('/');
+  const { ItemListPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const product = {
+    id: 'yogurt', barcode: '0021000000013', name: 'Greek Yogurt', brand: 'Chobani',
+    category: 'Dairy', unit: 'cup', location: 'Fridge', quantity: 2, expirationDate: '2026-12-24',
+    lots: [
+      { expirationDate: '2026-12-24', quantity: 1, location: 'Fridge' },
+      { expirationDate: '2027-01-05', quantity: 1, location: 'Fridge' },
+    ],
+  };
+  const html = renderToStaticMarkup(createElement(ItemListPage, {
+    data: { products: [product], pendingScans: [], inventoryReset: null },
+    list: { rows: [product], hasFilters: false },
+    filters: {
+      query: '', setQuery() {}, category: 'All foods', setCategory() {}, categories: ['Dairy'],
+      locationFilter: '', setLocationFilter() {}, locationOptions: ['Fridge'],
+      sortOrder: 'name', setSortOrder() {}, clear() {},
+    },
+    actions: { clearingPendingScans: false, clearPendingScans() {}, openDialog() {}, changeStock() {}, setStock() {}, moveProduct() {} },
+    format: {
+      stockSummary: () => '', foodEmoji: () => '🥛', daysUntilExpiration: () => 1,
+      expirationDateFormat: { format: date => date.toISOString().slice(0, 10) },
+    },
+  }));
+  assert.match(html, /2026-12-24/);
+  assert.match(html, /2027-01-05/);
 });
 
 test('the scanner mode dialog offers every mode and marks the current destination', async () => {
@@ -145,12 +184,23 @@ test('the scanner mode dialog offers every mode and marks the current destinatio
     busy: false, onChoose() {}, onClose() {},
   }));
   assert.match(html, /<h2 id="scanner-mode-title">Scanner mode<\/h2>/);
-  for (const label of ['Fridge', 'Freezer', 'Cabinets', '− Remove', 'Audit', 'Expiration']) {
+  for (const label of ['Fridge', 'Freezer', 'Cabinets', '− Remove', 'Audit']) {
     assert.match(html, new RegExp(`>${label}<`));
   }
+  assert.doesNotMatch(html, /Expiration/);
   assert.match(html, /aria-pressed="true"[^>]*>Freezer</);
   assert.match(html, /aria-pressed="false"[^>]*>− Remove</);
   assert.match(html, />＋ ADD TO</);
+  assert.match(html, /class="scan-toggles mode-toggles"/);
+  assert.match(html, /Ask for expiration date/);
+  assert.match(html, /Ask for details for unknown items/);
+  assert.match(html, /class="scan-toggle-track"/);
+  const removeHtml = renderToStaticMarkup(createElement(ScannerModeDialog, {
+    action: 'remove', destination: 'Freezer', locations: ['Fridge', 'Freezer', 'Cabinets'],
+    busy: false, onChoose() {}, onClose() {},
+  }));
+  assert.doesNotMatch(removeHtml, /Ask for expiration date/);
+  assert.doesNotMatch(removeHtml, /Ask for details for unknown items/);
 });
 
 test('Quick scan uses scanner wording that works with any scanner', async () => {
@@ -161,13 +211,12 @@ test('Quick scan uses scanner wording that works with any scanner', async () => 
   const props = scanner => ({
     scanner: {
       cloudAuth: true, saving: false, settings: { mode: 'add' }, label: 'Add to Fridge', action: 'add',
-      busy: false, chooseMode() {}, auditing: false, settingExpiration: false, disabled: false,
+      busy: false, chooseMode() {}, auditing: false, disabled: false,
       scanLabel: 'Add', rememberedLocation: '', ...scanner,
     },
     form: { open: false, setOpen() {}, inputRef: { current: null }, barcode: '', setBarcode() {}, submit() {}, submitDisabled: false },
-    locations: { list: ['Fridge', 'Freezer', 'Cabinets'], destination: 'Fridge', openDialog() {}, expiration: 'Fridge', setExpiration() {} },
-    audit: { feedError: '', scans: [], misses: [], dateFormat: { format: () => '' } },
-    expiration: { error: '', requests: [], shortDate: () => '', open() {} },
+    locations: { list: ['Fridge', 'Freezer', 'Cabinets'], destination: 'Fridge', openDialog() {} },
+    audit: { feedError: '', scans: [], misses: [], dateFormat: { format: () => '' }, shortDate: () => '' },
   });
   const render = scanner => renderToStaticMarkup(createElement(ScanPage, props(scanner)));
   assert.match(render({ label: 'Choose a destination' }), /Scanner · Choose a destination/);
@@ -180,6 +229,77 @@ test('Quick scan uses scanner wording that works with any scanner', async () => 
   const useScanner = await readFile('src/hooks/useScanner.js', 'utf8');
   assert.match(useScanner, /Could not set the scanner mode\./);
   assert.doesNotMatch(useScanner, /Eyoyo/);
+});
+
+test('Add mode shows the remembered expiration switch and opens a date form per scan', async () => {
+  stubBrowser('/');
+  const { ScanPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const html = renderToStaticMarkup(createElement(ScanPage, {
+    scanner: {
+      cloudAuth: true, saving: false, settings: { mode: 'add' }, label: 'Add to Fridge', action: 'add',
+      busy: false, chooseMode() {}, auditing: false, disabled: false,
+      scanLabel: 'Add', rememberedLocation: 'Fridge', askExpiration: true, setAskExpiration() {},
+      askDetails: true, setAskDetails() {},
+    },
+    form: { open: false, setOpen() {}, inputRef: { current: null }, barcode: '', setBarcode() {}, submit() {}, submitDisabled: false },
+    locations: { list: ['Fridge', 'Freezer', 'Cabinets'], destination: 'Fridge', openDialog() {} },
+    audit: { feedError: '', scans: [], misses: [], dateFormat: { format: () => '' }, shortDate: () => 'Jan 1' },
+  }));
+  assert.match(html, /Ask for expiration date/);
+  assert.match(html, /Ask for details for unknown items/);
+  assert.match(html, /class="scan-toggle-track"/);
+  assert.match(html, /checked=""/);
+  assert.match(html, /Each scan opens its expiration date form\./);
+  assert.doesNotMatch(html, /Unknown items go to the pending queue/);
+  assert.doesNotMatch(html, /Expiration dates/);
+  assert.doesNotMatch(html, /No expiration scans waiting/);
+  assert.doesNotMatch(html, /Expiration mode/);
+});
+
+test('Add mode with the details switch off says unknown items go to the pending queue', async () => {
+  stubBrowser('/');
+  const { ScanPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const html = renderToStaticMarkup(createElement(ScanPage, {
+    scanner: {
+      cloudAuth: true, saving: false, settings: { mode: 'add' }, label: 'Add to Fridge', action: 'add',
+      busy: false, chooseMode() {}, auditing: false, disabled: false,
+      scanLabel: 'Add', rememberedLocation: 'Fridge', askExpiration: false, setAskExpiration() {},
+      askDetails: false, setAskDetails() {},
+    },
+    form: { open: false, setOpen() {}, inputRef: { current: null }, barcode: '', setBarcode() {}, submit() {}, submitDisabled: false },
+    locations: { list: ['Fridge', 'Freezer', 'Cabinets'], destination: 'Fridge', openDialog() {} },
+    audit: { feedError: '', scans: [], misses: [], dateFormat: { format: () => '' }, shortDate: () => '' },
+  }));
+  assert.match(html, /Ask for details for unknown items/);
+  assert.match(html, /Unknown items go to the pending queue\./);
+});
+
+test('an existing food asks for a new expiration date and shows its current dates', async () => {
+  stubBrowser('/');
+  const { ProductDialog } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const html = renderToStaticMarkup(createElement(ProductDialog, {
+    existingProduct: {
+      id: 'FAKE123', barcode: 'FAKE123', name: 'Test', brand: '', category: 'Other', unit: 'item',
+      location: 'Fridge', quantity: 2, stockByLocation: { Fridge: 2 },
+      expirationDate: '2027-01-02', lots: [{ expirationDate: '2027-01-02', quantity: 1, location: 'Fridge' }],
+    },
+    expirationRequest: { id: 'r1', barcode: 'FAKE123', afterAdd: true, quantity: 1, location: 'Fridge' },
+    onClose() {}, onSave() {}, onSkipExpiration() {},
+  }));
+  assert.match(html, /<h2 id="product-heading">Add expiration date<\/h2>/);
+  assert.match(html, /Add a date for 1 new item in Fridge\./);
+  assert.match(html, /Current dates: Jan 2, 2027/);
+  assert.match(html, /placeholder="MM\/DD\/YY"/);
+  assert.match(html, /value=""/);
+  assert.match(html, />Save date</);
+  assert.doesNotMatch(html, /Edit food/);
+  assert.doesNotMatch(html, /Food name/);
 });
 
 test('the app source still exports App', async () => {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { dynamoStore } from '../server/store/dynamo-store.mjs';
 
 const tables = { products: 'Products', events: 'Events', scans: 'Scans', settings: 'Settings' };
@@ -34,4 +35,21 @@ test('the batch becomes one transaction, in order', async () => {
   assert.match(items[1].Update.ConditionExpression, /Revision/);
   assert.equal(items[2].Delete.TableName, 'Scans');
   assert.equal(items[3].ConditionCheck.TableName, 'Settings');
+});
+
+test('scanner events are filtered before the limit and keep paging past app activity', async () => {
+  const pages = [
+    { Items: [{ id: 'a1', source: 'app' }, { id: 'a2', source: 'app' }], LastEvaluatedKey: { sk: 'next' } },
+    { Items: [{ id: 's1', source: 'scanner' }, { id: 'a3', source: 'app' }, { id: 's2', source: 'scanner' }] },
+  ];
+  let calls = 0;
+  const client = { send: async command => {
+    assert(command instanceof QueryCommand);
+    assert.equal(command.input.Limit, undefined);
+    return pages[calls++];
+  } };
+  const store = dynamoStore(client, tables, 'HOME#primary');
+  const events = await store.recentEvents(2, '2026-11-28T12:00:30.000Z', { source: 'scanner' });
+  assert.deepEqual(events.map(event => event.id), ['s1', 's2']);
+  assert.equal(calls, 2);
 });

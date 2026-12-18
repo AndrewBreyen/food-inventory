@@ -60,17 +60,33 @@ export function dynamoStore(client, tables, home) {
 
   // Newest first. The window starts 20 seconds before the cursor because a scan
   // gets its timestamp before its write lands.
-  async function recentEvents(limit, since) {
+  async function recentEvents(limit, since, { source } = {}) {
     const cursor = Date.parse(since);
     const start = Number.isFinite(cursor) ? new Date(Math.max(0, Math.min(cursor, Date.now()) - 20_000)).toISOString() : null;
-    const { Items = [] } = await client.send(new QueryCommand({
+    const query = {
       TableName: tables.events,
       KeyConditionExpression: start ? 'pk = :pk AND sk BETWEEN :start AND :end' : 'pk = :pk AND begins_with(sk, :prefix)',
       ExpressionAttributeValues: start ? { ':pk': home, ':start': `EVENT#${start}#`, ':end': 'EVENT$' } : { ':pk': home, ':prefix': 'EVENT#' },
       ConsistentRead: false,
       ScanIndexForward: false,
-      Limit: limit,
-    }));
+    };
+    if (!source) {
+      const { Items = [] } = await client.send(new QueryCommand({ ...query, Limit: limit }));
+      return Items;
+    }
+    // Filter in the driver, after reading, so busy app events cannot fill the
+    // query limit and hide scanner events. Keep paging until enough are found.
+    const Items = [];
+    let ExclusiveStartKey;
+    do {
+      const page = await client.send(new QueryCommand({ ...query, ExclusiveStartKey }));
+      for (const item of page.Items || []) {
+        if (item.source !== source) continue;
+        Items.push(item);
+        if (Items.length >= limit) return Items;
+      }
+      ExclusiveStartKey = page.LastEvaluatedKey;
+    } while (ExclusiveStartKey);
     return Items;
   }
 

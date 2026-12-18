@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { isBackdropClick } from '../app/dialog-click.js';
 import { scannerModeOptions } from '../scan-commands.js';
+import { ScanToggles } from './ScanToggles.jsx';
 
 const otherModes = scannerModeOptions.filter(option => option.id !== 'add');
 
-export function ScannerModeDialog({ action, destination, locations, busy, onChoose, onClose }) {
+export function ScannerModeDialog({ action, destination, locations, busy, onChoose, onClose, askExpiration = false, setAskExpiration, askDetails = true, setAskDetails }) {
   const dialog = useRef(null);
   useEffect(() => {
     const element = dialog.current;
@@ -30,6 +31,7 @@ export function ScannerModeDialog({ action, destination, locations, busy, onChoo
         <div className="mode-locations">
           {locations.map(location => <button type="button" key={location} aria-pressed={action === 'add' && destination === location} disabled={busy} onClick={() => choose('add', location)}>{location}</button>)}
         </div>
+        {action === 'add' && <ScanToggles className="scan-toggles mode-toggles" busy={busy} askExpiration={askExpiration} setAskExpiration={setAskExpiration} askDetails={askDetails} setAskDetails={setAskDetails} />}
       </div>
       {otherModes.map(option => <button type="button" key={option.id} className="mode-choice" aria-pressed={action === option.id} disabled={busy} onClick={() => choose(option.id)}>{option.buttonLabel}</button>)}
     </div>

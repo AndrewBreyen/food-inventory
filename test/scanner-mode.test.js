@@ -45,7 +45,7 @@ test('stopping Audit clears the scanner feed and resumes the previous destinatio
         if (location !== undefined) settings.location = location;
       } else if (update.Key.sk === product.sk) {
         stockUpdate = updateValue(update, 'stockByLocation');
-      } else if (update.Key.sk === `EXPIRATION#${product.barcode}`) {
+      } else if (update.Key.sk.startsWith('EXPIRATION#')) {
         expirationPrompts.push(update.ExpressionAttributeValues);
       } else {
         auditUpdate = update.Key.sk;
@@ -174,6 +174,7 @@ test('scanner polling reads a recent window and exposes throttling as retryable'
   assert.equal(queries[0].ExpressionAttributeValues[':start'], 'EVENT#2026-11-28T12:00:10.000Z#');
   assert.equal(queries[0].ExpressionAttributeValues[':end'], 'EVENT$');
   assert.equal(queries[0].ConsistentRead, false);
+  assert.equal(queries[0].Limit, undefined);
 
   assert.equal((await get({ recentActivity: '1' })).statusCode, 200);
   const history = queries.find(query => query.ExpressionAttributeValues[':prefix'] === 'EVENT#');

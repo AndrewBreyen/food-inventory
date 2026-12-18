@@ -65,10 +65,17 @@ test('the entry answers health and preflight without a token', async () => {
   assert.equal(health.statusCode, 200);
   assert.deepEqual(JSON.parse(health.body), { ok: true });
 
-  const options = await handler(event('OPTIONS', '/api/state'));
+  const options = await handler({ ...event('OPTIONS', '/api/state'), headers: { origin: 'https://andrewbreyen.github.io' } });
   assert.equal(options.statusCode, 204);
-  assert.equal(options.headers['access-control-allow-origin'], '*');
+  assert.equal(options.headers['access-control-allow-origin'], 'https://andrewbreyen.github.io');
+  assert.equal(options.headers.vary, 'Origin');
   assert.equal(options.body, '');
+
+  const mobile = await handler({ ...event('OPTIONS', '/api/state'), headers: { origin: 'capacitor://localhost' } });
+  assert.equal(mobile.headers['access-control-allow-origin'], 'capacitor://localhost');
+
+  const blocked = await handler({ ...event('OPTIONS', '/api/state'), headers: { origin: 'https://example.com' } });
+  assert.equal(blocked.headers['access-control-allow-origin'], undefined);
 });
 
 test('the entry refuses a missing, malformed, or rejected token', async () => {

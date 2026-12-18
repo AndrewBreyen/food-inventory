@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { MoveDialog } from '../components/inventory/MoveDialog.jsx';
+import { expirationDates } from '../expiration.js';
 
 // A whole-number field, so a large change takes one edit instead of many taps.
 function QuantityField({ value, unit, name, onCommit }) {
@@ -85,8 +86,8 @@ export function ItemListPage({ data, list, filters, actions, format }) {
                       </button>
                     </div>
                     <div className="food-meta"><small>{[product.brand, product.category].filter(Boolean).join(' · ')}</small></div>
-                    {product.expirationDate
-                      ? <small className={daysUntilExpiration(product.expirationDate) < 0 ? 'expiration-date expired' : 'expiration-date'}>Expires <time dateTime={product.expirationDate}>{expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`))}</time></small>
+                    {expirationDates(product).length
+                      ? <small className={daysUntilExpiration(expirationDates(product)[0]) < 0 ? 'expiration-date expired' : 'expiration-date'}>Expires {expirationDates(product).map((date, index) => <span key={date}>{index > 0 && ' · '}<time dateTime={date}>{expirationDateFormat.format(new Date(`${date}T00:00:00Z`))}</time></span>)}</small>
                       : filtered.findIndex(item => item.id === product.id) === i && <button type="button" className="expiration-add" aria-label={`Add expiration date for ${product.name}`} onClick={() => openDialog({ type: 'product', product })}>Add expiration date</button>}
                   </div>
                 </div>

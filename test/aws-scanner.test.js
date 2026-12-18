@@ -102,7 +102,7 @@ test('the app can set the scanner mode, with validation', async t => {
 
   const unknownMode = await appScan({ action: 'set_scanner_mode', mode: 'sideways' });
   assert.equal(unknownMode.statusCode, 400);
-  assert.equal(JSON.parse(unknownMode.body).error, 'Choose Add, Remove, Audit, or Expiration.');
+  assert.equal(JSON.parse(unknownMode.body).error, 'Choose Add, Remove, or Audit.');
 
   const locationOnRemove = await appScan({ action: 'set_scanner_mode', mode: 'remove', location: 'Fridge' });
   assert.equal(locationOnRemove.statusCode, 400);
@@ -130,26 +130,29 @@ test('stopping an audit clears it, and a stale audit id is refused', async t => 
   assert.equal(missingId.statusCode, 400);
 });
 
-test('expiration scans queue a prompt, then save or skip it', async t => {
+test('Add mode with the expiration switch prompts, then saves or skips the date', async t => {
   const db = fakeDb({ 'PRODUCT#0001': milk() });
   db.install(t);
 
-  const queued = await appScan({ action: 'expiration', barcode: '0001' });
-  assert.equal(queued.statusCode, 200);
-  const prompt = JSON.parse(queued.body);
-  assert.equal(prompt.status, 'expiration_requested');
-  assert.equal(prompt.request.barcode, '0001');
-  assert.equal(prompt.request.productName, 'Milk');
-  assert.equal(prompt.request.sk, undefined);
+  const added = await appScan({ action: 'add', barcode: '0001', location: 'Fridge', askExpiration: true });
+  assert.equal(added.statusCode, 200);
+  const prompt = JSON.parse(added.body);
+  assert.equal(prompt.status, 'recorded');
+  assert.equal(prompt.expirationRequest.barcode, '0001');
+  assert.equal(prompt.expirationRequest.productName, 'Milk');
+  assert.equal(prompt.expirationRequest.afterAdd, true);
+  assert.equal(prompt.expirationRequest.sk, undefined);
 
-  const saved = await appScan({ action: 'save_expiration', barcode: '0001', requestId: prompt.request.id, expirationDate: '2026-02-01' });
+  const saved = await appScan({ action: 'save_expiration', barcode: '0001', requestId: prompt.expirationRequest.id, expirationDate: '2026-02-01' });
   assert.equal(saved.statusCode, 200);
   assert.deepEqual(JSON.parse(saved.body), { status: 'expiration_saved' });
   assert.equal(db.item('PRODUCT#0001').expirationDate, '2026-02-01');
   assert.equal(db.item('EXPIRATION#0001'), undefined);
+  assert.equal(db.item(`EXPIRATION#${prompt.expirationRequest.id}`), undefined);
+  assert.deepEqual(db.item('PRODUCT#0001').lots, [{ expirationDate: '2026-02-01', quantity: 1, location: 'Fridge' }]);
 
-  const requeued = await appScan({ action: 'expiration', barcode: '0001' });
-  const secondPrompt = JSON.parse(requeued.body).request;
+  const addedAgain = await appScan({ action: 'add', barcode: '0001', location: 'Fridge', askExpiration: true });
+  const secondPrompt = JSON.parse(addedAgain.body).expirationRequest;
   const skipped = await appScan({ action: 'skip_expiration', barcode: '0001', requestId: secondPrompt.id });
   assert.deepEqual(JSON.parse(skipped.body), { status: 'expiration_skipped' });
 
@@ -161,9 +164,9 @@ test('expiration scans queue a prompt, then save or skip it', async t => {
   assert.equal(noRequest.statusCode, 400);
   assert.equal(JSON.parse(noRequest.body).error, 'An expiration scan is required.');
 
-  const raced = await appScan({ action: 'expiration', barcode: '0001' });
+  const raced = await appScan({ action: 'add', barcode: '0001', location: 'Fridge', askExpiration: true });
   db.failNextWrite(conditionalFailure());
-  const conflicted = await appScan({ action: 'skip_expiration', barcode: '0001', requestId: JSON.parse(raced.body).request.id });
+  const conflicted = await appScan({ action: 'skip_expiration', barcode: '0001', requestId: JSON.parse(raced.body).expirationRequest.id });
   assert.equal(conflicted.statusCode, 409);
   assert.equal(JSON.parse(conflicted.body).error, 'The scan was already handled or the product is unavailable. Scan it again if needed.');
 });

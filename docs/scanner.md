@@ -1,6 +1,6 @@
 # Scanner path
 
-Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint accepts a barcode and an Add, Remove, Audit, or Expiration action. Hosted requests require Cognito authorization.
+Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint accepts a barcode and an Add, Remove, or Audit action. Hosted requests require Cognito authorization.
 
 ## Modes
 
@@ -8,7 +8,9 @@ For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets*
 
 In **Audit** mode, a scan checks for a product record by barcode, even if its stock is zero. **Recent audit scans** updates automatically and shows the latest 20 results from the past day, including scans from your scanner. Missing barcodes also appear under **Missing from inventory**, with a scan count and the time of the last miss. **Stop audit** clears both lists and returns the scanner to Add at the last selected destination. Switching modes with the other controls keeps the current audit results. The scan API returns `audit_matched` or `audit_unmatched`.
 
-In **Add** mode, scanning a barcode records the stock addition and opens its expiration-date prompt in the app. In **Expiration** mode, scans open the same prompt without adding stock. **Save date** sets one editable expiration date per product barcode, displayed in the inventory list. Type six digits and the date field inserts the slashes for `MM/DD/YY`. For example, `022928` becomes `02/29/28`. **Skip** advances to the next scan. If a barcode is unknown, choose **Add product** to save its details and expiration date together. The product form uses the scanned storage destination when available.
+In **Add** mode, turn on **Ask for expiration date**. The app remembers this switch on this device. Each scan adds its stock, then opens an expiration-date popup for that product. For an existing food, the popup shows its current dates and asks for a date for the new items. The popup closes after saving or skipping; scans are not added to a queue list. Type six digits and the date field inserts the slashes for `MM/DD/YY`; for example, `022928` becomes `02/29/28`. Press Enter to save. The product form uses the scanned storage destination when available. A food can have several expiration dates, one per dated group, and the inventory shows its dates with the earliest first.
+
+**Ask for details for unknown items** is on by default. When it is on, a scan of an unknown barcode opens the product form and checks Open Food Facts for details. When it is off, the scan goes to the pending scan queue on the Item list page, so you can add the details later.
 
 ## Home Assistant
 
@@ -76,7 +78,6 @@ Choose a destination from **Quick scan** or scan a destination code before your 
 | `PANTRY-MODE-ADD` | Resume adding to the last selected destination |
 | `PANTRY-MODE-REMOVE` | Remove one unit |
 | `PANTRY-MODE-AUDIT` | Check whether each barcode is in the inventory |
-| `PANTRY-MODE-EXPIRATION` | Queue each scanned product for its expiration date picker |
 
 Remove mode also cancels one unit from a matching pending barcode and clears the entry when the last unit is removed. To remove from a specific location, use the corresponding row in the inventory.
 When a scanner adds or removes a known product, the open app shows a popup with the product, quantity, and location. The popup dismisses automatically after five seconds.
