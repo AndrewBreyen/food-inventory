@@ -35,6 +35,13 @@ const pageHeadings = {
   profile: ['Profile', 'Manage your account, appearance, and sign-in settings.'],
 };
 
+const pageArt = {
+  dashboard: ['🥬', '🥫', '🍋'],
+  scan: ['🏷️', '📷', '🛒'],
+  items: ['🥕', '🧺', '🥛'],
+  profile: ['🎨', '👤', '🔒'],
+};
+
 export function App({ signedInEmail, onSignOut }) {
   const [page, setPage] = useState(() => pageFromPath(window.location.pathname));
   const [menuOpen, setMenuOpen] = useState(false);
@@ -415,7 +422,7 @@ export function App({ signedInEmail, onSignOut }) {
         {signedInEmail?.[0]?.toUpperCase() || 'A'}
       </button>
     </div></header>
-      <div className="content"><div className="welcome-row"><div><div className="eyebrow">HOME INVENTORY</div><h1>{heading}</h1><p className="subtitle">{subtitle}</p></div>{page === 'dashboard' && <div className="welcome-art" aria-hidden="true"><span>🥬</span><span>🥫</span><span>🍋</span></div>}</div>
+              <div className="content"><div className="welcome-row"><div><div className="eyebrow">HOME INVENTORY</div><h1>{heading}</h1><p className="subtitle">{subtitle}</p></div><div className="welcome-art" aria-hidden="true">{pageArt[page].map(icon => <span key={icon}>{icon}</span>)}</div></div>
         {error && <div className="error-banner" role="alert"><span>{error}</span><span className="error-actions"><button type="button" onClick={retryAfterError}>{failedScan ? 'Try scan again' : 'Try again'}</button><button type="button" onClick={() => setError('')}>Dismiss</button></span></div>}
         {!error && inventory.staleAt && <p className="data-note" role="status">Showing saved data from {shortDate(inventory.staleAt)}. The app updates when the connection returns.</p>}
         {page === 'profile' ? <ProfilePage email={signedInEmail} cloudAccount={cloudAuth} onSignOut={onSignOut} themePreference={themePreference} onThemeChange={changeTheme} /> : <InventoryGate ready={inventory.inventoryReady} error={inventory.initialLoadError} onRetry={inventory.retryInitialLoad} loading={<LoadingCards/>}>

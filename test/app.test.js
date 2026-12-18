@@ -91,6 +91,20 @@ test('the path picks the page and the wrong path is fixed in place', async () =>
   assert.match(wrong.html, /<h1>Dashboard<\/h1>/);
 });
 
+test('each page shows its own kitchen art beside the heading', async () => {
+  const expected = {
+    '/': ['🥬', '🥫', '🍋'],
+    '/scan': ['🏷️', '📷', '🛒'],
+    '/items': ['🥕', '🧺', '🥛'],
+    '/profile': ['🎨', '👤', '🔒'],
+  };
+  for (const [path, icons] of Object.entries(expected)) {
+    const { html } = await render(path, { signedInEmail: 'sam@example.com', onSignOut() {} });
+    assert.match(html, /class="welcome-art" aria-hidden="true"/);
+    for (const icon of icons) assert.ok(html.includes(icon), `${path} is missing ${icon}`);
+  }
+});
+
 test('the profile page shows the signed-in email', async () => {
   const { html } = await render('/profile', { signedInEmail: 'sam@example.com', onSignOut() {} });
   assert.match(html, /<h1>Profile<\/h1>/);
