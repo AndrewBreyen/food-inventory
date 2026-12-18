@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { updatePassword } from 'aws-amplify/auth';
+import { themeOptions } from '../app/theme.js';
 
-export function ProfilePage({ email, cloudAccount, onSignOut }) {
+export function ProfilePage({ email, cloudAccount, onSignOut, themePreference = 'system', onThemeChange = () => {} }) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -33,6 +34,19 @@ export function ProfilePage({ email, cloudAccount, onSignOut }) {
   }
 
   return <section className="profile-page" aria-label="Profile settings">
+    <section className="profile-card profile-appearance" aria-labelledby="profile-appearance-heading">
+      <div className="eyebrow">APPEARANCE</div>
+      <h2 id="profile-appearance-heading">Theme</h2>
+      <p className="profile-note">Choose how the app looks. System follows your device setting.</p>
+      <div className="theme-options" role="group" aria-label="Theme">
+        {themeOptions.map(option => <button type="button" key={option.id} className="theme-option" aria-pressed={themePreference === option.id} onClick={() => onThemeChange(option.id)}>
+          <span className="theme-option-icon" aria-hidden="true">{option.icon}</span>
+          <strong>{option.label}</strong>
+          <small>{option.description}</small>
+        </button>)}
+      </div>
+    </section>
+
     <section className="profile-card" aria-labelledby="profile-account-heading">
       <div className="eyebrow">ACCOUNT</div>
       <h2 id="profile-account-heading">Account details</h2>

@@ -42,13 +42,13 @@ async function loadApp() {
   if (appModule) return appModule;
   await mkdir(dir, { recursive: true });
   await build({
-    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';\nexport { ProfilePage } from './src/pages/ProfilePage.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
     plugins: [stubPlugin],
   });
   const loaded = await import(pathToFileURL(outfile).href);
-  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary, ScanPage: loaded.ScanPage, ItemListPage: loaded.ItemListPage, ProductDialog: loaded.ProductDialog };
+  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary, ScanPage: loaded.ScanPage, ItemListPage: loaded.ItemListPage, ProductDialog: loaded.ProductDialog, ProfilePage: loaded.ProfilePage };
   return appModule;
 }
 
@@ -97,6 +97,25 @@ test('the profile page shows the signed-in email', async () => {
   assert.match(html, /sam@example\.com/);
   assert.match(html, /Account details/);
   assert.match(html, />S</);
+});
+
+test('the profile page offers light, dark, and system themes', async () => {
+  const { html } = await render('/profile', { signedInEmail: 'sam@example.com', onSignOut() {} });
+  assert.match(html, /id="profile-appearance-heading">Theme</);
+  for (const label of ['Light', 'Dark', 'System']) assert.match(html, new RegExp(`<strong>${label}</strong>`));
+  assert.match(html, /aria-pressed="true"[^>]*><span[^>]*>[^<]*<\/span><strong>System<\/strong>/);
+});
+
+test('the profile page marks the saved theme as selected', async () => {
+  stubBrowser('/');
+  const { ProfilePage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const html = renderToStaticMarkup(createElement(ProfilePage, {
+    email: 'sam@example.com', cloudAccount: true, onSignOut() {}, themePreference: 'dark', onThemeChange() {},
+  }));
+  assert.match(html, /aria-pressed="true"[^>]*><span[^>]*>[^<]*<\/span><strong>Dark<\/strong>/);
+  assert.equal((html.match(/aria-pressed="true"/g) || []).length, 1);
 });
 
 test('no dialog is open on the first render', async () => {

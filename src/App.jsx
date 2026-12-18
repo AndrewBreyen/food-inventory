@@ -26,12 +26,13 @@ import { DeleteInventoryDialog } from './components/inventory/DeleteInventoryDia
 import { CameraDialog } from './components/scanning/CameraDialog.jsx';
 import { ScannerModeDialog } from './components/ScannerModeDialog.jsx';
 import { applyScannerModeCommand, scanModeCommand } from './scan-commands.js';
+import { applyTheme, readThemePreference, writeThemePreference } from './app/theme.js';
 
 const pageHeadings = {
   dashboard: ['Dashboard', 'Inventory totals, recent activity, and what needs using soon.'],
   scan: ['Scan', 'Scan items, update quantities, and manage expiration dates.'],
   items: ['Item list', 'Search and update the foods in your inventory.'],
-  profile: ['Profile', 'Manage your account and sign-in settings.'],
+  profile: ['Profile', 'Manage your account, appearance, and sign-in settings.'],
 };
 
 export function App({ signedInEmail, onSignOut }) {
@@ -43,6 +44,7 @@ export function App({ signedInEmail, onSignOut }) {
   const [category, setCategory] = useState('All foods');
   const [sortOrder, setSortOrder] = useState('name');
   const [locationFilter, setLocationFilter] = useState('');
+  const [themePreference, setThemePreference] = useState(() => readThemePreference());
   const [askExpiration, setAskExpiration] = useState(() => {
     try { return window.localStorage?.getItem('pantry-ask-expiration') === 'true'; } catch { return false; }
   });
@@ -115,6 +117,15 @@ export function App({ signedInEmail, onSignOut }) {
     window.addEventListener('popstate', syncRoute);
     return () => window.removeEventListener('popstate', syncRoute);
   }, []);
+  useEffect(() => {
+    applyTheme(themePreference);
+    if (themePreference !== 'system') return;
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (!media?.addEventListener) return;
+    const followSystem = () => applyTheme('system');
+    media.addEventListener('change', followSystem);
+    return () => media.removeEventListener('change', followSystem);
+  }, [themePreference]);
   useEffect(() => {
     if (!menuOpen) return;
     const closeOnEscape = event => { if (event.key === 'Escape') setMenuOpen(false); };
@@ -200,6 +211,10 @@ export function App({ signedInEmail, onSignOut }) {
   function changeAskDetails(next) {
     setAskDetails(next);
     try { window.localStorage?.setItem('pantry-ask-details', next ? 'true' : 'false'); } catch { /* Keep the switch for this session. */ }
+  }
+
+  function changeTheme(next) {
+    setThemePreference(writeThemePreference(next));
   }
 
   async function changeStock(product, delta) {
@@ -403,7 +418,7 @@ export function App({ signedInEmail, onSignOut }) {
       <div className="content"><div className="welcome-row"><div><div className="eyebrow">HOME INVENTORY</div><h1>{heading}</h1><p className="subtitle">{subtitle}</p></div>{page === 'dashboard' && <div className="welcome-art" aria-hidden="true"><span>🥬</span><span>🥫</span><span>🍋</span></div>}</div>
         {error && <div className="error-banner" role="alert"><span>{error}</span><span className="error-actions"><button type="button" onClick={retryAfterError}>{failedScan ? 'Try scan again' : 'Try again'}</button><button type="button" onClick={() => setError('')}>Dismiss</button></span></div>}
         {!error && inventory.staleAt && <p className="data-note" role="status">Showing saved data from {shortDate(inventory.staleAt)}. The app updates when the connection returns.</p>}
-        {page === 'profile' ? <ProfilePage email={signedInEmail} cloudAccount={cloudAuth} onSignOut={onSignOut} /> : <InventoryGate ready={inventory.inventoryReady} error={inventory.initialLoadError} onRetry={inventory.retryInitialLoad} loading={<LoadingCards/>}>
+        {page === 'profile' ? <ProfilePage email={signedInEmail} cloudAccount={cloudAuth} onSignOut={onSignOut} themePreference={themePreference} onThemeChange={changeTheme} /> : <InventoryGate ready={inventory.inventoryReady} error={inventory.initialLoadError} onRetry={inventory.retryInitialLoad} loading={<LoadingCards/>}>
           {page === 'scan' && <ScanPage {...scanPage} />}
           {page === 'dashboard' && <DashboardPage
             data={data}
