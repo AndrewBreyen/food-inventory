@@ -33,6 +33,11 @@ if [[ -z "$device" || -z "$team" ]]; then
   exit 2
 fi
 
+if ! grep -q 'func handle(openURL:' node_modules/@capacitor/ios/Sources/Capacitor/CAPSceneDelegateProxy.swift 2>/dev/null; then
+  printf 'The installed @capacitor/ios package is not Capacitor 9.2. Run npm ci, then try again.\n' >&2
+  exit 1
+fi
+
 device="$(xcrun devicectl list devices --json-output - | python3 -c '
 import json
 import sys
@@ -51,6 +56,9 @@ else:
 
 derived_data="${IOS_DERIVED_DATA_PATH:-/tmp/food-inventory-ios-signed}"
 source_packages="/tmp/food-inventory-ios-spm"
+
+# Capacitor 9 builds from local node_modules. Drop stale package caches from older remote packages.
+rm -rf "$source_packages" "$derived_data/SourcePackages"
 
 npm run ios:sync
 

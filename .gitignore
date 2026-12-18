@@ -8,6 +8,7 @@ inventory-api.zip
 data/inventory.json
 data/inventory.json.tmp
 docs/private/
+ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 .env
 .env.ios.local
 .local-certs/
