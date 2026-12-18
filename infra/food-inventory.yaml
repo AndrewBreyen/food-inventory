@@ -331,7 +331,6 @@ Resources:
       Role: !GetAtt InventoryLambdaRole.Arn
       MemorySize: 256
       Timeout: 10
-      ReservedConcurrentExecutions: 5
       LoggingConfig:
         LogGroup: !Ref InventoryLogGroup
       Environment:
@@ -364,11 +363,10 @@ Resources:
         AllowMethods:
           - GET
           - POST
+        # AWS rejects custom schemes such as capacitor://localhost here.
+        # The Lambda still checks its own origin allowlist on responses.
         AllowOrigins:
-          - https://andrewbreyen.github.io
-          - capacitor://localhost
-          - https://localhost
-          - http://localhost
+          - '*'
         MaxAge: 3600
   # A public Function URL needs both permissions: one for the URL call and one
   # for the function invoke behind it.

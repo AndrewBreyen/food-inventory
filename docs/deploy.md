@@ -2,7 +2,7 @@
 
 `infra/food-inventory.yaml` is an AWS SAM template. SAM defines the Lambda function and its Function URL; the function checks the Cognito token on each request. CloudFormation still creates and manages the stack and the remaining AWS resources. The URL has no authorizer and no endpoint charge, so API Gateway is not used. The function source is bundled locally, then SAM uploads the built package to the existing artifact bucket under the `inventory-api/` prefix.
 
-The stack creates only the API and its data. The app is hosted on GitHub Pages, so the stack creates no web bucket and no CloudFront distribution. The live stack reuses its existing Cognito user pool. The template defines both the web client and the GitHub Pages authorization-code client; the Pages callback and logout URLs match `https://andrewbreyen.github.io/food-inventory/` exactly. The Function URL CORS list allows only the Pages origin and the Capacitor origins. The Lambda reserves 5 concurrent executions.
+The stack creates only the API and its data. The app is hosted on GitHub Pages, so the stack creates no web bucket and no CloudFront distribution. The live stack reuses its existing Cognito user pool. The template defines both the web client and the GitHub Pages authorization-code client; the Pages callback and logout URLs match `https://andrewbreyen.github.io/food-inventory/` exactly. The Function URL CORS list uses `*` because AWS rejects the Capacitor custom scheme; the Lambda adds its own origin allowlist to responses. The Lambda keeps no reserved concurrency because this account's concurrency limit is 10 and AWS requires 10 unreserved executions.
 
 ## Execution role
 
