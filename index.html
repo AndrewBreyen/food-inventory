@@ -3,7 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#f6f7f3" />
+    <script>
+      (function () {
+        var preference = 'system';
+        try { preference = localStorage.getItem('pantry-theme') || 'system'; } catch (error) {}
+        try {
+          var dark = preference === 'dark' || (preference !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+          document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+        } catch (error) {}
+      })();
+    </script>
     <meta name="description" content="A calm, simple home food inventory." />
     <link rel="icon" type="image/svg+xml" href="/src/assets/food-inventory-icon.svg" />
     <title>food-inventory</title>
