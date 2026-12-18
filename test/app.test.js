@@ -42,6 +42,7 @@ async function loadApp() {
   if (appModule) return appModule;
   await mkdir(dir, { recursive: true });
   await build({
+    loader: { '.svg': 'dataurl' },
     stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';\nexport { ProfilePage } from './src/pages/ProfilePage.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
@@ -81,6 +82,8 @@ test('the dashboard shows the frame, the pages, and the loading cards', async ()
   assert.match(html, /Loading your inventory…/);
   assert.match(html, /INVENTORY saved|Inventory saved/);
   assert.match(html, />A</);
+  assert.match(html, /class="brand-mark"[^>]*><img src="data:image\/svg\+xml/);
+  assert.equal((html.match(/class="brand-mark"/g) || []).length, 2);
 });
 
 test('the path picks the page and the wrong path is fixed in place', async () => {
@@ -368,6 +371,7 @@ test('the app source still exports App', async () => {
 test('the native apps keep sign-in tokens on the device; the website keeps them per tab', async () => {
   const outfile = join(dir, 'sign-in-gate.mjs');
   await build({
+    loader: { '.svg': 'dataurl' },
     stdin: { contents: "export { usesNativeStorage } from './src/auth/SignInGate.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
