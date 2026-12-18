@@ -34,7 +34,7 @@
     "@capacitor/android": "^9.2.0",
     "@capacitor/core": "^9.2.0",
     "@capacitor/ios": "^9.2.0",
-    "@zxing/browser": "^0.1.5",
+    "@zxing/browser": "^0.2.1",
     "aws-amplify": "6.22.3",
     "aws-jwt-verify": "5.2.1",
     "react": "19.3.1",
