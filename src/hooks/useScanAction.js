@@ -8,7 +8,7 @@ import { scanFeedback } from '../feedback.js';
 export function useScanAction({ refresh, applyAudit, auditIdRef, remember, hasResolved, openExpirationRequest, announce, setError, setDialog, onScanFailed, onModeCommand }) {
   const scanQueue = useRef(Promise.resolve());
 
-  const scan = useCallback((code, mode, location) => {
+  const scan = useCallback((code, mode, location, askExpiration = false) => {
     const clean = String(code || '').replace(/\s/g, '');
     if (!clean) return;
     // A mode QR code changes the scanner mode instead of adding stock.
@@ -28,7 +28,13 @@ export function useScanAction({ refresh, applyAudit, auditIdRef, remember, hasRe
     scanQueue.current = scanQueue.current.then(async () => {
       if (auditId && auditId !== auditIdRef.current) return;
       try {
-        const result = await api('/api/scans', { method: 'POST', body: JSON.stringify({ barcode: clean, action: mode, location: location || undefined, source: 'app', auditId }) });
+        const result = await api('/api/scans', {
+          method: 'POST',
+          body: JSON.stringify({
+            barcode: clean, action: mode, location: location || undefined, source: 'app', auditId,
+            ...(mode === 'add' && askExpiration && { askExpiration: true }),
+          }),
+        });
         if (auditId && auditId !== auditIdRef.current) return;
         scanFeedback(true);
         onScanFailed?.(null);
@@ -45,7 +51,7 @@ export function useScanAction({ refresh, applyAudit, auditIdRef, remember, hasRe
         if (!auditId || auditId === auditIdRef.current) {
           scanFeedback(false);
           setError(`Scan ${clean}: ${e.message}`);
-          onScanFailed?.({ barcode: clean, mode, location });
+          onScanFailed?.({ barcode: clean, mode, location, askExpiration });
         }
       }
     });

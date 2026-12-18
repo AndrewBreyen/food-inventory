@@ -21,7 +21,7 @@ test('every record gets a key, a home key, and a kind', () => {
     `AUDITFEED#${newAuditId}#2026-06-01T10:00:00.000Z#s1`,
     `AUDITMISS#${newAuditId}#0002`,
     'EVENT#2026-06-01T10:00:00.000Z#e1',
-    'EXPIRATION#0001',
+    'EXPIRATION#r1',
     'PENDING#0003',
     'PRODUCT#0001',
     'SETTINGS#SCANNER',

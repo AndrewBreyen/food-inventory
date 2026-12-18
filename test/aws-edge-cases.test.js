@@ -45,7 +45,10 @@ test('the scanner queues an expiration prompt without reading it back', async t 
     { barcode: '0001', eventId: '01M8G1EF6TPQT2351TT9YEWDA5' }, { authorization: `Bearer ${scannerToken}` });
   assert.equal(response.statusCode, 200);
   assert.deepEqual(JSON.parse(response.body), { status: 'expiration_requested', request: null });
-  assert.equal(db.item('EXPIRATION#0001').barcode, '0001');
+  const promptKey = [...db.store.keys()].find(key => key.startsWith('EXPIRATION#'));
+  assert.match(promptKey, /^EXPIRATION#/);
+  assert.equal(db.item(promptKey).barcode, '0001');
+  assert.equal(db.item(promptKey).id, promptKey.slice('EXPIRATION#'.length));
 });
 
 test('a replayed scanner scan for an unknown barcode is a duplicate', async t => {

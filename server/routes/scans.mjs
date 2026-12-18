@@ -80,8 +80,18 @@ export async function scansRoute({ input, scannerRequest, write }) {
   const amount = scannerRequest ? 1 : Math.max(1, Number(input.quantity || 1));
   if (!Number.isFinite(amount)) return json(400, { error: 'Enter a valid scan quantity.' });
   const change = removing ? -amount : amount;
-  if (!product) return await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location);
-  return await applyStock(write, product, change, source, now, receipt, location);
+  const askExpiration = scanner.mode === 'add' && input.askExpiration === true;
+  const response = !product
+    ? await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location)
+    : await applyStock(write, product, change, source, now, receipt, location);
+  if (!askExpiration) return response;
+  const body = JSON.parse(response.body);
+  if (response.statusCode !== 200 || body.status === 'duplicate') return response;
+  if (body.status === 'recorded' ? !(body.event?.delta > 0) : body.status !== 'needs_product') return response;
+  const named = body.product || (body.pending?.productDetails ? { name: body.pending.productDetails.name } : null);
+  const queued = await queueExpirationRequest(write, named, barcode, now, null, true, { quantity: amount, location });
+  const payload = JSON.parse(queued.body);
+  return payload.request ? json(response.statusCode, { ...body, expirationRequest: payload.request }) : response;
 }
 
 // POST /api/stock: products are keyed by ID, so one GetItem replaces a full read.

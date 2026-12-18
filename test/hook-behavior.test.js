@@ -77,10 +77,10 @@ export function registerPlugin() {
 
 const apiStub = `
 export const cloudAuth = true;
-export const __apiState = { calls: [] };
+export const __apiState = { calls: [], response: {} };
 export async function api(path, options) {
   __apiState.calls.push({ path, options });
-  return {};
+  return __apiState.response;
 }
 `;
 
@@ -215,6 +215,45 @@ test('a failed mode label shows an error and gives failure feedback', async () =
 
   assert.deepEqual(errors, ['Scan PANTRY-MODE-AUDIT: mode offline']);
   assert.deepEqual(feedbackState.calls, [false]);
+});
+
+test('an expiration scan opens the date popup immediately instead of using a queue list', async () => {
+  const prompts = [];
+  const remembered = [];
+  apiState.calls = [];
+  apiState.response = { status: 'expiration_requested', request: { id: 'r1', barcode: '0001' } };
+  const { result } = renderHook(useScanAction, scanActionProps({
+    remember: request => remembered.push(request),
+    openExpirationRequest: request => prompts.push(request),
+  }));
+  result.scan('0001', 'expiration', undefined);
+  await result.scanQueue.current;
+  assert.equal(remembered[0].id, 'r1');
+  assert.equal(prompts[0].id, 'r1');
+  assert.equal(JSON.parse(apiState.calls.find(call => call.path === '/api/scans').options.body).askExpiration, undefined);
+  apiState.response = {};
+});
+
+test('Add mode with the expiration switch adds stock, checks details, and opens the date popup', async () => {
+  const prompts = [];
+  apiState.calls = [];
+  apiState.response = {
+    status: 'recorded',
+    product: { name: 'Demo Food', quantity: 2 },
+    event: { delta: 1, location: 'Fridge' },
+    expirationRequest: { id: 'r2', barcode: 'FAKE123', afterAdd: true },
+  };
+  const { result } = renderHook(useScanAction, scanActionProps({
+    openExpirationRequest: request => prompts.push(request),
+  }));
+  result.scan('FAKE123', 'add', 'Fridge', true);
+  await result.scanQueue.current;
+  const body = JSON.parse(apiState.calls.find(call => call.path === '/api/scans').options.body);
+  assert.equal(body.action, 'add');
+  assert.equal(body.location, 'Fridge');
+  assert.equal(body.askExpiration, true);
+  assert.equal(prompts[0].id, 'r2');
+  apiState.response = {};
 });
 
 test('mode dialog clicks close the dialog and pass the chosen mode and location', () => {

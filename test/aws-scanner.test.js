@@ -147,6 +147,8 @@ test('expiration scans queue a prompt, then save or skip it', async t => {
   assert.deepEqual(JSON.parse(saved.body), { status: 'expiration_saved' });
   assert.equal(db.item('PRODUCT#0001').expirationDate, '2026-02-01');
   assert.equal(db.item('EXPIRATION#0001'), undefined);
+  assert.equal(db.item(`EXPIRATION#${prompt.request.id}`), undefined);
+  assert.deepEqual(db.item('PRODUCT#0001').lots, [{ expirationDate: '2026-02-01', quantity: 2, location: 'Fridge' }]);
 
   const requeued = await appScan({ action: 'expiration', barcode: '0001' });
   const secondPrompt = JSON.parse(requeued.body).request;

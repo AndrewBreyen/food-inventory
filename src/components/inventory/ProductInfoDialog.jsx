@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { earliestExpiration, productLots } from '../../expiration.js';
 import { stockLocations } from '../../locations.js';
 import { expirationDateFormat, shortDate } from '../../app/constants.js';
 import { isBackdropClick } from '../../app/dialog-click.js';
@@ -7,6 +8,8 @@ export function ProductInfoDialog({ product, onClose }) {
   const dialog = useRef(null);
   const offCode = product.catalogCode || product.barcode;
   const storedLocations = Object.entries(stockLocations(product)).filter(([, quantity]) => Number(quantity) > 0);
+  const expirationDate = earliestExpiration(product);
+  const lots = productLots(product);
 
   useEffect(() => {
     const element = dialog.current;
@@ -25,7 +28,7 @@ export function ProductInfoDialog({ product, onClose }) {
       <div><dt>Barcode</dt><dd><code>{product.barcode || 'Not available'}</code></dd></div>
       <div><dt>In stock</dt><dd>{Number(product.quantity || 0)} {product.unit || 'item'}{Number(product.quantity || 0) === 1 ? '' : 's'}</dd></div>
       {storedLocations.length > 0 && <div><dt>Locations</dt><dd>{storedLocations.map(([location, quantity]) => `${location}: ${quantity}`).join(' · ')}</dd></div>}
-      <div><dt>Expiration</dt><dd>{product.expirationDate ? expirationDateFormat.format(new Date(`${product.expirationDate}T00:00:00Z`)) : 'No date set'}</dd></div>
+      <div><dt>Expiration</dt><dd>{expirationDate ? lots.map((lot, index) => <span key={`${lot.expirationDate}-${lot.location || 'Cabinets'}-${index}`}>{index > 0 && <br/>}{expirationDateFormat.format(new Date(`${lot.expirationDate}T00:00:00Z`))}{lots.length > 1 || lot.quantity ? ` · ${lot.quantity} ${product.unit || 'item'}${lot.quantity === 1 ? '' : 's'} · ${lot.location || 'Cabinets'}` : ''}</span>) : 'No date set'}</dd></div>
       {product.createdAt && <div><dt>Added</dt><dd>{shortDate(product.createdAt)}</dd></div>}
       {product.updatedAt && <div><dt>Last updated</dt><dd>{shortDate(product.updatedAt)}</dd></div>}
     </dl>

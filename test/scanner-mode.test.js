@@ -45,7 +45,7 @@ test('stopping Audit clears the scanner feed and resumes the previous destinatio
         if (location !== undefined) settings.location = location;
       } else if (update.Key.sk === product.sk) {
         stockUpdate = updateValue(update, 'stockByLocation');
-      } else if (update.Key.sk === `EXPIRATION#${product.barcode}`) {
+      } else if (update.Key.sk.startsWith('EXPIRATION#')) {
         expirationPrompts.push(update.ExpressionAttributeValues);
       } else {
         auditUpdate = update.Key.sk;

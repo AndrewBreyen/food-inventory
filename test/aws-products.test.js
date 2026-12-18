@@ -64,6 +64,7 @@ test('a new food keeps the expiration date it is saved with', async t => {
   assert.equal(response.statusCode, 201);
   assert.equal(JSON.parse(response.body).product.expirationDate, '2026-12-31');
   assert.equal(db.item('PRODUCT#0003').expirationDate, '2026-12-31');
+  assert.deepEqual(JSON.parse(response.body).product.lots, [{ expirationDate: '2026-12-31', quantity: 1, location: 'Fridge' }]);
 });
 
 test('saving an existing barcode updates it, and a missing product id is a 404', async t => {
@@ -99,10 +100,11 @@ test('editing a product can move its stock to another location', async t => {
   assert.deepEqual(events.map(event => event.delta).sort(), [-2, 2]);
 });
 
-test('an expiration prompt saved through the product form closes the prompt', async t => {
+test('an expiration prompt saved through the product form closes the prompt and keeps each date as a lot', async t => {
   const db = fakeDb({
     [sk]: milk(),
-    'EXPIRATION#0001': { pk: 'HOME#primary', sk: 'EXPIRATION#0001', id: 'r9', barcode: '0001', requestedAt: '2026-01-02T00:00:00.000Z', lastScannedAt: '2026-01-02T00:00:00.000Z', productName: 'Milk' },
+    'EXPIRATION#r9': { pk: 'HOME#primary', sk: 'EXPIRATION#r9', id: 'r9', barcode: '0001', requestedAt: '2026-01-02T00:00:00.000Z', lastScannedAt: '2026-01-02T00:00:00.000Z', productName: 'Milk' },
+    'EXPIRATION#r10': { pk: 'HOME#primary', sk: 'EXPIRATION#r10', id: 'r10', barcode: '0001', requestedAt: '2026-01-03T00:00:00.000Z', lastScannedAt: '2026-01-03T00:00:00.000Z', productName: 'Milk', afterAdd: true, quantity: 1, location: 'Fridge' },
   });
   db.install(t);
 
@@ -111,7 +113,18 @@ test('an expiration prompt saved through the product form closes the prompt', as
   });
   assert.equal(response.statusCode, 201);
   assert.equal(JSON.parse(response.body).product.expirationDate, '2026-03-01');
-  assert.equal(db.item('EXPIRATION#0001'), undefined);
+  assert.equal(JSON.parse(response.body).product.lots.length, 1);
+  assert.equal(db.item('EXPIRATION#r9'), undefined);
+
+  const later = await post('/api/products', {
+    name: 'Milk', brand: 'Farm', barcode: '0001', expirationRequestId: 'r10', expirationDate: '2026-04-01',
+  });
+  assert.equal(later.statusCode, 201);
+  const product = JSON.parse(later.body).product;
+  assert.equal(product.expirationDate, '2026-03-01');
+  assert.equal(product.lots.length, 2);
+  assert.deepEqual(product.lots.map(lot => lot.expirationDate), ['2026-03-01', '2026-04-01']);
+  assert.equal(product.lots[1].quantity, 1);
 
   const stale = await post('/api/products', {
     name: 'Milk', barcode: '0001', expirationRequestId: 'other', expirationDate: '2026-03-01',

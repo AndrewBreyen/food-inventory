@@ -24,17 +24,18 @@ export function useScanner({ inventoryReady, applyAudit, auditIdRef, readAuditRe
   }, [applyAudit, auditIdRef, readAuditReport]);
 
   useEffect(() => {
-    // The first state request gets the inventory; these polls start after it arrives.
-    if (!cloudAuth || !inventoryReady) return;
+    // The first state request gets the inventory; this sync starts after it arrives.
+    // Local mode reads the saved destination once so Add mode remembers it too.
+    if (!inventoryReady) return;
     const sync = () => {
       if (!document.hidden) refreshScanner().catch(() => {});
     };
     sync();
-    const interval = window.setInterval(sync, 4000);
+    const interval = cloudAuth ? window.setInterval(sync, 4000) : 0;
     window.addEventListener('focus', sync);
     document.addEventListener('visibilitychange', sync);
     return () => {
-      window.clearInterval(interval);
+      if (interval) window.clearInterval(interval);
       window.removeEventListener('focus', sync);
       document.removeEventListener('visibilitychange', sync);
     };

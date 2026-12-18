@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, canRetryRequest, cloudAuth } from '../services/api.js';
 import { expirationQueueOrder } from '../expiration.js';
 
-// The expiration scan queue, its poll, and the ids the app has already handled.
+// The expiration scan poll and the ids the app has already handled.
 export function useExpirationQueue({ enabled, openExpirationRequest }) {
   const [requests, setRequests] = useState([]);
   const [error, setError] = useState(false);
@@ -46,7 +46,7 @@ export function useExpirationQueue({ enabled, openExpirationRequest }) {
     return () => { active = false; window.clearTimeout(timer); };
   }, [enabled, openExpirationRequest]);
 
-  // A scan answered with a prompt adds or updates that prompt right away.
+  // A scan answered with a prompt marks that prompt as seen right away.
   const remember = useCallback(request => {
     revision.current += 1;
     setRequests(current => [...current.filter(item => item.id !== request.id), request].sort(expirationQueueOrder));

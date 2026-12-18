@@ -328,6 +328,40 @@
 
 .manual-entry-toggle { margin-top: 12px; padding: 6px 9px; font-size: 10px; }
 .expiration-queue { margin-top: 14px; }
+.expiration-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.expiration-row-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem 1rem;
+  align-items: end;
+  width: 100%;
+}
+
+.expiration-row-info {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.expiration-row-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.expiration-row + .expiration-row {
+  border-top: 1px solid var(--line, #e5e0d8);
+  padding-top: 0.75rem;
+}
+
 .expiration-queue-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .expiration-queue-heading h3 { margin: 0; font-size: 12px; }
 .expiration-queue-heading > span { border-radius: 20px; background: #fff; color: #778279; padding: 2px 7px; font-size: 10px; }

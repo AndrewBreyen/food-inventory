@@ -31,10 +31,22 @@ test('an unknown barcode without a location asks for the product details', () =>
   assert.equal(outcome.refresh, true);
 });
 
-test('an unknown barcode with a location is only queued', () => {
+test('an unknown barcode with a location is only queued in cloud mode', () => {
   const outcome = scanOutcome({ status: 'needs_product', pending: {} }, { ...base, cloudAuth: true });
   assert.equal(outcome.toast, 'Barcode queued for Fridge');
   assert.equal(outcome.dialog, null);
+});
+
+test('a local unknown barcode with a location opens the product form at that place', () => {
+  const outcome = scanOutcome({
+    status: 'needs_product',
+    pending: { count: 1, delta: 1, stockByLocation: { Fridge: 1 } },
+  }, { ...base, location: 'Fridge' });
+  assert.equal(outcome.toast, 'Barcode 0001 saved for product setup');
+  assert.equal(outcome.dialog.type, 'product');
+  assert.equal(outcome.dialog.barcode, '0001');
+  assert.equal(outcome.dialog.initialLocation, 'Fridge');
+  assert.equal(outcome.dialog.lookUpOnOpen, true);
 });
 
 test('the remaining statuses map to their messages', () => {

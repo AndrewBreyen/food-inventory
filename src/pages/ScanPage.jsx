@@ -4,7 +4,7 @@ export function ScanPage({ scanner, form, locations, audit, expiration }) {
   const {
     cloudAuth, saving: savingScanner, settings: scannerSettings, label: scannerLabel, action,
     busy: scannerBusy, chooseMode, auditing, settingExpiration, disabled: scanDisabled,
-    scanLabel, rememberedLocation,
+    scanLabel, rememberedLocation, askExpiration = false, setAskExpiration,
   } = scanner;
   const { open: manualBarcodeOpen, setOpen: setManualBarcodeOpen, inputRef, barcode, setBarcode, submit: submitScan, submitDisabled } = form;
   const { list: scanLocations, destination: activeDestination, openDialog, expiration: expirationLocation, setExpiration: setExpirationLocation } = locations;
@@ -42,14 +42,16 @@ export function ScanPage({ scanner, form, locations, audit, expiration }) {
               {scanLocations.map(location => <button type="button" key={location} aria-pressed={activeDestination === location} disabled={scannerBusy} onClick={() => chooseMode('add', location)}>{location}</button>)}
             </div>
           </div>}
-          {settingExpiration && <>
-            <div className="scan-destination" role="group" aria-label="Storage location for new foods">
-              <span>Add to</span>
-              <div>
-                {scanLocations.map(location => <button type="button" key={location} aria-pressed={expirationLocation === location} disabled={scannerBusy} onClick={() => setExpirationLocation(location)}>{location}</button>)}
-              </div>
+          {action === 'add' && <label className="expiration-toggle">
+            <input type="checkbox" checked={Boolean(askExpiration)} disabled={scannerBusy} onChange={event => setAskExpiration?.(event.target.checked)} />
+            Ask for expiration date
+          </label>}
+          {settingExpiration && <div className="scan-destination" role="group" aria-label="Storage location for new foods">
+            <span>Add to</span>
+            <div>
+              {scanLocations.map(location => <button type="button" key={location} aria-pressed={expirationLocation === location} disabled={scannerBusy} onClick={() => setExpirationLocation(location)}>{location}</button>)}
             </div>
-          </>}
+          </div>}
           <button type="button" className="button button-light manual-entry-toggle" aria-expanded={manualBarcodeOpen} onClick={() => setManualBarcodeOpen(open => !open)}>
             {manualBarcodeOpen ? 'Hide barcode entry' : 'Enter barcode'}
           </button>
@@ -61,21 +63,14 @@ export function ScanPage({ scanner, form, locations, audit, expiration }) {
           <div className="scan-hint">{savingScanner
             ? 'Wait for the scanner mode to update before scanning.'
             : action === 'add'
-              ? activeDestination ? `Keep scanning to add items to ${activeDestination}.` : 'Choose Fridge, Freezer, or Cabinets before scanning.'
+              ? activeDestination
+                ? `Keep scanning to add items to ${activeDestination}.${askExpiration ? ' Each scan opens its expiration date form.' : ''}`
+                : 'Choose Fridge, Freezer, or Cabinets before scanning.'
               : auditing ? 'Each scan appears below with its inventory match.'
                 : settingExpiration
-                  ? expiration.error ? 'Could not load expiration scans.' : 'Scan a product to open its expiration date picker.'
+                  ? expiration.error ? 'Could not load expiration scans.' : 'Scan a product to open its expiration date form.'
                   : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
         </section>
-        {settingExpiration && <section className="pending-box expiration-queue" aria-labelledby="expiration-queue-heading">
-          <div className="expiration-queue-heading"><h3 id="expiration-queue-heading">Expiration scans</h3><span>{expiration.requests.length}</span></div>
-          {expiration.error ? <p role="status">Could not load expiration scans.</p> : expiration.requests.length
-            ? <ul>{expiration.requests.map(request => <li key={request.id}>
-              <div><strong>{request.productName || request.barcode}</strong><small>{request.productName && request.barcode} · {expiration.shortDate(request.lastScannedAt || request.requestedAt)}</small></div>
-              <button type="button" className="button button-light" onClick={() => expiration.open(request)}>Review</button>
-            </li>)}</ul>
-            : <p>No expiration scans waiting.</p>}
-        </section>}
         {auditing && <section className="audit-feed" aria-labelledby="audit-feed-heading">
           <div className="audit-feed-header">
             <h3 id="audit-feed-heading">Recent audit scans</h3>

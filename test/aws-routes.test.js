@@ -31,8 +31,8 @@ test('the state route answers the scanner, audit feed, event, and queue requests
     },
     [`EVENT#${scannedAt}#1`]: { pk: 'HOME#primary', sk: `EVENT#${scannedAt}#1`, id: '1', at: scannedAt, delta: 1, productName: 'Milk', source: 'scanner' },
     [`EVENT#${scannedAt}#2`]: { pk: 'HOME#primary', sk: `EVENT#${scannedAt}#2`, id: '2', at: scannedAt, delta: 1, productName: 'Bread', source: 'app' },
-    'EXPIRATION#0002': { pk: 'HOME#primary', sk: 'EXPIRATION#0002', id: 'r2', barcode: '0002', requestedAt: '2026-01-02T00:00:00.000Z', lastScannedAt: '2026-01-02T00:00:00.000Z' },
-    'EXPIRATION#0001': { pk: 'HOME#primary', sk: 'EXPIRATION#0001', id: 'r1', barcode: '0001', requestedAt: '2026-01-01T00:00:00.000Z', lastScannedAt: '2026-01-01T00:00:00.000Z' },
+    'EXPIRATION#r2': { pk: 'HOME#primary', sk: 'EXPIRATION#r2', id: 'r2', barcode: '0002', requestedAt: '2026-01-02T00:00:00.000Z', lastScannedAt: '2026-01-02T00:00:00.000Z' },
+    'EXPIRATION#r1': { pk: 'HOME#primary', sk: 'EXPIRATION#r1', id: 'r1', barcode: '0001', requestedAt: '2026-01-01T00:00:00.000Z', lastScannedAt: '2026-01-01T00:00:00.000Z' },
   });
   db.install(t);
 

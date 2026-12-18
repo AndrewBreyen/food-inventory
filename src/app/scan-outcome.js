@@ -13,13 +13,15 @@ export function scanOutcome(result, { barcode, location, mode, cloudAuth }) {
   if (result.status === 'audit_unmatched') {
     outcome.toast = `${result.barcode} is missing from inventory`;
   } else if (result.status === 'needs_product') {
-    if (!location && !prompt) outcome.dialog = {
+    const opensDialog = !prompt && (!location || !cloudAuth);
+    if (opensDialog) outcome.dialog = {
       type: 'product', barcode,
       pendingCount: result.pending.count, pendingDelta: result.pending.delta,
       pendingStock: result.pending.stockByLocation, details: result.pending.productDetails,
       lookUpOnOpen: !cloudAuth,
+      ...(location && { initialLocation: location }),
     };
-    outcome.toast = location ? `Barcode queued for ${location}` : `Barcode ${barcode} saved for product setup`;
+    outcome.toast = opensDialog ? `Barcode ${barcode} saved for product setup` : `Barcode queued for ${location}`;
   } else if (result.status === 'pending_removed') {
     outcome.toast = `Barcode ${barcode} removed from pending scans`;
   } else if (result.status === 'nothing_to_remove' || result.event?.delta === 0) {

@@ -85,14 +85,14 @@ test('a pending product names the expiration prompt that was waiting for it', as
       firstSeenAt: '2026-01-02T00:00:00.000Z', lastSeenAt: '2026-01-02T00:00:00.000Z',
       productDetails: { name: 'Oat milk', brand: 'Oatly', category: 'Dairy', code: barcode },
     },
-    [`EXPIRATION#${barcode}`]: { pk, sk: `EXPIRATION#${barcode}`, id: 'req-1', barcode },
+    'EXPIRATION#req-1': { pk, sk: 'EXPIRATION#req-1', id: 'req-1', barcode },
   });
   db.install(t);
 
   const response = await post('/api/scans', { action: 'add', barcode, location: 'Fridge' });
   assert.equal(response.statusCode, 200);
   assert.equal(JSON.parse(response.body).status, 'recorded');
-  assert.equal(db.item(`EXPIRATION#${barcode}`).productName, 'Oat milk');
+  assert.equal(db.item('EXPIRATION#req-1').productName, 'Oat milk');
 });
 
 test('pending scans are cleared one by one and a changed one is skipped', async t => {
@@ -221,7 +221,7 @@ test('a move from a location written in another case keeps the stored stock', as
 test('a food added from an expiration prompt keeps the pending count', async t => {
   const barcode = '0012345678909';
   const db = fakeDb({
-    [`EXPIRATION#${barcode}`]: { pk, sk: `EXPIRATION#${barcode}`, id: 'req-9', barcode, afterAdd: true },
+    'EXPIRATION#req-9': { pk, sk: 'EXPIRATION#req-9', id: 'req-9', barcode, afterAdd: true },
     [`PENDING#${barcode}`]: {
       pk, sk: `PENDING#${barcode}`, kind: 'pending', id: 'pending-9', barcode,
       count: 1, delta: 1, stockByLocation: { Cabinets: 1 }, revision: 'rev-9',
