@@ -1,6 +1,6 @@
 # Build the Android app
 
-The Android app bundles the inventory interface locally and connects to the hosted API. Building it requires Node.js 24 or newer, Java 21 (JDK 21), and the Android SDK with platform 36 and build tools 36.0.0. Android Studio installs the SDK and a suitable Java version.
+The Android app bundles the inventory interface locally and connects to the hosted API. Building it requires Node.js 24 or newer, Java 21 (JDK 21), Android Studio 2026.1.4 or newer, and the Android SDK with platform 37 and build tools 37.0.0. Android Studio installs the SDK and a suitable Java version. The app supports Android 8.0 (API 26) or newer.
 
 Install dependencies once with `npm ci`. Then run these commands from the project root:
 
