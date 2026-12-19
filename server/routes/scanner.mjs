@@ -8,6 +8,7 @@ export const scannerModeLabels = new Map([
   ['PANTRY-MODE-ADD', { mode: 'add' }],
   ['PANTRY-MODE-REMOVE', { mode: 'remove' }],
   ['PANTRY-MODE-AUDIT', { mode: 'audit' }],
+  ['PANTRY-MODE-WASTE', { mode: 'waste' }],
   ...scanLocations.map(location => [`PANTRY-MODE-${location.toUpperCase()}`, { mode: 'add', location }]),
 ]);
 

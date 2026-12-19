@@ -43,13 +43,13 @@ async function loadApp() {
   await mkdir(dir, { recursive: true });
   await build({
     loader: { '.svg': 'dataurl' },
-    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';\nexport { ProfilePage } from './src/pages/ProfilePage.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';\nexport { ProfilePage } from './src/pages/ProfilePage.jsx';\nexport { WastePage } from './src/pages/WastePage.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
     plugins: [stubPlugin],
   });
   const loaded = await import(pathToFileURL(outfile).href);
-  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary, ScanPage: loaded.ScanPage, ItemListPage: loaded.ItemListPage, ProductDialog: loaded.ProductDialog, ProfilePage: loaded.ProfilePage };
+  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary, ScanPage: loaded.ScanPage, ItemListPage: loaded.ItemListPage, ProductDialog: loaded.ProductDialog, ProfilePage: loaded.ProfilePage, WastePage: loaded.WastePage };
   return appModule;
 }
 
@@ -78,7 +78,7 @@ test('the dashboard shows the frame, the pages, and the loading cards', async ()
   const { html } = await render('/', { signedInEmail: 'amy@example.com', onSignOut() {} });
   assert.match(html, /<h1>Dashboard<\/h1>/);
   assert.match(html, /aria-label="Main navigation"/);
-  for (const label of ['Dashboard', 'Scan', 'Item list', 'Profile']) assert.match(html, new RegExp(`>${label}<`));
+  for (const label of ['Dashboard', 'Scan', 'Item list', 'Waste', 'Profile']) assert.match(html, new RegExp(`>${label}<`));
   assert.match(html, /Loading your inventory…/);
   assert.match(html, /INVENTORY saved|Inventory saved/);
   assert.match(html, />A</);
@@ -90,6 +90,9 @@ test('the path picks the page and the wrong path is fixed in place', async () =>
   const items = await render('/items');
   assert.match(items.html, /<h1>Item list<\/h1>/);
 
+  const waste = await render('/waste');
+  assert.match(waste.html, /<h1>Waste<\/h1>/);
+
   const wrong = await render('/not-a-page');
   assert.match(wrong.html, /<h1>Dashboard<\/h1>/);
 });
@@ -99,6 +102,7 @@ test('each page shows its own kitchen art beside the heading', async () => {
     '/': ['🥬', '🥫', '🍋'],
     '/scan': ['🏷️', '📷', '🛒'],
     '/items': ['🥕', '🧺', '🥛'],
+    '/waste': ['🗑️', '♻️', '📉'],
     '/profile': ['🎨', '👤', '🔒'],
   };
   for (const [path, icons] of Object.entries(expected)) {
@@ -220,7 +224,7 @@ test('the scanner mode dialog offers every mode and marks the current destinatio
     busy: false, onChoose() {}, onClose() {},
   }));
   assert.match(html, /<h2 id="scanner-mode-title">Scanner mode<\/h2>/);
-  for (const label of ['Fridge', 'Freezer', 'Cabinets', '− Remove', 'Audit']) {
+  for (const label of ['Fridge', 'Freezer', 'Cabinets', '− Remove', 'Audit', 'Waste']) {
     assert.match(html, new RegExp(`>${label}<`));
   }
   assert.doesNotMatch(html, /Expiration/);
@@ -361,6 +365,39 @@ test('an existing food lists each expiration date with a remove button', async (
   assert.match(html, /value="04\/01\/27"/);
   assert.match(html, /Remove<\/button>/);
   assert.match(html, />Save changes</);
+});
+
+test('the Waste page shows totals, reasons, foods, and recent records', async () => {
+  stubBrowser('/waste');
+  const { WastePage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const summary = {
+    total: 3, last30: 2, productCount: 2,
+    topReason: { name: 'Expired', count: 2, percent: 67 },
+    topCategory: { name: 'Dairy', count: 2, percent: 67 },
+    reasons: [{ name: 'Expired', count: 2, percent: 67 }, { name: 'Other', count: 1, percent: 33 }],
+    categories: [{ name: 'Dairy', count: 2, percent: 67 }, { name: 'Produce', count: 1, percent: 33 }],
+    locations: [{ name: 'Fridge', count: 3, percent: 100 }],
+    products: [{ id: 'milk', name: 'Milk', category: 'Dairy', unit: 'carton', count: 2 }],
+    recent: [{ id: 'w1', productName: 'Milk', quantity: 1, unit: 'carton', reasonLabel: 'Expired', location: 'Fridge', note: 'old', at: '2026-12-18T10:00:00.000Z' }],
+  };
+  const render = props => renderToStaticMarkup(createElement(WastePage, props));
+  const html = render({ summary, loading: false, error: '', onRetry() {} });
+  assert.match(html, /WASTED ITEMS/);
+  assert.match(html, /3<\/strong><small>2 in the last 30 days/);
+  assert.match(html, /By reason/);
+  assert.match(html, /By category/);
+  assert.match(html, /By location/);
+  assert.match(html, /Milk/);
+  assert.match(html, /2 cartons/);
+  assert.match(html, /old/);
+  assert.match(html, /Expired/);
+
+  assert.match(render({ summary: null, loading: true, error: '', onRetry() {} }), /Loading waste history/);
+  assert.match(render({ summary: null, loading: false, error: 'Offline', onRetry() {} }), /Offline/);
+  assert.match(render({ summary: { total: 0, last30: 0, productCount: 0, reasons: [], categories: [], locations: [], products: [], recent: [] }, loading: false, error: '', onRetry() {} }), /No wasted food yet/);
+  assert.match(render({ summary, loading: false, error: 'Could not refresh', onRetry() {} }), /Could not refresh/);
 });
 
 test('the app source still exports App', async () => {

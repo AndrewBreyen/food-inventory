@@ -1,4 +1,5 @@
 import { ExpirationSummary } from '../components/inventory/ExpirationSummary.jsx';
+import { wasteReasonLabel } from '../waste.js';
 
 // Drawn instead of text symbols, so each card shows the same picture on every device.
 const statIcons = {
@@ -61,7 +62,7 @@ export function DashboardPage({ data, stats, view }) {
         <section className="recent-section" id="recent"><div className="section-head compact-head"><div><div className="eyebrow">JUST HAPPENED</div><h2>Recent activity</h2></div><span className="muted">Latest 5 updates</span></div>{latest.length ? <div className="activity-list">{latest.map(event => <button type="button" className="activity-row" key={event.id} onClick={() => {
           const product = data.products.find(item => item.id === event.productId) || data.products.find(item => item.name === event.productName);
           if (product) onEditFood(product);
-        }}><span className={`activity-symbol ${event.delta >= 0 ? 'plus' : 'minus'}`}>{event.delta >= 0 ? '＋' : '−'}</span><div><strong>{event.productName}</strong><small>{event.source === 'scanner' ? 'Scanner' : event.source === 'setup' ? 'Initial stock' : 'Inventory update'}{event.location && ` · ${event.location}`} · {shortDate(event.at)}</small></div><b className={event.delta >= 0 ? 'delta-positive' : 'delta-negative'}>{event.delta > 0 ? '+' : ''}{event.delta}</b></button>)}</div> : <div className="activity-empty">Stock changes will show up here.</div>}</section>
+        }}><span className={`activity-symbol ${event.delta >= 0 ? 'plus' : 'minus'}`}>{event.delta >= 0 ? '＋' : '−'}</span><div><strong>{event.productName}</strong><small>{event.wasteReason ? `Wasted · ${wasteReasonLabel(event.wasteReason)}` : event.source === 'scanner' ? 'Scanner' : event.source === 'setup' ? 'Initial stock' : 'Inventory update'}{event.location && ` · ${event.location}`} · {shortDate(event.at)}</small></div><b className={event.delta >= 0 ? 'delta-positive' : 'delta-negative'}>{event.delta > 0 ? '+' : ''}{event.delta}</b></button>)}</div> : <div className="activity-empty">Stock changes will show up here.</div>}</section>
         
   </>;
 }

@@ -64,6 +64,12 @@ export function earliestExpiration(product) {
   return dates[0] || null;
 }
 
+export function earliestExpirationAt(product, location) {
+  const place = locationName(location);
+  const dates = productLots(product).filter(lot => lot.location === place).map(lot => lot.expirationDate).sort();
+  return dates[0] || null;
+}
+
 export function expirationDates(product) {
   return [...new Set(productLots(product).map(lot => lot.expirationDate))].sort();
 }

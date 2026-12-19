@@ -51,7 +51,7 @@ export async function applyPendingScan(write, productKey, barcode, amount, sourc
       if (isDuplicateScan(error, receipt)) return json(200, { status: 'duplicate' });
       if (!canRetryTransaction(error)) throw error;
       const product = await getItem(productKey);
-      if (product) return await applyStock(write, product, amount, source, now, receipt, location, expiration);
+      if (product) return await applyStock(write, product, amount, source, now, receipt, { location, expiration });
       continue;
     }
 

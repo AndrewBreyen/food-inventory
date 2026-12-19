@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { api, canRetryRequest, cloudAuth } from '../services/api.js';
 
 // Shows a small popup when the physical scanner changed stock elsewhere.
-export function useScannerEvents({ inventoryReady, refresh, setError, setScannerPopup }) {
+export function useScannerEvents({ inventoryReady, refresh, setError, setScannerPopup, onWasteChange }) {
   const scannerEventIds = useRef(new Set());
   const scannerEventsReady = useRef(false);
 
@@ -31,12 +31,14 @@ export function useScannerEvents({ inventoryReady, refresh, setError, setScanner
               const quantity = Math.abs(Number(latest.delta));
               setScannerPopup({
                 id: latest.id,
-                action: latest.delta > 0 ? 'Added' : 'Removed',
+                action: latest.delta > 0 ? 'Added' : latest.wasteReason ? 'Wasted' : 'Removed',
                 name: latest.productName,
                 quantity,
                 location: latest.location,
+                reason: latest.wasteReason || null,
               });
               refresh().catch(failure => setError(`Could not refresh inventory after scanner update. ${failure.message}`));
+              if (latest.wasteReason) onWasteChange?.();
             }
           }
         } catch (failure) {
@@ -48,5 +50,5 @@ export function useScannerEvents({ inventoryReady, refresh, setError, setScanner
     }
     pollScannerEvents();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [inventoryReady, refresh, setError, setScannerPopup]);
+  }, [inventoryReady, refresh, setError, setScannerPopup, onWasteChange]);
 }

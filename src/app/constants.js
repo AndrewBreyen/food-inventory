@@ -4,6 +4,7 @@ export const appPages = [
   { id: 'dashboard', label: 'Dashboard', icon: '▦' },
   { id: 'scan', label: 'Scan', icon: '⌕' },
   { id: 'items', label: 'Item list', icon: '☷' },
+  { id: 'waste', label: 'Waste', icon: '♻' },
   { id: 'profile', label: 'Profile', icon: '◉' },
 ];
 

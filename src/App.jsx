@@ -19,12 +19,15 @@ import { LoadingCards } from './components/LoadingCards.jsx';
 import { ScanPage } from './pages/ScanPage.jsx';
 import { DashboardPage } from './pages/DashboardPage.jsx';
 import { ItemListPage } from './pages/ItemListPage.jsx';
+import { WastePage } from './pages/WastePage.jsx';
 import { ProfilePage } from './pages/ProfilePage.jsx';
 import { ProductDialog } from './components/inventory/ProductDialog.jsx';
 import { ProductInfoDialog } from './components/inventory/ProductInfoDialog.jsx';
 import { DeleteInventoryDialog } from './components/inventory/DeleteInventoryDialog.jsx';
 import { CameraDialog } from './components/scanning/CameraDialog.jsx';
+import { WasteDialog } from './components/scanning/WasteDialog.jsx';
 import { ScannerModeDialog } from './components/ScannerModeDialog.jsx';
+import { wasteReasonLabel } from './waste.js';
 import { applyScannerModeCommand, scanModeCommand } from './scan-commands.js';
 import { applyTheme, readThemePreference, writeThemePreference } from './app/theme.js';
 
@@ -32,6 +35,7 @@ const pageHeadings = {
   dashboard: ['Dashboard', 'Inventory totals, recent activity, and what needs using soon.'],
   scan: ['Scan', 'Scan items, update quantities, and manage expiration dates.'],
   items: ['Item list', 'Search and update the foods in your inventory.'],
+  waste: ['Waste', 'Track discarded food, see why it left, and find what you waste most.'],
   profile: ['Profile', 'Manage your account, appearance, and sign-in settings.'],
 };
 
@@ -39,6 +43,7 @@ const pageArt = {
   dashboard: ['🥬', '🥫', '🍋'],
   scan: ['🏷️', '📷', '🛒'],
   items: ['🥕', '🧺', '🥛'],
+  waste: ['🗑️', '♻️', '📉'],
   profile: ['🎨', '👤', '🔒'],
 };
 
@@ -66,6 +71,10 @@ export function App({ signedInEmail, onSignOut }) {
   const [toastKey, setToastKey] = useState(0);
   const [undo, setUndo] = useState(null);
   const [scannerPopup, setScannerPopup] = useState(null);
+  const [wasteSummary, setWasteSummary] = useState(null);
+  const [wasteLoading, setWasteLoading] = useState(false);
+  const [wasteError, setWasteError] = useState('');
+  const [wasteVersion, setWasteVersion] = useState(0);
   const scanInput = useRef(null);
   const swipe = useRef(null);
 
@@ -74,11 +83,12 @@ export function App({ signedInEmail, onSignOut }) {
     setUndo(undoEntry(undoAction));
     setToastKey(current => current + 1);
   }, []);
+  const bumpWasteVersion = useCallback(() => setWasteVersion(current => current + 1), []);
 
   const audit = useAudit();
   const { auditIdRef, applyAudit } = audit;
   const inventory = useInventory({ applyAudit, auditIdRef });
-  const { data, refresh } = inventory;
+  const { data, refresh, inventoryReady } = inventory;
   const scanner = useScanner({
     inventoryReady: inventory.inventoryReady, applyAudit, auditIdRef,
     readAuditReport: audit.readAuditReport, manualBarcodeOpen, scanInput, setError, announce,
@@ -86,7 +96,7 @@ export function App({ signedInEmail, onSignOut }) {
   const action = scanner.action;
   const auditing = page === 'scan' && action === 'audit';
   const feed = useAuditFeed({ auditing, applyAudit, auditIdRef });
-  useScannerEvents({ inventoryReady: inventory.inventoryReady, refresh, setError, setScannerPopup });
+  useScannerEvents({ inventoryReady: inventory.inventoryReady, refresh, setError, setScannerPopup, onWasteChange: bumpWasteVersion });
 
   const openExpirationRequest = useCallback(request => {
     const product = data.products.find(item => item.barcode === request.barcode);
@@ -152,6 +162,22 @@ export function App({ signedInEmail, onSignOut }) {
     const timer = setTimeout(() => setScannerPopup(null), 5000);
     return () => clearTimeout(timer);
   }, [scannerPopup]);
+  useEffect(() => {
+    if (page !== 'waste' || !inventoryReady) return;
+    let active = true;
+    setWasteLoading(true);
+    setWasteError('');
+    api('/api/state?waste=1').then(answer => {
+      if (!active) return;
+      setWasteSummary(answer.waste || null);
+      setWasteLoading(false);
+    }).catch(failure => {
+      if (!active) return;
+      setWasteError(`Could not load waste history. ${failure.message}`);
+      setWasteLoading(false);
+    });
+    return () => { active = false; };
+  }, [page, inventoryReady, wasteVersion]);
   // A swipe from the left edge opens the menu. A swipe left on the open menu closes it.
   function beginSwipe(event) {
     const touch = event.touches[0];
@@ -316,6 +342,8 @@ export function App({ signedInEmail, onSignOut }) {
     setBarcode('');
     setError('');
     setScannerPopup(null);
+    setWasteSummary(null);
+    bumpWasteVersion();
     announce('Inventory cleared. Scanner is ready in Add mode.');
   }
 
@@ -337,6 +365,26 @@ export function App({ signedInEmail, onSignOut }) {
     } finally {
       setClearingPendingScans(false);
     }
+  }
+
+  async function confirmWaste({ reason, note, requestId }) {
+    const prompt = dialog?.type === 'waste' ? dialog.prompt : null;
+    if (!prompt) return;
+    const result = await api('/api/scans', {
+      method: 'POST',
+      body: JSON.stringify({
+        action: 'confirm_waste', barcode: prompt.barcode, productId: prompt.productId,
+        location: prompt.location, revision: prompt.revision, reason, note, requestId,
+      }),
+    });
+    setDialog(null);
+    bumpWasteVersion();
+    await refresh().catch(failure => setError(`Could not refresh inventory. ${failure.message}`));
+    const remaining = Number(result?.product?.quantity);
+    const stockText = result?.product && Number.isFinite(remaining) ? ` · ${remaining} in stock` : '';
+    announce(result?.status === 'duplicate'
+      ? `${prompt.productName} was already recorded as wasted`
+      : `Wasted ${prompt.productName} from ${prompt.location}${stockText}`);
   }
 
   async function saveProduct(form) {
@@ -439,6 +487,10 @@ export function App({ signedInEmail, onSignOut }) {
             actions={{ clearingPendingScans, clearPendingScans, openDialog: setDialog, changeStock, setStock, moveProduct }}
             format={{ stockSummary, foodEmoji, daysUntilExpiration, expirationDateFormat }}
           />}
+          {page === 'waste' && <WastePage
+            summary={wasteSummary} loading={wasteLoading} error={wasteError}
+            onRetry={bumpWasteVersion}
+          />}
         </InventoryGate>}
         <footer>Made for the everyday rhythm of a home kitchen <span>✳</span></footer>
       </div>
@@ -447,13 +499,14 @@ export function App({ signedInEmail, onSignOut }) {
     {dialog?.type === 'info' && <ProductInfoDialog product={dialog.product} onClose={() => setDialog(null)}/>}
     {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} error={error}/>}
     {dialog?.type === 'scanner-mode' && <ScannerModeDialog action={action} destination={activeDestination} locations={scanLocations} busy={scannerBusy} onChoose={(mode, location) => scanner.chooseScanMode(mode, location)} onClose={() => setDialog(null)} askExpiration={askExpiration} setAskExpiration={changeAskExpiration} askDetails={askDetails} setAskDetails={changeAskDetails}/>}
+    {dialog?.type === 'waste' && <WasteDialog prompt={dialog.prompt} onClose={() => setDialog(null)} onConfirm={confirmWaste}/>}
     {dialog?.type === 'delete-inventory' && <DeleteInventoryDialog reset={dialog.reset} onDelete={deleteInventory}
       onClose={() => { setDialog(null); refresh().catch(err => setError(err.message)); }}
       onComplete={() => { setDialog(null); requestAnimationFrame(() => window.scrollTo(0, 0)); }}
     />}
     {scannerPopup && <div className="scanner-popup" role="status" aria-live="polite">
       <span className={`scanner-popup-icon ${scannerPopup.action === 'Added' ? 'plus' : 'minus'}`} aria-hidden="true">{scannerPopup.action === 'Added' ? '＋' : '−'}</span>
-      <div><small>SCANNER · {scannerPopup.action.toUpperCase()}</small><strong>{scannerPopup.name}</strong><p>{scannerPopup.action} {scannerPopup.quantity > 1 ? `${scannerPopup.quantity} units` : '1 unit'} {scannerPopup.action === 'Added' ? 'to' : 'from'} {scannerPopup.location}</p></div>
+      <div><small>SCANNER · {scannerPopup.action.toUpperCase()}</small><strong>{scannerPopup.name}</strong><p>{scannerPopup.action} {scannerPopup.quantity > 1 ? `${scannerPopup.quantity} units` : '1 unit'} {scannerPopup.action === 'Added' ? 'to' : 'from'} {scannerPopup.location}{scannerPopup.reason ? ` · ${wasteReasonLabel(scannerPopup.reason)}` : ''}</p></div>
       <button type="button" onClick={() => setScannerPopup(null)} aria-label="Dismiss scanner notification">×</button>
     </div>}
     {toast && <div className="toast" role="status" key={toastKey}><span aria-hidden="true">✓</span><span className="toast-message">{toast}</span>{undo && <button type="button" className="toast-undo" onClick={runUndo}>Undo</button>}<button type="button" onClick={() => setToast('')} aria-label="Dismiss notification">×</button></div>}

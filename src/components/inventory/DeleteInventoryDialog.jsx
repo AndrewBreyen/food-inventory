@@ -34,7 +34,7 @@ export function DeleteInventoryDialog({ reset, onClose, onDelete, onComplete }) 
     if (!deleting) onClose();
   }}>
     <h2 id="delete-inventory-heading">Delete all inventory</h2>
-    <p>This permanently deletes every product, stock history, audit result, pending scan, expiration request, and scan replay receipt. Scanner settings are kept, and the scanner returns to Add mode.</p>
+    <p>This permanently deletes every product, stock history, waste history, audit result, pending scan, expiration request, and scan replay receipt. Scanner settings are kept, and the scanner returns to Add mode.</p>
     <form onSubmit={submit}>
       <label>Type <strong>{deleteAllConfirmation}</strong> to confirm
         <input value={confirmation} onChange={event => setConfirmation(event.target.value)} autoFocus autoComplete="off" disabled={deleting}/>

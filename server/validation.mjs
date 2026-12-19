@@ -1,4 +1,5 @@
 import { validExpirationDate } from '../src/expiration.js';
+import { isWasteReason } from '../src/waste.js';
 
 // Boundary checks for request bodies. Routes return the first error as a 400
 // before they read or write inventory records.
@@ -11,6 +12,10 @@ export const limits = {
   location: 80,
   productIdBytes: 1016,
   barcodeBytes: 1000,
+  wasteReason: 20,
+  wasteNote: 200,
+  wasteRequestId: 128,
+  revision: 200,
 };
 
 const failure = error => ({ ok: false, error });
@@ -115,6 +120,37 @@ export function parseProductInput(input) {
       quantity: quantity.value,
       ...(lots !== undefined && { lots }),
       pendingDelta,
+    },
+  };
+}
+
+export function parseWasteInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return failure('Request body must be a JSON object.');
+  const barcode = parseBarcode(input.barcode, { required: true });
+  if (!barcode.ok) return barcode;
+  const productId = text(input, 'productId', 'Product ID', limits.productIdBytes, { required: true });
+  if (!productId.ok) return productId;
+  const location = text(input, 'location', 'Location', limits.location, { required: true });
+  if (!location.ok) return location;
+  const revision = text(input, 'revision', 'Revision', limits.revision);
+  if (!revision.ok) return revision;
+  const requestId = text(input, 'requestId', 'Confirmation ID', limits.wasteRequestId, { required: true });
+  if (!requestId.ok) return requestId;
+  const reason = text(input, 'reason', 'Waste reason', limits.wasteReason, { required: true });
+  if (!reason.ok) return reason;
+  if (!isWasteReason(reason.value)) return failure('Choose a waste reason.');
+  const note = text(input, 'note', 'Note', limits.wasteNote);
+  if (!note.ok) return note;
+  return {
+    ok: true,
+    values: {
+      barcode: barcode.value,
+      productId: productId.value,
+      location: location.value,
+      revision: revision.value,
+      requestId: requestId.value,
+      reason: reason.value,
+      note: reason.value === 'other' ? note.value : undefined,
     },
   };
 }

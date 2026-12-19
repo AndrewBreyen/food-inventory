@@ -5,6 +5,8 @@ export function scanOutcome(result, { barcode, location, mode, askDetails = fals
   const outcome = { prompt, auditScan: result.auditScan || null, refresh: false, toast: null, dialog: null };
 
   if (result.status === 'expiration_requested') return outcome;
+  if (result.status === 'waste_prompt') return { ...outcome, dialog: { type: 'waste', prompt: result } };
+  if (result.status === 'not_in_inventory') return { ...outcome, toast: `Barcode ${barcode} is not in inventory` };
   if (result.status === 'test_scan') return { ...outcome, toast: result.message };
   if (result.status === 'audit_matched') return { ...outcome, toast: `${result.productName} found in inventory` };
 
@@ -32,8 +34,9 @@ export function scanOutcome(result, { barcode, location, mode, askDetails = fals
     const storedIn = result.event?.location || location;
     const remaining = Number(result.product?.quantity);
     const quantityText = Number.isFinite(remaining) ? ` · ${remaining} in stock` : '';
-    const verb = mode === 'remove' ? 'Removed' : 'Added';
-    const place = mode === 'remove' ? 'from' : 'to';
+    const wasted = Boolean(result.event?.wasteReason);
+    const verb = wasted ? 'Wasted' : mode === 'remove' ? 'Removed' : 'Added';
+    const place = wasted || mode === 'remove' ? 'from' : 'to';
     outcome.toast = storedIn
       ? `${verb} ${result.product.name} ${place} ${storedIn}${quantityText}`
       : `${verb} ${result.product.name}${quantityText}`;

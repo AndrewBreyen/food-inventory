@@ -59,8 +59,9 @@ export function ScanPage({ scanner, form, locations, audit }) {
               ? activeDestination
                 ? `Keep scanning to add items to ${activeDestination}.${askExpiration ? ' Each scan opens its expiration date form.' : ''}${askDetails ? '' : ' Unknown items go to the pending queue.'}`
                 : 'Choose Fridge, Freezer, or Cabinets before scanning.'
-              : auditing ? 'Each scan appears below with its inventory match.'
-                : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
+              : action === 'waste' ? 'Scan a barcode to record why a food was wasted.'
+                : auditing ? 'Each scan appears below with its inventory match.'
+                  : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
         </section>
         {auditing && <section className="audit-feed" aria-labelledby="audit-feed-heading">
           <div className="audit-feed-header">

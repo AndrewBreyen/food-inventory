@@ -54,10 +54,11 @@ export const store = {
 
 // The transaction executor the routes write with. When a reset exists, every
 // batch carries one check on the reset record, so a write that started before
-// the reset cannot land after it.
+// the reset cannot land after it. Put the check last so a scan receipt keeps
+// the first position for duplicate detection.
 export function storeWriter(resetState) {
   const fence = { type: 'check', sk: 'SETTINGS#RESET', if: resetState ? { id: resetState.id, active: false } : { exists: false } };
-  return operations => store.write([fence, ...operations]);
+  return operations => store.write([...operations, fence]);
 }
 
 export const json = (statusCode, value) => ({ statusCode, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify(value) });

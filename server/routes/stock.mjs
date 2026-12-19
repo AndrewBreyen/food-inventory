@@ -1,16 +1,21 @@
 import { randomUUID } from 'node:crypto';
-import { earliestExpiration, lotsAfterRemoval, productLots } from '../../src/expiration.js';
+import { earliestExpiration, earliestExpirationAt, lotsAfterRemoval, productLots } from '../../src/expiration.js';
 import { stockChange } from '../../src/locations.js';
 import { expirationPrompt, stockEvent, writeEvent } from './writes.mjs';
 import { expirationRows, getItem, home, json, productRow } from './shared.mjs';
 import { canRetryTransaction, commitScan } from './transactions.mjs';
 
+export const staleWasteMessage = 'This food changed. Scan it again.';
+
 // Adds or removes stock. It reads the product again when another device wins the race.
-export async function applyStock(write, item, requestedDelta, source, now, receipt, requestedLocation, expiration = false) {
+export async function applyStock(write, item, requestedDelta, source, now, receipt, { location: requestedLocation, expiration = false, waste = null } = {}) {
   const key = { pk: home, sk: item.sk };
+  const barcode = item.barcode || item.id;
   for (let attempt = 0; attempt < 5 && item; attempt++) {
     const { delta, location, quantity, stockByLocation } = stockChange(item, requestedDelta, requestedLocation);
-    if (receipt && delta === 0) return commitScan(write, receipt, { status: 'nothing_to_remove' });
+    if (receipt && delta === 0) {
+      return commitScan(write, receipt, waste ? { status: 'not_in_inventory', barcode } : { status: 'nothing_to_remove' });
+    }
     const lotsChanged = delta < 0 && productLots(item).length > 0;
     let crossedLocation = null;
     const lots = lotsChanged ? lotsAfterRemoval(item, {
@@ -27,7 +32,14 @@ export async function applyStock(write, item, requestedDelta, source, now, recei
       ...productRow(item), quantity, stockByLocation, updatedAt: now,
       ...(lotsChanged && { lots, expirationDate: earliestExpiration({ lots }) || null }),
     };
-    const event = stockEvent(product, location, delta, source, now);
+    const wasteFields = waste ? {
+      wasteReason: waste.wasteReason,
+      ...(waste.wasteNote && { wasteNote: waste.wasteNote }),
+      category: item.category || 'Other',
+      unit: item.unit || 'item',
+      expirationDate: earliestExpirationAt(item, location) || earliestExpiration(item) || null,
+    } : null;
+    const event = { ...stockEvent(product, location, delta, source, now), ...wasteFields };
     const prompt = expiration && delta > 0
       ? expirationPrompt(product, product.barcode || item.barcode, now, true, { quantity: delta, location })
       : null;
@@ -61,9 +73,14 @@ export async function applyStock(write, item, requestedDelta, source, now, recei
       }), ...operations);
     } catch (error) {
       if (!canRetryTransaction(error)) throw error;
+      if (waste?.strictConflict) return json(409, { error: staleWasteMessage });
       item = await getItem(key);
     }
   }
-  if (!item) return json(404, { error: 'Product not found.' });
+  if (!item) {
+    return waste && receipt
+      ? await commitScan(write, receipt, { status: 'not_in_inventory', barcode })
+      : json(404, { error: 'Product not found.' });
+  }
   return json(409, { error: 'Stock changed on another device. Refresh and try again.' });
 }
