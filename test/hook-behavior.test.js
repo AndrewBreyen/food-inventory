@@ -85,12 +85,14 @@ export function registerPlugin() {
 `;
 
 const apiStub = `
-export const cloudAuth = false;
+export let cloudAuth = false;
+export function __setCloudAuth(value) { cloudAuth = value; }
 export const __apiState = { calls: [], response: {} };
 export async function api(path, options) {
   __apiState.calls.push({ path, options });
   return __apiState.response;
 }
+export function canRetryRequest() { return false; }
 `;
 
 const feedbackStub = `
@@ -110,11 +112,13 @@ const entry = `
 export { useScanAction } from './src/hooks/useScanAction.js';
 export { useHardwareScanner } from './src/hooks/useHardwareScanner.js';
 export { useScanner } from './src/hooks/useScanner.js';
+export { useScannerEvents } from './src/hooks/useScannerEvents.js';
 export { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';
 export { ScanToggles } from './src/components/ScanToggles.jsx';
+export { WasteDialog } from './src/components/scanning/WasteDialog.jsx';
 export { __createRuntime } from 'react';
 export { __capacitorState } from '@capacitor/core';
-export { __apiState } from 'test:api';
+export { __apiState, __setCloudAuth } from 'test:api';
 export { __feedbackState } from 'test:feedback';
 `;
 
@@ -147,8 +151,8 @@ async function load() {
 }
 
 const {
-  useScanAction, useHardwareScanner, useScanner, ScannerModeDialog, ScanToggles,
-  __createRuntime: createRuntime, __apiState: apiState,
+  useScanAction, useHardwareScanner, useScanner, useScannerEvents, ScannerModeDialog, ScanToggles, WasteDialog,
+  __createRuntime: createRuntime, __apiState: apiState, __setCloudAuth: setCloudAuth,
   __feedbackState: feedbackState, __capacitorState: capacitorState,
 } = await load();
 
@@ -326,11 +330,12 @@ test('mode dialog clicks close the dialog and pass the chosen mode and location'
   click(result, 'Freezer');
   click(result, '− Remove');
   click(result, 'Audit');
+  click(result, 'Waste');
 
   assert.deepEqual(choices, [
-    ['add', 'Freezer'], ['remove', undefined], ['audit', undefined],
+    ['add', 'Freezer'], ['remove', undefined], ['audit', undefined], ['waste', undefined],
   ]);
-  assert.equal(closed, 3);
+  assert.equal(closed, 4);
 });
 
 test('mode dialog shows the Add switches and changes them without closing', () => {
@@ -398,6 +403,122 @@ test('mode dialog ignores clicks while a mode change is busy', () => {
     button.props.onClick();
   }
   assert.deepEqual(choices, []);
+});
+
+test('waste dialog asks for a reason, sends it once, and can include a note', async () => {
+  const confirmations = [];
+  let closed = 0;
+  const props = {
+    prompt: { productName: 'Milk', location: 'Fridge', quantity: 2 },
+    onClose: () => { closed += 1; },
+    onConfirm: async payload => { confirmations.push(payload); },
+  };
+  const { runtime, result: first } = renderHook(WasteDialog, props);
+  const dialog = findNode(first, node => node.type === 'dialog');
+  dialog.props.ref.current = { showModal() {}, close() {} };
+  runtime.flushEffects();
+
+  let tree = runtime.render(WasteDialog, props);
+  assert.equal(findNode(tree, node => node.type === 'button' && node.props.children === 'Waste item').props.disabled, true);
+  await findNode(tree, node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  assert.equal(confirmations.length, 0);
+
+  click(tree, 'Other');
+  tree = runtime.render(WasteDialog, props);
+  const note = findNode(tree, node => node.type === 'input');
+  assert.ok(note);
+  note.props.onChange({ target: { value: '  dropped it  ' } });
+  tree = runtime.render(WasteDialog, props);
+  await findNode(tree, node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  assert.equal(confirmations.length, 1);
+  assert.equal(confirmations[0].reason, 'other');
+  assert.equal(confirmations[0].note, 'dropped it');
+  assert.equal(typeof confirmations[0].requestId, 'string');
+  assert.equal(closed, 0);
+  runtime.unmount();
+});
+
+test('waste dialog leaves the item alone on cancel and shows a failed confirmation', async () => {
+  let closed = 0;
+  const props = {
+    prompt: { productName: 'Bread', location: 'Cabinets', quantity: 1 },
+    onClose: () => { closed += 1; },
+    onConfirm: async () => { throw new Error('This food changed. Scan it again.'); },
+  };
+  const { runtime, result: first } = renderHook(WasteDialog, props);
+  const dialog = findNode(first, node => node.type === 'dialog');
+  dialog.props.ref.current = { showModal() {}, close() {} };
+  runtime.flushEffects();
+
+  let tree = runtime.render(WasteDialog, props);
+  click(tree, 'Expired');
+  tree = runtime.render(WasteDialog, props);
+  await findNode(tree, node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  await settle();
+  tree = runtime.render(WasteDialog, props);
+  assert.ok(findNode(tree, node => node.props?.role === 'alert' && String(node.props.children).includes('This food changed')));
+  assert.doesNotMatch(JSON.stringify(tree), /undefined/);
+  click(tree, 'Cancel');
+  assert.equal(closed, 1);
+  runtime.unmount();
+});
+
+test('a waste scan opens the confirmation dialog instead of changing stock at once', async () => {
+  const dialogs = [];
+  const toasts = [];
+  apiState.calls = [];
+  apiState.response = { status: 'waste_prompt', barcode: '0001', productId: '0001', productName: 'Milk', location: 'Fridge', quantity: 2, revision: 'rev-1' };
+  const { result } = renderHook(useScanAction, scanActionProps({
+    setDialog: dialog => dialogs.push(dialog), announce: message => toasts.push(message),
+  }));
+  result.scan('0001', 'waste');
+  await result.scanQueue.current;
+  const body = JSON.parse(apiState.calls.find(call => call.path === '/api/scans').options.body);
+  assert.equal(body.action, 'waste');
+  assert.equal(dialogs[0].type, 'waste');
+  assert.equal(dialogs[0].prompt.productName, 'Milk');
+  assert.deepEqual(toasts, []);
+  apiState.response = {};
+});
+
+test('a scanner waste event shows Wasted and refreshes waste history', async () => {
+  let scheduled;
+  globalThis.document = { hidden: false };
+  globalThis.window = { setTimeout: callback => { scheduled = callback; return 1; }, clearTimeout() {} };
+  setCloudAuth(true);
+  apiState.calls = [];
+  apiState.response = { events: [], nextSince: '2026-12-19T00:00:00.000Z' };
+  const popups = [];
+  let refreshed = 0;
+  let wasteRefreshed = 0;
+  const { runtime } = renderHook(useScannerEvents, {
+    inventoryReady: true,
+    refresh: async () => { refreshed += 1; },
+    setError() {},
+    setScannerPopup: value => popups.push(value),
+    onWasteChange: () => { wasteRefreshed += 1; },
+  });
+  try {
+    runtime.flushEffects();
+    await settle();
+    apiState.response = {
+      events: [{ id: 'w1', delta: -1, wasteReason: 'unknown', productName: 'Milk', location: 'Fridge' }],
+      nextSince: '2026-12-19T00:00:05.000Z',
+    };
+    scheduled();
+    await settle();
+    assert.equal(refreshed, 1);
+    assert.equal(wasteRefreshed, 1);
+    assert.deepEqual(popups.at(-1), {
+      id: 'w1', action: 'Wasted', name: 'Milk', quantity: 1, location: 'Fridge', reason: 'unknown',
+    });
+  } finally {
+    runtime.unmount();
+    setCloudAuth(false);
+    apiState.response = {};
+    delete globalThis.document;
+    delete globalThis.window;
+  }
 });
 
 test('hardware scanner removes its listener on unmount and stops reporting scans', async () => {

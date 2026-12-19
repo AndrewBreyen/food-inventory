@@ -6,6 +6,8 @@ import { applyPendingScan } from './pending.mjs';
 import { applyStock } from './stock.mjs';
 import { scannerModeLabels, setScannerMode, stopAudit } from './scanner.mjs';
 import { queueExpirationRequest, resolveExpirationRequest } from './writes.mjs';
+import { confirmWaste, wastePrompt } from './waste.mjs';
+import { unknownWasteReason } from '../../src/waste.js';
 import { currentScannerMode, getItem, home, json, rows } from './shared.mjs';
 import { commitScan, scanReceipt } from './transactions.mjs';
 
@@ -31,10 +33,11 @@ export async function scansRoute({ input, scannerRequest, write }) {
     return await resolveExpirationRequest(write, input);
   }
   if (!scannerRequest && input.action === 'stop_audit') return await stopAudit(input.auditId);
+  if (!scannerRequest && input.action === 'confirm_waste') return await confirmWaste(input, write);
   if (!scannerRequest && input.action === 'set_scanner_mode') {
     const { mode } = input;
     const location = scanLocation(input.location);
-    if (!scanModes.includes(mode)) return json(400, { error: 'Choose Add, Remove, or Audit.' });
+    if (!scanModes.includes(mode)) return json(400, { error: 'Choose Add, Remove, Audit, or Waste.' });
     if (input.location != null && (!location || mode !== 'add')) {
       return json(400, { error: 'Choose Fridge, Freezer, or Cabinets for Add mode.' });
     }
@@ -65,6 +68,14 @@ export async function scansRoute({ input, scannerRequest, write }) {
     }
     return await auditScan(write, productKey, product, barcode, now, receipt, settings.auditId);
   }
+  if (scanner.mode === 'waste') {
+    if (!scannerRequest) {
+      const prompt = product ? wastePrompt(product) : null;
+      return json(200, prompt || { status: 'not_in_inventory', barcode });
+    }
+    if (!product || !wastePrompt(product)) return await commitScan(write, receipt, { status: 'not_in_inventory', barcode });
+    return await applyStock(write, product, -1, source, now, receipt, { waste: { wasteReason: unknownWasteReason } });
+  }
   const removing = scanner.mode === 'remove';
   const location = removing ? undefined : scanner.location;
   if (scannerRequest && !removing && !location) {
@@ -76,7 +87,7 @@ export async function scansRoute({ input, scannerRequest, write }) {
   const askDetails = input.askDetails !== false;
   const response = !product
     ? await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location, askExpiration)
-    : await applyStock(write, product, change, source, now, receipt, location, askExpiration);
+    : await applyStock(write, product, change, source, now, receipt, { location, expiration: askExpiration });
   if (!askExpiration) return response;
   const body = JSON.parse(response.body);
   if (response.statusCode !== 200 || body.status === 'duplicate' || body.expirationRequest) return response;
@@ -101,5 +112,5 @@ export async function stockRoute(input, write) {
   if (!delta.ok) return json(400, { error: delta.error });
   const item = await getItem({ pk: home, sk: `PRODUCT#${productId}` });
   if (!item || item.id !== productId) return json(404, { error: 'Product not found.' });
-  return await applyStock(write, item, delta.value, 'app', new Date().toISOString(), null, locationName(input.location));
+  return await applyStock(write, item, delta.value, 'app', new Date().toISOString(), null, { location: locationName(input.location) });
 }

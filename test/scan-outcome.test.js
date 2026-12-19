@@ -68,6 +68,27 @@ test('the remaining statuses map to their messages', () => {
   assert.equal(scanOutcome({ status: 'recorded', event: { delta: 0 } }, base).toast, 'Nothing to remove for barcode 0001');
 });
 
+test('a waste scan opens the reason popup without a refresh or stock toast', () => {
+  const prompt = {
+    status: 'waste_prompt', barcode: '0001', productId: '0001', productName: 'Milk',
+    category: 'Dairy', unit: 'item', location: 'Fridge', quantity: 2, revision: 'rev-1',
+  };
+  const outcome = scanOutcome(prompt, { ...base, mode: 'waste' });
+  assert.equal(outcome.refresh, false);
+  assert.equal(outcome.toast, null);
+  assert.deepEqual(outcome.dialog, { type: 'waste', prompt });
+  assert.equal(scanOutcome({ status: 'not_in_inventory', barcode: '0002' }, { ...base, barcode: '0002', mode: 'waste' }).toast, 'Barcode 0002 is not in inventory');
+});
+
+test('a recorded waste scan names the food and place as wasted', () => {
+  const outcome = scanOutcome({
+    status: 'recorded', product: { name: 'Milk', quantity: 1 },
+    event: { delta: -1, location: 'Fridge', wasteReason: 'expired' },
+  }, { ...base, mode: 'waste' });
+  assert.equal(outcome.refresh, true);
+  assert.equal(outcome.toast, 'Wasted Milk from Fridge · 1 in stock');
+});
+
 test('an add and a remove name the place and the stock left', () => {
   const added = scanOutcome({ status: 'recorded', product: { name: 'Milk', quantity: 3 }, event: { location: 'Freezer', delta: 1 } }, base);
   assert.equal(added.toast, 'Added Milk to Freezer · 3 in stock');

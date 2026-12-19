@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addProductLot, earliestExpiration, expirationDates, formatExpirationEntry, formatExpirationInput, lotsAfterRemoval, lotsWithDate, makeExpirationRequest, mergeLots, moveLotUnitsToDate, parseExpirationEntry, productLots, productsWithLots, validExpirationDate } from '../src/expiration.js';
+import { addProductLot, earliestExpiration, earliestExpirationAt, expirationDates, formatExpirationEntry, formatExpirationInput, lotsAfterRemoval, lotsWithDate, makeExpirationRequest, mergeLots, moveLotUnitsToDate, parseExpirationEntry, productLots, productsWithLots, validExpirationDate } from '../src/expiration.js';
 
 test('expiration date validation rejects malformed dates and years', () => {
   assert.equal(validExpirationDate('2028-02-29'), true);
@@ -60,6 +60,9 @@ test('an old single expiration date reads as one lot and the earliest date wins'
     { expirationDate: '2026-04-01', quantity: 1, location: 'Fridge' },
   ];
   assert.equal(earliestExpiration({ lots }), '2026-04-01');
+  assert.equal(earliestExpirationAt({ lots: [...lots, { expirationDate: '2026-03-01', quantity: 1, location: 'Cabinets' }] }, 'Fridge'), '2026-04-01');
+  assert.equal(earliestExpirationAt({ lots }, 'Cabinets'), null);
+  assert.equal(earliestExpirationAt({ expirationDate: '2026-05-01', quantity: 2, location: 'Fridge' }, 'Fridge'), '2026-05-01');
   assert.deepEqual(expirationDates({ lots: [...lots, { expirationDate: '2026-04-01', quantity: 2, location: 'Cabinets' }] }), ['2026-04-01', '2026-05-01']);
   assert.deepEqual(expirationDates({}), []);
 });

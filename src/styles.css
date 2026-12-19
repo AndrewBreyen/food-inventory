@@ -905,3 +905,55 @@ button.scan-pill:focus-visible { outline: 2px solid #9db59a; outline-offset: 1px
 :root[data-theme="dark"] .scan-toggle input:focus-visible + .scan-toggle-track,
 :root[data-theme="dark"] button.scan-pill:focus-visible,
 :root[data-theme="dark"] .password-toggle:focus-visible { outline-color: var(--dm-green); }
+
+/* Waste mode popup and the Waste page. */
+dialog.waste-dialog { width: min(100%, 460px); }
+.waste-product { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 4px; color: #58665c; font-size: 12px; }
+.waste-product strong { color: #303b32; font: 700 15px Manrope, sans-serif; }
+.waste-reasons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }
+.waste-reason { border: 1px solid #dce5da; border-radius: 9px; background: #fff; color: #536357; font-size: 11px; font-weight: 700; padding: 11px 12px; text-align: left; }
+.waste-reason:hover { border-color: #a9c3ac; background: #f1f6f0; }
+.waste-reason[aria-pressed="true"] { border-color: #79a085; background: #eaf3eb; color: #29573e; }
+.waste-reason:disabled { cursor: default; opacity: .55; }
+.waste-dialog .error-banner { margin: 0 0 12px; }
+.stat-card > strong.waste-stat-label { margin-top: 14px; font-size: 18px; line-height: 1.2; }
+.waste-breakdown-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 28px 0 34px; }
+.waste-breakdown-grid .waste-section { margin: 0; }
+.waste-breakdown { padding: 14px 16px; border: 1px solid #e8ebe5; border-radius: 12px; background: #fff; }
+.waste-breakdown-row { padding: 10px 0; border-top: 1px solid #f0f2ee; }
+.waste-breakdown-row:first-child { padding-top: 0; border-top: 0; }
+.waste-breakdown-row > div:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.waste-breakdown-row strong { font: 700 12px Manrope, sans-serif; }
+.waste-breakdown-row span { color: #8d988e; font-size: 10px; }
+.waste-bar { height: 7px; margin-top: 9px; overflow: hidden; border-radius: 20px; background: #eff2ed; }
+.waste-bar span { display: block; height: 100%; border-radius: inherit; background: #6d9b78; }
+.waste-section { margin: 28px 0 34px; }
+.waste-list { overflow: hidden; border: 1px solid #e8ebe5; border-radius: 12px; background: #fff; }
+.waste-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 16px; border-top: 1px solid #f0f2ee; }
+.waste-row:first-child { border-top: 0; }
+.waste-row > div { min-width: 0; }
+.waste-row strong, .waste-row small { display: block; }
+.waste-row strong { font-size: 12px; }
+.waste-row small { margin-top: 4px; color: #8d988e; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+.waste-row b, .waste-row time { flex: none; color: #397256; font-size: 11px; font-weight: 700; text-align: right; }
+.waste-row .waste-note { color: #8d988e; }
+.waste-empty { margin-top: 18px; }
+@media (max-width: 950px) { .waste-breakdown-grid { grid-template-columns: 1fr; } }
+@media (max-width: 680px) {
+  .waste-reasons { grid-template-columns: 1fr; }
+  .waste-row { align-items: flex-start; padding: 12px; }
+}
+:root[data-theme="dark"] .waste-product strong { color: var(--dm-text-strong); }
+:root[data-theme="dark"] .waste-product,
+:root[data-theme="dark"] .waste-breakdown-row span,
+:root[data-theme="dark"] .waste-row small { color: var(--dm-text-muted); }
+:root[data-theme="dark"] .waste-reason,
+:root[data-theme="dark"] .waste-breakdown,
+:root[data-theme="dark"] .waste-list { background: var(--dm-surface); border-color: var(--dm-border); color: var(--dm-text-2); }
+:root[data-theme="dark"] .waste-reason:hover { background: var(--dm-surface-2); border-color: var(--dm-border-strong); }
+:root[data-theme="dark"] .waste-reason[aria-pressed="true"] { background: var(--dm-green-bg-2); border-color: var(--dm-green-border); color: var(--dm-green-strong); }
+:root[data-theme="dark"] .waste-breakdown-row,
+:root[data-theme="dark"] .waste-row { border-top-color: var(--dm-border-soft); }
+:root[data-theme="dark"] .waste-bar { background: var(--dm-surface-3); }
+:root[data-theme="dark"] .waste-row b,
+:root[data-theme="dark"] .waste-row time { color: var(--dm-green); }

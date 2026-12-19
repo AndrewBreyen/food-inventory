@@ -66,6 +66,28 @@ test('the state load reads both settings first, then the inventory and audit rep
   assert.deepEqual(calls.slice(2).map(call => call.target).sort(), ['AUDITMISS#audit-1#', 'EVENT#', 'PENDING#', 'PRODUCT#']);
 });
 
+test('a running reset returns empty waste history without reading events', async t => {
+  const calls = [];
+  t.mock.method(DynamoDBDocumentClient.prototype, 'send', async command => {
+    calls.push(command.constructor.name);
+    if (command instanceof GetCommand && command.input.Key.sk === 'SETTINGS#RESET') {
+      return { Item: { id: 'reset-1', active: true, leaseUntil: Date.now() + 60_000 } };
+    }
+    assert.fail('a waste read during a reset should not query events');
+  });
+
+  const response = await handler({
+    rawPath: '/api/state', queryStringParameters: { waste: '1' },
+    requestContext: { http: { method: 'GET' } },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(JSON.parse(response.body).waste, {
+    total: 0, last30: 0, productCount: 0, topReason: null, topCategory: null,
+    reasons: [], categories: [], locations: [], products: [], recent: [],
+  });
+  assert.deepEqual(calls, ['GetCommand']);
+});
+
 test('a running reset returns an empty inventory without reading products', async t => {
   const calls = [];
   t.mock.method(DynamoDBDocumentClient.prototype, 'send', async command => {

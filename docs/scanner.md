@@ -1,10 +1,10 @@
 # Scanner path
 
-Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint accepts a barcode and an Add, Remove, or Audit action. Hosted requests require Cognito authorization.
+Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint accepts a barcode and an Add, Remove, Audit, or Waste action. Hosted requests require Cognito authorization.
 
 ## Modes
 
-For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets**. In the hosted app, this sets the same destination for the scanner, barcode field, and camera. Wait for the scanner status in **Quick scan** to show the new destination before scanning. **Remove** remembers the last destination, and **Add** resumes it. Choose a destination before your first add. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
+For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets**. In the hosted app, this sets the same destination for the scanner, barcode field, and camera. Wait for the scanner status in **Quick scan** to show the new destination before scanning. **Remove** and **Waste** remember the last destination, and **Add** resumes it. Choose a destination before your first add. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
 
 In **Audit** mode, a scan checks for a product record by barcode, even if its stock is zero. **Recent audit scans** updates automatically and shows the latest 20 results from the past day, including scans from your scanner. Missing barcodes also appear under **Missing from inventory**, with a scan count and the time of the last miss. **Stop audit** clears both lists and returns the scanner to Add at the last selected destination. Switching modes with the other controls keeps the current audit results. The scan API returns `audit_matched` or `audit_unmatched`.
 
@@ -78,9 +78,13 @@ Choose a destination from **Quick scan** or scan a destination code before your 
 | `PANTRY-MODE-ADD` | Resume adding to the last selected destination |
 | `PANTRY-MODE-REMOVE` | Remove one unit |
 | `PANTRY-MODE-AUDIT` | Check whether each barcode is in the inventory |
+| `PANTRY-MODE-WASTE` | Record wasted items with No reason given |
 
 Remove mode also cancels one unit from a matching pending barcode and clears the entry when the last unit is removed. To remove from a specific location, use the corresponding row in the inventory.
-When a scanner adds or removes a known product, the open app shows a popup with the product, quantity, and location. The popup dismisses automatically after five seconds.
+
+In **Waste** mode, an app scan opens a **Why are you wasting?** popup before stock changes. Choose a reason, then save to remove one unit, take the earliest expiration lots first, and record the reason with the stock event. Cancel leaves stock unchanged. Scanning an unknown barcode changes nothing and does not touch pending scans. Waste scans from Home Assistant have no screen for the popup, so they remove one unit at once and record **No reason given**. Because the mode is shared, choosing Waste in the app also puts Home Assistant in Waste mode. The **Waste** page in the sidebar shows waste totals, reasons, categories, locations, most wasted foods, and recent records. Waste history is stored in stock events with `wasteReason` and optional `wasteNote` fields. **Delete all inventory** clears waste history with the other stock history.
+
+When a scanner adds, removes, or wastes a known product, the open app shows a popup with the product, quantity, and location. The popup dismisses automatically after five seconds.
 
 ## Test scan announcement
 

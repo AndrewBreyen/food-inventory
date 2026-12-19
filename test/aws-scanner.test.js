@@ -102,7 +102,7 @@ test('the app can set the scanner mode, with validation', async t => {
 
   const unknownMode = await appScan({ action: 'set_scanner_mode', mode: 'sideways' });
   assert.equal(unknownMode.statusCode, 400);
-  assert.equal(JSON.parse(unknownMode.body).error, 'Choose Add, Remove, or Audit.');
+  assert.equal(JSON.parse(unknownMode.body).error, 'Choose Add, Remove, Audit, or Waste.');
 
   const locationOnRemove = await appScan({ action: 'set_scanner_mode', mode: 'remove', location: 'Fridge' });
   assert.equal(locationOnRemove.statusCode, 400);

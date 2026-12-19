@@ -24,6 +24,14 @@ test('an add scan needs a destination before it can send', () => {
   assert.equal(place.scannerLabel, 'Add to Fridge');
 });
 
+test('waste scans do not need a destination and show the waste label', () => {
+  const waste = scanControls({ action: 'waste', settings: { mode: 'waste' }, saving: false, resetInProgress: false, rememberedLocation: 'Fridge', barcode: '0001' });
+  assert.equal(waste.disabled, false);
+  assert.equal(waste.submitDisabled, false);
+  assert.equal(waste.scanLabel, 'Waste item');
+  assert.equal(waste.scannerLabel, 'Waste');
+});
+
 test('the test barcode works without a destination, and a reset makes every control busy', () => {
   const testCode = scanControls({ action: 'add', settings: { mode: 'add' }, saving: false, resetInProgress: false, rememberedLocation: undefined, barcode: testScanBarcode });
   assert.equal(testCode.submitDisabled, false);

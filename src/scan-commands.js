@@ -4,12 +4,14 @@ export const scannerModeOptions = [
   { id: 'add', label: 'Add', buttonLabel: '＋ Add', submitLabel: 'Add item' },
   { id: 'remove', label: 'Remove', buttonLabel: '− Remove', submitLabel: 'Remove item' },
   { id: 'audit', label: 'Audit', buttonLabel: 'Audit', submitLabel: 'Check barcode' },
+  { id: 'waste', label: 'Waste', buttonLabel: 'Waste', submitLabel: 'Waste item' },
 ];
 export const scanModes = scannerModeOptions.map(option => option.id);
 const modeCommands = {
   'PANTRY-MODE-ADD': { mode: 'add' },
   'PANTRY-MODE-REMOVE': { mode: 'remove' },
   'PANTRY-MODE-AUDIT': { mode: 'audit' },
+  'PANTRY-MODE-WASTE': { mode: 'waste' },
   'PANTRY-MODE-FRIDGE': { mode: 'add', location: 'Fridge' },
   'PANTRY-MODE-FREEZER': { mode: 'add', location: 'Freezer' },
   'PANTRY-MODE-CABINETS': { mode: 'add', location: 'Cabinets' },
