@@ -53,4 +53,4 @@ The stack uses only services that stay inside their always-free allowances for a
 
 ## Barcode scanning dependency
 
-The app uses the browser's `BarcodeDetector` when it exists and falls back to `@zxing/browser`. `@zxing/browser@^0.1.5` is unmaintained, so keep the fallback isolated and test the native path on supported browsers.
+The app uses the browser's `BarcodeDetector` when it exists and falls back to `@zxing/browser@^0.2.1`. Keep the fallback isolated and test the native path on supported browsers.
