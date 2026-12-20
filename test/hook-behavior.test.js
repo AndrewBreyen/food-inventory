@@ -438,6 +438,61 @@ test('waste dialog asks for a reason, sends it once, and can include a note', as
   runtime.unmount();
 });
 
+test('waste dialog shows the quantity picker only when more than one item is in stock and defaults to one', () => {
+  const single = {
+    prompt: { productName: 'Bread', location: 'Cabinets', quantity: 1 },
+    onClose() {}, onConfirm: async () => {},
+  };
+  const one = renderHook(WasteDialog, single);
+  findNode(one.result, node => node.type === 'dialog').props.ref.current = { showModal() {}, close() {} };
+  one.runtime.flushEffects();
+  let tree = one.runtime.render(WasteDialog, single);
+  assert.equal(findNode(tree, node => node.type === 'select'), undefined);
+  assert.equal(findNode(tree, node => node.type === 'button' && node.props.children === 'Waste all'), undefined);
+  assert.doesNotMatch(JSON.stringify(tree), /How many/);
+  one.runtime.unmount();
+
+  const many = {
+    prompt: { productName: 'Milk', location: 'Fridge', quantity: 3 },
+    onClose() {}, onConfirm: async () => {},
+  };
+  const three = renderHook(WasteDialog, many);
+  findNode(three.result, node => node.type === 'dialog').props.ref.current = { showModal() {}, close() {} };
+  three.runtime.flushEffects();
+  tree = three.runtime.render(WasteDialog, many);
+  const picker = findNode(tree, node => node.type === 'select');
+  assert.ok(picker);
+  assert.equal(picker.props.value, 1);
+  assert.deepEqual(nodes(picker).filter(node => node.type === 'option').map(node => node.props.value), [1, 2, 3]);
+  assert.ok(findNode(tree, node => node.type === 'button' && node.props.children === 'Waste all'));
+  assert.ok(findNode(tree, node => node.type === 'button' && node.props.children === 'Waste item'));
+  three.runtime.unmount();
+});
+
+test('Waste all sends the full quantity', async () => {
+  const confirmations = [];
+  const props = {
+    prompt: { productName: 'Milk', location: 'Fridge', quantity: 3 },
+    onClose() {}, onConfirm: async payload => { confirmations.push(payload); },
+  };
+  const { runtime, result } = renderHook(WasteDialog, props);
+  findNode(result, node => node.type === 'dialog').props.ref.current = { showModal() {}, close() {} };
+  runtime.flushEffects();
+
+  let tree = runtime.render(WasteDialog, props);
+  click(tree, 'Expired');
+  tree = runtime.render(WasteDialog, props);
+  click(tree, 'Waste all');
+  tree = runtime.render(WasteDialog, props);
+  assert.equal(findNode(tree, node => node.type === 'select').props.value, 3);
+  assert.ok(findNode(tree, node => node.type === 'button' && node.props.children === 'Waste 3 items'));
+  await findNode(tree, node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  assert.equal(confirmations.length, 1);
+  assert.equal(confirmations[0].quantity, 3);
+  assert.equal(confirmations[0].reason, 'expired');
+  runtime.unmount();
+});
+
 test('waste dialog leaves the item alone on cancel and shows a failed confirmation', async () => {
   let closed = 0;
   const props = {

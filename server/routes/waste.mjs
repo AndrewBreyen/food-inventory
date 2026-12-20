@@ -23,15 +23,15 @@ export function wastePrompt(product) {
 export async function confirmWaste(input, write) {
   const parsed = parseWasteInput(input);
   if (!parsed.ok) return json(400, { error: parsed.error });
-  const { barcode, productId, location, revision, reason, note, requestId } = parsed.values;
+  const { barcode, productId, location, revision, reason, note, requestId, quantity = 1 } = parsed.values;
   const receipt = scanReceipt(requestId);
   if (await getItem({ pk: home, sk: receipt.sk })) return json(200, { status: 'duplicate' });
   const product = await getItem({ pk: home, sk: `PRODUCT#${barcode}` });
   if (!product || product.id !== productId) return json(409, { error: staleWasteMessage });
-  const removal = stockChange(product, -1);
-  if (removal.delta === 0 || removal.location !== location) return json(409, { error: staleWasteMessage });
+  const removal = stockChange(product, -quantity, location);
+  if (removal.delta !== -quantity || removal.location !== location) return json(409, { error: staleWasteMessage });
   if ((revision ?? null) !== (product.revision ?? null)) return json(409, { error: staleWasteMessage });
-  return await applyStock(write, product, -1, 'app', new Date().toISOString(), receipt, {
+  return await applyStock(write, product, -quantity, 'app', new Date().toISOString(), receipt, {
     location,
     waste: {
       wasteReason: reason,

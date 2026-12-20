@@ -367,14 +367,14 @@ export function App({ signedInEmail, onSignOut }) {
     }
   }
 
-  async function confirmWaste({ reason, note, requestId }) {
+  async function confirmWaste({ reason, note, quantity = 1, requestId }) {
     const prompt = dialog?.type === 'waste' ? dialog.prompt : null;
     if (!prompt) return;
     const result = await api('/api/scans', {
       method: 'POST',
       body: JSON.stringify({
         action: 'confirm_waste', barcode: prompt.barcode, productId: prompt.productId,
-        location: prompt.location, revision: prompt.revision, reason, note, requestId,
+        location: prompt.location, revision: prompt.revision, reason, note, quantity, requestId,
       }),
     });
     setDialog(null);
@@ -384,7 +384,7 @@ export function App({ signedInEmail, onSignOut }) {
     const stockText = result?.product && Number.isFinite(remaining) ? ` · ${remaining} in stock` : '';
     announce(result?.status === 'duplicate'
       ? `${prompt.productName} was already recorded as wasted`
-      : `Wasted ${prompt.productName} from ${prompt.location}${stockText}`);
+      : `Wasted ${quantity > 1 ? `${quantity} × ` : ''}${prompt.productName} from ${prompt.location}${stockText}`);
   }
 
   async function saveProduct(form) {
