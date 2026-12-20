@@ -910,6 +910,13 @@ button.scan-pill:focus-visible { outline: 2px solid #9db59a; outline-offset: 1px
 dialog.waste-dialog { width: min(100%, 460px); }
 .waste-product { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 4px; color: #58665c; font-size: 12px; }
 .waste-product strong { color: #303b32; font: 700 15px Manrope, sans-serif; }
+.waste-quantity { display: flex; align-items: end; gap: 8px; margin-top: 12px; }
+.waste-quantity label { flex: 1; min-width: 0; margin: 0; }
+.waste-quantity select { width: 100%; margin-top: 4px; }
+.waste-all { border: 1px solid #dce5da; border-radius: 9px; background: #fff; color: #536357; font-size: 11px; font-weight: 700; min-height: 40px; padding: 0 12px; white-space: nowrap; }
+.waste-all:hover { border-color: #a9c3ac; background: #f1f6f0; }
+.waste-all[aria-pressed="true"] { border-color: #79a085; background: #eaf3eb; color: #29573e; }
+.waste-all:disabled { cursor: default; opacity: .55; }
 .waste-reasons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 14px 0; }
 .waste-reason { border: 1px solid #dce5da; border-radius: 9px; background: #fff; color: #536357; font-size: 11px; font-weight: 700; padding: 11px 12px; text-align: left; }
 .waste-reason:hover { border-color: #a9c3ac; background: #f1f6f0; }

@@ -141,6 +141,10 @@ export function parseWasteInput(input) {
   if (!isWasteReason(reason.value)) return failure('Choose a waste reason.');
   const note = text(input, 'note', 'Note', limits.wasteNote);
   if (!note.ok) return note;
+  const quantity = input.quantity === undefined || input.quantity === null || input.quantity === ''
+    ? success(undefined)
+    : parseQuantity(input.quantity, { min: 1, error: 'Enter a valid waste quantity.' });
+  if (!quantity.ok) return quantity;
   return {
     ok: true,
     values: {
@@ -151,6 +155,7 @@ export function parseWasteInput(input) {
       requestId: requestId.value,
       reason: reason.value,
       note: reason.value === 'other' ? note.value : undefined,
+      ...(quantity.value !== undefined && { quantity: quantity.value }),
     },
   };
 }

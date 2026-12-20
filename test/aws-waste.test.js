@@ -103,6 +103,35 @@ test('confirming waste removes one unit, takes the earliest date first, and reco
   assert.ok(db.item('SCAN#confirm-1').expiresAt > Date.now() / 1000);
 });
 
+test('confirming waste can remove every unit at the location and rejects more than its stock', async t => {
+  const db = fakeDb({
+    'PRODUCT#0001': product({
+      quantity: 3, stockByLocation: { Fridge: 2, Cabinets: 1 },
+      lots: [
+        { expirationDate: '2026-12-10', quantity: 1, location: 'Fridge' },
+        { expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' },
+      ],
+    }),
+  });
+  db.install(t);
+
+  const prompt = JSON.parse((await post({ action: 'waste', barcode: '0001' })).body);
+  assert.equal(prompt.quantity, 2);
+  const tooMany = await post(confirmation(prompt, { quantity: 3, requestId: 'confirm-many' }));
+  assert.equal(tooMany.statusCode, 409);
+  assert.equal(JSON.parse(tooMany.body).error, 'This food changed. Scan it again.');
+  assert.equal(db.item('PRODUCT#0001').quantity, 3);
+
+  const response = await post(confirmation(prompt, { quantity: 2, requestId: 'confirm-all' }));
+  assert.equal(response.statusCode, 200);
+  const body = JSON.parse(response.body);
+  assert.equal(body.status, 'recorded');
+  assert.equal(body.event.delta, -2);
+  assert.equal(body.product.quantity, 1);
+  assert.deepEqual(body.product.stockByLocation, { Fridge: 0, Cabinets: 1 });
+  assert.deepEqual(body.product.lots, []);
+});
+
 test('waste prompt counts the removal location and records that location date', async t => {
   const db = fakeDb({
     'PRODUCT#0001': product({
