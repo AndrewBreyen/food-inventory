@@ -92,6 +92,10 @@ test('waste confirmation checks its fields and keeps a note only for Other', () 
   assert.equal(parseWasteInput({ ...base, reason: 'sideways' }).error, 'Choose a waste reason.');
   assert.equal(parseWasteInput({ ...base, note: 5 }).error, 'Note must be text.');
   assert.equal(parseWasteInput({ ...base, note: 'x'.repeat(limits.wasteNote + 1) }).error, 'Note must be 200 characters or fewer.');
+  assert.equal(parseWasteInput({ ...base, quantity: 0 }).error, 'Enter a valid waste quantity.');
+  assert.equal(parseWasteInput({ ...base, quantity: 1.5 }).error, 'Enter a valid waste quantity.');
+  assert.equal(parseWasteInput({ ...base, quantity: limits.quantity + 1 }).error, 'Enter a valid waste quantity.');
+  assert.equal(parseWasteInput({ ...base, quantity: '3' }).values.quantity, 3);
   assert.deepEqual(parseWasteInput(base), {
     ok: true,
     values: { barcode: '0001', productId: '0001', location: 'Fridge', revision: 'rev-1', requestId: 'req-1', reason: 'other', note: 'spilled' },

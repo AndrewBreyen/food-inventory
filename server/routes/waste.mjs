@@ -29,7 +29,7 @@ export async function confirmWaste(input, write) {
   const product = await getItem({ pk: home, sk: `PRODUCT#${barcode}` });
   if (!product || product.id !== productId) return json(409, { error: staleWasteMessage });
   const removal = stockChange(product, -quantity, location);
-  if (removal.delta !== -quantity || removal.location !== location) return json(409, { error: staleWasteMessage });
+  if (removal.delta !== -quantity) return json(409, { error: staleWasteMessage });
   if ((revision ?? null) !== (product.revision ?? null)) return json(409, { error: staleWasteMessage });
   return await applyStock(write, product, -quantity, 'app', new Date().toISOString(), receipt, {
     location,
