@@ -7,6 +7,10 @@
 .pending-box-heading p{margin-bottom:0}
 .pending-box-heading .button{flex:none;padding:7px 10px;font-size:10px}
 @media(max-width:680px){.pending-box-heading{align-items:flex-start}.pending-box-heading .button{white-space:nowrap}}
+/* A long barcode wraps inside its pending scan button. The action text stays on one line. */
+.pending-list button{min-width:0;max-width:100%}
+.pending-list code{min-width:0;text-align:left;overflow-wrap:anywhere}
+.pending-list span{flex:none}
 .food-edit-button{display:flex;align-items:center;gap:6px;border:0;background:transparent;color:inherit;text-align:left;padding:0}
 .food-edit-button>span{color:#9ba49b;font-size:12px}
 .food-edit-button:hover>span{color:#3d7654}
@@ -234,8 +238,8 @@
 .scanner-popup > div { min-width: 0; flex: 1; }
 .scanner-popup small, .scanner-popup strong { display: block; }
 .scanner-popup small { color: #89968b; font-size: 9px; font-weight: 700; letter-spacing: 1px; }
-.scanner-popup strong { margin-top: 4px; overflow: hidden; color: #303b32; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.scanner-popup p { margin: 4px 0 0; color: #778279; font-size: 11px; }
+.scanner-popup strong { margin-top: 4px; color: #303b32; font-size: 13px; overflow-wrap: anywhere; }
+.scanner-popup p { margin: 4px 0 0; color: #778279; font-size: 11px; overflow-wrap: anywhere; }
 .scanner-popup button { align-self: flex-start; border: 0; background: transparent; color: #778279; font-size: 19px; line-height: 1; padding: 0 2px; }
 
 @keyframes scanner-popup-in {
@@ -254,7 +258,7 @@
   .location-cell { display: block; grid-column: 1; grid-row: 2; margin-left: 49px; }
   .quantity-cell { grid-row: 3; }
   .row-actions { grid-row: 1 / 4; }
-  .scanner-popup { top: 68px; right: 16px; }
+  .scanner-popup { top: calc(68px + env(safe-area-inset-top, 0px)); right: 16px; }
 }
 
 .topbar { position: sticky; top: 0; z-index: 4; }
@@ -389,7 +393,7 @@
 .expiration-item { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border: 0; border-top: 1px solid #f0f2ee; background: transparent; color: inherit; text-align: left; }
 .expiration-item > span { min-width: 0; }
 .expiration-item strong, .expiration-item small { display: block; }
-.expiration-item strong { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.expiration-item strong { font-size: 11px; line-height: 1.35; overflow-wrap: anywhere; }
 .expiration-item small { margin-top: 4px; color: #99a198; font-size: 9px; }
 .expiration-label { flex: none; color: #9b7736; font-size: 10px; font-weight: 700; text-align: right; }
 .expiration-label.expired { color: #a85b4d; }
@@ -412,11 +416,11 @@
 .food-heading { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .food-heading .food-edit-button { flex: 1; min-width: 0; }
 .food-heading .food-edit-button { align-items: flex-start; }
-.food-heading .food-edit-button strong { min-width: 0; overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.3; }
+.food-heading .food-edit-button strong { min-width: 0; overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.3; overflow-wrap: anywhere; }
 .food-heading .food-edit-button > span { flex: none; padding-top: 1px; }
 .food-meta { margin-top: 2px; }
-.food-meta > small { margin-top: 0; overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.35; }
-.food-content > .expiration-date { max-width: none; overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.35; }
+.food-meta > small { margin-top: 0; overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.35; overflow-wrap: anywhere; }
+.food-content > .expiration-date { max-width: none; overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.35; overflow-wrap: anywhere; }
 .product-row-details { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-left: 49px; }
 .quantity-cell { display: flex; align-items: center; justify-content: flex-end; }
 .stock-controls { display: flex; align-items: center; gap: 5px; }
@@ -527,7 +531,6 @@
     transition: opacity .22s ease;
   }
   .content { padding-bottom: 25px; }
-  .toast { bottom: 25px; }
 }
 .menu-toggle span { transition: transform .18s ease, opacity .18s ease; }
 .menu-toggle.is-open span:nth-child(1) { transform: translateY(7px) rotate(45deg); }
@@ -559,6 +562,10 @@ dialog.camera-dialog { width: min(100%, 460px); }
 /* A tappable activity row, a scan mode pill, and a saved-data note. */
 .activity-row { width: 100%; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; }
 .activity-row:hover { background: #f7f9f5; }
+/* A long food name wraps in the activity row. The quantity change keeps its space. */
+.activity-row > div { min-width: 0; }
+.activity-row strong, .activity-row small { overflow-wrap: anywhere; }
+.activity-row > b { flex: none; }
 .scan-pill { display: inline-flex; align-items: center; border-radius: 20px; background: #eef4ef; color: #3f7657; padding: 5px 10px; font-size: 10px; font-weight: 700; white-space: nowrap; }
 .data-note { margin: 12px 0 0; padding: 9px 12px; border: 1px solid #f0e3c8; border-radius: 9px; background: #fdf8ec; color: #8b6b3f; font-size: 11px; }
 @media (min-width: 900px) {
@@ -577,9 +584,23 @@ dialog.camera-dialog { width: min(100%, 460px); }
   .quantity-value > small { display: none; }
 }
 
+/* A toast stays on screen and wraps long text. The icon and buttons keep their size. */
+.toast { max-width: min(420px, calc(100vw - 32px)); }
+.toast > span:first-child,
+.toast button { flex: none; }
+.toast-message { min-width: 0; overflow-wrap: anywhere; }
 /* The toast Undo uses the same light button as the rest of the app. */
-.toast button.toast-undo { margin-left: 4px; padding: 6px 11px; border: 0; border-radius: 8px; background: #f1f4ef; color: #3f7657; font-size: 11px; font-weight: 700; line-height: 1.2; }
+.toast button.toast-undo { margin-left: 4px; padding: 6px 11px; border: 0; border-radius: 8px; background: #f1f4ef; color: #3f7657; font-size: 11px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
 .toast button.toast-undo:hover { background: #e6ece3; }
+@media (max-width: 680px) {
+  /* On a small screen the toast spans the bottom and stays clear of the gesture bar. */
+  .toast {
+    left: calc(12px + env(safe-area-inset-left, 0px));
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    max-width: none;
+  }
+}
 
 /* LOW sits beside the product name, next to the info button. */
 .food-heading .low-badge { flex: none; align-self: center; margin-left: 2px; }
@@ -940,7 +961,7 @@ dialog.waste-dialog { width: min(100%, 460px); }
 .waste-row:first-child { border-top: 0; }
 .waste-row > div { min-width: 0; }
 .waste-row strong, .waste-row small { display: block; }
-.waste-row strong { font-size: 12px; }
+.waste-row strong { font-size: 12px; overflow-wrap: anywhere; }
 .waste-row small { margin-top: 4px; color: #8d988e; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
 .waste-row b, .waste-row time { flex: none; color: #397256; font-size: 11px; font-weight: 700; text-align: right; }
 .waste-row .waste-note { color: #8d988e; }
