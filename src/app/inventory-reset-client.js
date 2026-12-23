@@ -1,4 +1,5 @@
 import { api, canRetryRequest, cloudAuth, wait } from '../services/api.js';
+import { apiPath, defaultSpaceId } from '../spaces.js';
 import { inventoryResetBatchSize } from '../scan-commands.js';
 
 // Deletes the inventory in batches until the server says it is done.
@@ -9,6 +10,7 @@ export async function clearInventory(request, showProgress, options = {}) {
   const retryable = options.canRetryRequest ?? canRetryRequest;
   const cloud = options.cloudAuth ?? cloudAuth;
   const pause = options.wait ?? wait;
+  const spaceId = options.spaceId ?? defaultSpaceId;
   let batchSize = inventoryResetBatchSize;
   let successfulBatches = 0;
   let removed = 0;
@@ -17,7 +19,7 @@ export async function clearInventory(request, showProgress, options = {}) {
   while (!cleared) {
     let result;
     try {
-      result = await send('/api/scans', {
+      result = await send(apiPath(spaceId, '/api/scans'), {
         method: 'POST', body: JSON.stringify({ ...request, action: 'delete_all_inventory', batchSize }),
       });
       retries = 0;

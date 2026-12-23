@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { api, canRetryRequest, cloudAuth } from '../services/api.js';
+import { apiPath, defaultSpaceId } from '../spaces.js';
 
 // Shows a small popup when the physical scanner changed stock elsewhere.
-export function useScannerEvents({ inventoryReady, refresh, setError, setScannerPopup, onWasteChange }) {
+export function useScannerEvents({ spaceId = defaultSpaceId, inventoryReady, refresh, setError, setScannerPopup, onWasteChange }) {
   const scannerEventIds = useRef(new Set());
   const scannerEventsReady = useRef(false);
 
@@ -17,7 +18,7 @@ export function useScannerEvents({ inventoryReady, refresh, setError, setScanner
       if (!document.hidden) {
         try {
           const path = since ? `/api/state?scannerEvents=1&since=${encodeURIComponent(since)}` : '/api/state?scannerEvents=1';
-          const { events, nextSince } = await api(path);
+          const { events, nextSince } = await api(apiPath(spaceId, path));
           if (active && Array.isArray(events)) {
             since = nextSince || since;
             nextPoll = pollInterval;
@@ -50,5 +51,5 @@ export function useScannerEvents({ inventoryReady, refresh, setError, setScanner
     }
     pollScannerEvents();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [inventoryReady, refresh, setError, setScannerPopup, onWasteChange]);
+  }, [spaceId, inventoryReady, refresh, setError, setScannerPopup, onWasteChange]);
 }

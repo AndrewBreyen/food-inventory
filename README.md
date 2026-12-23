@@ -1,6 +1,6 @@
 # food-inventory
 
-A household food inventory app with barcode scanning, expiration dates, and audit mode. It runs on a phone, a computer, or a Mac mini, and all household members share one live inventory.
+A household inventory app for food and home items, with barcode scanning and audit mode. Food tracks expiration dates and waste; Home tracks household, personal care, pet, tool, and battery items without expiration dates or waste. It runs on a phone, a computer, or a Mac mini, and all household members share one live inventory.
 
 ## Start
 
@@ -14,11 +14,15 @@ npm install
 
 Run `./launch.sh --help` for the options. See [docs/development.md](docs/development.md) for live AWS mode and the iPhone camera setup.
 
+## Spaces
+
+The sidebar switches between **Food** and **Home**. The spaces use separate records in the same `InventoryTable`, so the same barcode can exist in both. Food keeps the old URLs and `/api` paths. Home uses `/home` in the app and `/api/spaces/home/...` for the API. Home has its own categories and locations and does not use expiration dates or waste. Food scans look up products on Open Food Facts; Home scans look up products on Open Products Facts. No data migration is needed: Food keeps the `HOME#primary` partition key.
+
 ## How it fits together
 
 - `src/` is the React app. It calls one `/api` contract, so the same code runs on local data and on AWS.
 - `server/` holds the API routes. `server/index.mjs` serves them with a JSON file for local use. `server/lambda-entry.mjs` runs them in Lambda and checks the Cognito ID token.
-- `infra/food-inventory.yaml` is the AWS SAM stack: Lambda with a Function URL with restricted CORS, and one DynamoDB table, `InventoryTable`, for all inventory records. The table keeps point-in-time recovery off because it is not part of the AWS free tier. The stack reuses the household Cognito user pool and defines its web and GitHub Pages clients.
+- `infra/food-inventory.yaml` is the AWS SAM stack: Lambda with a Function URL with restricted CORS, and one DynamoDB table, `InventoryTable`, for all Food and Home inventory records. The table keeps point-in-time recovery off because it is not part of the AWS free tier. The stack reuses the household Cognito user pool and defines its web and GitHub Pages clients.
 - `public-pages/`, `public-aws/`, `public-ios/`, and `public-android/` hold the runtime config for each build. The `ApiUrl` stack output goes in all four as `apiBaseUrl`.
 - `data/` is local test data and is not in Git.
 - `test/` holds the tests. `./test.sh` enforces the coverage limits.
@@ -31,6 +35,8 @@ Run `./launch.sh --help` for the options. See [docs/development.md](docs/develop
 - Add or update a test in `test/` with every code change under `src/`, `server/`, or `scripts/`. Run `node scripts/check-code-has-tests.mjs` before you push. CI runs the same check against `origin/main` and fails a branch that changes code with no test change. `./test.sh` also holds `src/app`, `src/services`, `src/*.js` at 100% coverage and `server/` at 99%.
 - Run `npm run lint` and `./test.sh` before you commit.
 - Do not commit secrets, AWS credentials, or `data/`.
+
+- Keep Food and Home records in separate DynamoDB partition keys in the one table. Do not add another table for a space.
 
 ## More detail
 

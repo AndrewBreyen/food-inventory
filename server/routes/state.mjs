@@ -1,12 +1,14 @@
 import { summarizeWaste } from '../../src/app/waste.js';
 import { resetInProgress } from '../inventory-reset.mjs';
 import { auditMisses, recentAuditScans } from './audit.mjs';
-import { currentScannerMode, eventRow, isInventoryAdmin, json, pendingRow, productRow, recentEvents, reset, rows } from './shared.mjs';
+import { currentScannerMode, currentSpace, eventRow, isInventoryAdmin, json, pendingRow, productRow, recentEvents, reset, rows } from './shared.mjs';
 
 // GET /api/state: one route with a few read shapes, picked by query string.
 export async function stateRoute(event) {
   const query = event.queryStringParameters || {};
   if (query.waste === '1') {
+    const space = currentSpace();
+    if (!space.features.waste) return json(400, { error: `Waste is not available in ${space.name}.` });
     if (resetInProgress(await reset.read())) return json(200, { waste: summarizeWaste([]) });
     const events = (await rows('EVENT#')).map(eventRow);
     return json(200, { waste: summarizeWaste(events) });

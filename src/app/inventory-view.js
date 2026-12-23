@@ -1,13 +1,14 @@
-import { categories, daysUntilExpiration } from './constants.js';
+import { spaces } from '../spaces.js';
+import { daysUntilExpiration } from './constants.js';
 import { earliestExpiration } from '../expiration.js';
-import { stockLocations, scanLocations } from '../locations.js';
+import { stockLocations } from '../locations.js';
 import { scanModeCommand, scannerModeOptions, testScanBarcode } from '../scan-commands.js';
 
 const scanLabels = Object.fromEntries(scannerModeOptions.map(option => [option.id, option.submitLabel]));
 const scannerLabels = Object.fromEntries(scannerModeOptions.map(option => [option.id, option.label]));
 
 // The button states and the two labels that the scan page shows.
-export function scanControls({ action, settings, saving, resetInProgress, rememberedLocation, barcode }) {
+export function scanControls({ action, settings, saving, resetInProgress, rememberedLocation, barcode, space = spaces.food }) {
   const destination = action === 'add' ? rememberedLocation : undefined;
   const busy = !settings || saving || resetInProgress;
   const disabled = busy || (action === 'add' && !destination);
@@ -16,7 +17,7 @@ export function scanControls({ action, settings, saving, resetInProgress, rememb
     destination,
     busy,
     disabled,
-    submitDisabled: busy || (disabled && cleaned !== testScanBarcode && !scanModeCommand(cleaned)),
+    submitDisabled: busy || (disabled && cleaned !== testScanBarcode && !scanModeCommand(cleaned, space)),
     scanLabel: scanLabels[action],
     scannerLabel: action === 'add'
       ? destination ? `Add to ${destination}` : 'Choose a destination'
@@ -25,29 +26,35 @@ export function scanControls({ action, settings, saving, resetInProgress, rememb
 }
 
 // One row per product and location, which is what the item list shows.
-export function stockRows(products) {
-  return products.flatMap(product => Object.entries(stockLocations(product)).map(
-    ([location, quantity]) => ({ ...product, location, quantity, expirationDate: earliestExpiration(product) }),
-  ));
+export function stockRows(products, space = spaces.food) {
+  return products.flatMap(product => {
+    const base = { ...product };
+    if (!space.features.expiration) { delete base.expirationDate; delete base.lots; }
+    return Object.entries(stockLocations(base, space)).map(([location, quantity]) => ({
+      ...base, location, quantity,
+      ...(space.features.expiration && { expirationDate: earliestExpiration(product) }),
+    }));
+  });
 }
 
-export function locationBreakdown(products) {
-  return scanLocations.map(location => ({
+export function locationBreakdown(products, space = spaces.food) {
+  return space.locations.map(location => ({
     location,
-    quantity: products.reduce((sum, product) => sum + Number(stockLocations(product)[location] || 0), 0),
+    quantity: products.reduce((sum, product) => sum + Number(stockLocations(product, space)[location] || 0), 0),
   }));
 }
 
-export function categoryBreakdown(products) {
-  return categories.map(name => ({
+export function categoryBreakdown(products, space = spaces.food) {
+  return space.categories.map(name => ({
     name,
     count: products.filter(product => (product.category || 'Other') === name).length,
   }));
 }
 
-export function visibleRows(rows, { query, category, locationFilter, sortOrder }) {
+export function visibleRows(rows, { query, category, locationFilter, sortOrder, space = spaces.food }) {
+  const allCategory = `All ${space.items}`;
   return rows.filter(product =>
-    (category === 'All foods' || product.category === category) &&
+    (category === allCategory || product.category === category) &&
     (!locationFilter || product.location === locationFilter) &&
     `${product.name} ${product.brand} ${product.barcode} ${product.location}`.toLowerCase().includes(query.toLowerCase()),
   ).sort((a, b) => {

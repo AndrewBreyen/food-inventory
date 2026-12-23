@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { build } from 'esbuild';
+import { spaces } from '../src/spaces.js';
 
 // App.jsx imports browser-only packages. Esbuild swaps them for these stubs so
 // the file can run under plain Node.
@@ -43,13 +44,18 @@ async function loadApp() {
   await mkdir(dir, { recursive: true });
   await build({
     loader: { '.svg': 'dataurl' },
-    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';\nexport { ProfilePage } from './src/pages/ProfilePage.jsx';\nexport { WastePage } from './src/pages/WastePage.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { DashboardPage } from './src/pages/DashboardPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';\nexport { ProductInfoDialog } from './src/components/inventory/ProductInfoDialog.jsx';\nexport { DeleteInventoryDialog } from './src/components/inventory/DeleteInventoryDialog.jsx';\nexport { ProfilePage } from './src/pages/ProfilePage.jsx';\nexport { WastePage } from './src/pages/WastePage.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
     plugins: [stubPlugin],
   });
   const loaded = await import(pathToFileURL(outfile).href);
-  appModule = { App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary, ScanPage: loaded.ScanPage, ItemListPage: loaded.ItemListPage, ProductDialog: loaded.ProductDialog, ProfilePage: loaded.ProfilePage, WastePage: loaded.WastePage };
+  appModule = {
+    App: loaded.App, ScannerModeDialog: loaded.ScannerModeDialog, ExpirationSummary: loaded.ExpirationSummary,
+    ScanPage: loaded.ScanPage, ItemListPage: loaded.ItemListPage, DashboardPage: loaded.DashboardPage,
+    ProductDialog: loaded.ProductDialog, ProductInfoDialog: loaded.ProductInfoDialog,
+    DeleteInventoryDialog: loaded.DeleteInventoryDialog, ProfilePage: loaded.ProfilePage, WastePage: loaded.WastePage,
+  };
   return appModule;
 }
 
@@ -84,6 +90,9 @@ test('the dashboard shows the frame, the pages, and the loading cards', async ()
   assert.match(html, />A</);
   assert.match(html, /class="brand-mark"[^>]*><img src="data:image\/svg\+xml/);
   assert.equal((html.match(/class="brand-mark"/g) || []).length, 2);
+  assert.equal((html.match(/>Food Inventory</g) || []).length, 1);
+  assert.equal((html.match(/>Inventory</g) || []).length, 1);
+  assert.doesNotMatch(html, />food-inventory</);
 });
 
 test('the path picks the page and the wrong path is fixed in place', async () => {
@@ -419,4 +428,191 @@ test('the native apps keep sign-in tokens on the device; the website keeps them 
   assert.equal(usesNativeStorage('android'), true);
   assert.equal(usesNativeStorage('aws'), false);
   assert.equal(usesNativeStorage('github-pages'), false);
+});
+
+test('the Home route opens the Home space without Food-only pages', async () => {
+  const { html } = await render('/home', { signedInEmail: 'sam@example.com', onSignOut() {} });
+  assert.match(html, /<h1>Dashboard<\/h1>/);
+  assert.match(html, /aria-label="Inventory space"/);
+  assert.match(html, /aria-pressed="true"[^>]*>Home</);
+  assert.match(html, /aria-pressed="false">Food</);
+  assert.match(html, />HOME INVENTORY</);
+  assert.equal((html.match(/>Home Inventory</g) || []).length, 1);
+  assert.equal((html.match(/>Inventory</g) || []).length, 1);
+  assert.doesNotMatch(html, />Food Inventory</);
+  assert.match(html, /📦/);
+  const nav = html.match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
+  for (const label of ['Dashboard', 'Scan', 'Item list', 'Profile']) assert.match(nav, new RegExp(`>${label}<`));
+  assert.doesNotMatch(nav, />Waste</);
+  assert.match(html, /Everything in its place,/);
+
+  const items = await render('/home/items', { signedInEmail: 'sam@example.com', onSignOut() {} });
+  assert.match(items.html, /<h1>Item list<\/h1>/);
+});
+
+test('the Home dashboard shows Home wording and hides expiration', async () => {
+  stubBrowser('/home');
+  const { DashboardPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const home = spaces.home;
+  const html = renderToStaticMarkup(createElement(DashboardPage, {
+    space: home,
+    data: { products: [{ id: 'b1', name: 'AA Batteries', category: 'Batteries', location: 'Garage', quantity: 4, stockByLocation: { Garage: 4 } }], pendingScans: [] },
+    stats: {
+      total: 4, low: 0, pendingScanTotal: 0,
+      locationTotals: home.locations.map(location => ({ location, quantity: location === 'Garage' ? 4 : 0 })),
+      activeCategoryTotals: [{ name: 'Batteries', count: 1 }], activeLocationCount: 1,
+      datedFoods: 0, expirationStats: { expired: 0, expiring: 0 },
+    },
+    view: { scanLocations: home.locations, categories: home.categories, latest: [], shortDate: () => 'Jan 1', onEditFood() {} },
+  }));
+  assert.match(html, />ITEMS TRACKED</);
+  assert.match(html, />HOME MIX</);
+  assert.match(html, />Items by category</);
+  assert.match(html, /Batteries/);
+  assert.doesNotMatch(html, /EXPIRING SOON|Foods by category|Add foods/);
+});
+
+test('the Home item list uses Home categories, locations, and item wording', async () => {
+  stubBrowser('/home/items');
+  const { ItemListPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const product = {
+    id: 'b1', barcode: 'b1', name: 'AA Batteries', brand: 'Power', category: 'Batteries', unit: 'pack',
+    location: 'Garage', quantity: 4, stockByLocation: { Garage: 4 },
+  };
+  const props = {
+    space: spaces.home,
+    data: { products: [product], pendingScans: [], inventoryReset: null },
+    list: { rows: [product], hasFilters: false },
+    filters: {
+      query: '', setQuery() {}, category: 'All items', setCategory() {}, categories: spaces.home.categories,
+      locationFilter: '', setLocationFilter() {}, locationOptions: spaces.home.locations,
+      sortOrder: 'name', setSortOrder() {}, clear() {},
+    },
+    actions: { clearingPendingScans: false, clearPendingScans() {}, openDialog() {}, changeStock() {}, setStock() {}, moveProduct() {} },
+    format: { stockSummary: () => '', foodEmoji: () => '🥣', daysUntilExpiration: () => 1, expirationDateFormat: { format: date => date.toISOString().slice(0, 10) } },
+  };
+  const html = renderToStaticMarkup(createElement(ItemListPage, props));
+  assert.match(html, /Your items/);
+  assert.match(html, /Add item/);
+  assert.match(html, /All items/);
+  assert.match(html, /Sort items/);
+  assert.match(html, /Batteries/);
+  assert.match(html, /Garage/);
+  assert.doesNotMatch(html, /All foods|Add food|Add expiration date|Expiration date/);
+
+  const empty = renderToStaticMarkup(createElement(ItemListPage, {
+    ...props, data: { ...props.data, products: [] }, list: { rows: [], hasFilters: false },
+  }));
+  assert.match(empty, /Add your first item/);
+});
+
+test('the Home item dialog hides expiration and uses Open Products Facts lookup', async () => {
+  stubBrowser('/home/items');
+  const { ProductDialog } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const existing = {
+    id: 'b1', barcode: 'b1', name: 'AA Batteries', brand: 'Power', category: 'Batteries', unit: 'pack',
+    location: 'Garage', quantity: 2, stockByLocation: { Garage: 2 },
+  };
+  const edit = renderToStaticMarkup(createElement(ProductDialog, {
+    space: spaces.home, existingProduct: existing, onClose() {}, onSave() {},
+  }));
+  assert.match(edit, /<h2 id="product-heading">Edit item<\/h2>/);
+  assert.match(edit, /Item name/);
+  assert.match(edit, />Save changes</);
+  assert.match(edit, /<option[^>]*>Closet<\/option>/);
+  assert.match(edit, /<option[^>]*>Garage<\/option>/);
+  assert.doesNotMatch(edit, /Expiration|Open Food Facts|Look up|Food name/);
+
+  const add = renderToStaticMarkup(createElement(ProductDialog, {
+    space: spaces.home, initialBarcode: 'b2', lookUpOnOpen: true, onClose() {}, onSave() {},
+  }));
+  assert.match(add, /<h2 id="product-heading">Add an item<\/h2>/);
+  assert.match(add, />Save item</);
+  assert.match(add, /<option[^>]*>Household<\/option>/);
+  assert.match(add, />Look up</);
+  assert.doesNotMatch(add, /Expiration|Open Food Facts/);
+
+  const lookedUp = renderToStaticMarkup(createElement(ProductDialog, {
+    space: spaces.home, initialBarcode: '0030772177532',
+    initialDetails: { name: 'Dishwasher Detergent', brand: 'Cascade', category: 'Household', code: '0030772177532' },
+    onClose() {}, onSave() {},
+  }));
+  assert.match(lookedUp, /Details from <a href="https:\/\/world\.openproductsfacts\.org\/product\/0030772177532"[^>]*>Open Products Facts<\/a>/);
+  assert.doesNotMatch(lookedUp, /Open Food Facts/);
+});
+
+test('Food dialogs link to Open Food Facts', async () => {
+  stubBrowser('/');
+  const { ProductDialog, ProductInfoDialog } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const lookedUp = renderToStaticMarkup(createElement(ProductDialog, {
+    space: spaces.food, initialBarcode: '3017620422003',
+    initialDetails: { name: 'Nutella', brand: 'Ferrero', category: 'Snacks', code: '3017620422003' },
+    onClose() {}, onSave() {},
+  }));
+  assert.match(lookedUp, /Details from <a href="https:\/\/world\.openfoodfacts\.org\/product\/3017620422003"[^>]*>Open Food Facts<\/a>/);
+  assert.doesNotMatch(lookedUp, /Open Products Facts/);
+  const info = renderToStaticMarkup(createElement(ProductInfoDialog, {
+    space: spaces.food,
+    product: { id: '3017620422003', barcode: '3017620422003', catalogCode: '3017620422003', name: 'Nutella', brand: 'Ferrero', category: 'Snacks', location: 'Cabinets', quantity: 1, stockByLocation: { Cabinets: 1 } },
+    onClose() {},
+  }));
+  assert.match(info, /href="https:\/\/world\.openfoodfacts\.org\/product\/3017620422003"[^>]*>View on Open Food Facts/);
+  assert.doesNotMatch(info, /Open Products Facts/);
+});
+
+test('the Home scan controls hide Waste and expiration and use Home locations', async () => {
+  stubBrowser('/home/scan');
+  const { ScanPage, ScannerModeDialog } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const dialog = renderToStaticMarkup(createElement(ScannerModeDialog, {
+    space: spaces.home, action: 'add', destination: 'Garage', locations: spaces.home.locations,
+    busy: false, onChoose() {}, onClose() {},
+  }));
+  for (const location of spaces.home.locations) assert.match(dialog, new RegExp(`>${location}<`));
+  assert.doesNotMatch(dialog, />Waste<|Ask for expiration date|Expiration/);
+  assert.match(dialog, /Ask for details for unknown items/);
+
+  const page = renderToStaticMarkup(createElement(ScanPage, {
+    space: spaces.home,
+    scanner: {
+      cloudAuth: true, saving: false, settings: { mode: 'add' }, label: 'Choose a destination', action: 'add',
+      busy: false, chooseMode() {}, auditing: false, disabled: true, scanLabel: 'Add item',
+      rememberedLocation: '', askExpiration: false, setAskExpiration() {}, askDetails: true, setAskDetails() {},
+    },
+    form: { open: false, setOpen() {}, inputRef: { current: null }, barcode: '', setBarcode() {}, submit() {}, submitDisabled: false },
+    locations: { list: spaces.home.locations, destination: undefined, openDialog() {} },
+    audit: { feedError: '', scans: [], misses: [], dateFormat: { format: () => '' }, shortDate: () => '' },
+  }));
+  assert.doesNotMatch(page, />Waste<|Ask for expiration date/);
+  assert.match(page, />Audit</);
+  assert.match(page, /Choose Closet, Bathroom, Garage, Laundry, or Office before scanning\./);
+});
+
+test('Home details and the reset dialog hide Food-only fields and wording', async () => {
+  stubBrowser('/home/items');
+  const { ProductInfoDialog, DeleteInventoryDialog } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const info = renderToStaticMarkup(createElement(ProductInfoDialog, {
+    space: spaces.home,
+    product: { id: 'b1', barcode: 'b1', catalogCode: '0030772177532', name: 'AA Batteries', brand: 'Power', category: 'Batteries', location: 'Garage', quantity: 4, stockByLocation: { Garage: 4 } },
+    onClose() {},
+  }));
+  assert.match(info, /Garage: 4/);
+  assert.match(info, /href="https:\/\/world\.openproductsfacts\.org\/product\/0030772177532"[^>]*>View on Open Products Facts/);
+  assert.doesNotMatch(info, /Expiration|Open Food Facts/);
+  const reset = renderToStaticMarkup(createElement(DeleteInventoryDialog, {
+    space: spaces.home, reset: { id: 'r1', active: false }, onClose() {}, onDelete() {}, onComplete() {},
+  }));
+  assert.match(reset, /every item, stock history, audit result, pending scan, and scan replay receipt/);
+  assert.doesNotMatch(reset, /waste history|expiration request|product/);
 });

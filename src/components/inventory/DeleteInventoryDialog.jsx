@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { deleteAllConfirmation } from '../../scan-commands.js';
+import { spaces } from '../../spaces.js';
 
-export function DeleteInventoryDialog({ reset, onClose, onDelete, onComplete }) {
+export function DeleteInventoryDialog({ reset, space = spaces.food, onClose, onDelete, onComplete }) {
   const dialog = useRef(null);
   const [id] = useState(() => reset.active ? reset.id : crypto.randomUUID());
   const [confirmation, setConfirmation] = useState('');
@@ -34,7 +35,9 @@ export function DeleteInventoryDialog({ reset, onClose, onDelete, onComplete }) 
     if (!deleting) onClose();
   }}>
     <h2 id="delete-inventory-heading">Delete all inventory</h2>
-    <p>This permanently deletes every product, stock history, waste history, audit result, pending scan, expiration request, and scan replay receipt. Scanner settings are kept, and the scanner returns to Add mode.</p>
+    <p>This permanently deletes {space.features.waste
+      ? 'every product, stock history, waste history, audit result, pending scan, expiration request, and scan replay receipt'
+      : `every ${space.item}, stock history, audit result, pending scan, and scan replay receipt`}. Scanner settings are kept, and the scanner returns to Add mode.</p>
     <form onSubmit={submit}>
       <label>Type <strong>{deleteAllConfirmation}</strong> to confirm
         <input value={confirmation} onChange={event => setConfirmation(event.target.value)} autoFocus autoComplete="off" disabled={deleting}/>

@@ -1,18 +1,23 @@
 import { locationName, scanLocation } from '../../src/locations.js';
 import { scanModes, testScanBarcode, testScanResult } from '../../src/scan-commands.js';
+import { formatList } from '../../src/spaces.js';
 import { limits, parseQuantity, parseScanInput } from '../validation.mjs';
 import { auditScan } from './audit.mjs';
 import { applyPendingScan } from './pending.mjs';
 import { applyStock } from './stock.mjs';
-import { scannerModeLabels, setScannerMode, stopAudit } from './scanner.mjs';
+import { scannerModeLabel, setScannerMode, stopAudit } from './scanner.mjs';
 import { queueExpirationRequest, resolveExpirationRequest } from './writes.mjs';
 import { confirmWaste, wastePrompt } from './waste.mjs';
 import { unknownWasteReason } from '../../src/waste.js';
-import { currentScannerMode, getItem, home, json, rows } from './shared.mjs';
+import { currentScannerMode, currentSpace, getItem, home, json, rows } from './shared.mjs';
 import { commitScan, scanReceipt } from './transactions.mjs';
 
 // POST /api/scans and the Home Assistant scanner route.
 export async function scansRoute({ input, scannerRequest, write }) {
+  const space = currentSpace();
+  const allowedModes = space.features.waste ? scanModes : scanModes.filter(mode => mode !== 'waste');
+  const modeNames = space.features.waste ? 'Add, Remove, Audit, or Waste' : 'Add, Remove, or Audit';
+  const locationsText = formatList(space.locations);
   if (!scannerRequest && input.action === 'clear_pending_scans') {
     const pending = await rows('PENDING#');
     let deleted = 0;
@@ -30,28 +35,36 @@ export async function scansRoute({ input, scannerRequest, write }) {
     return json(200, { status: 'pending_scans_cleared', deleted });
   }
   if (!scannerRequest && (input.action === 'save_expiration' || input.action === 'skip_expiration')) {
+    if (!space.features.expiration) return json(400, { error: `Expiration dates are not available in ${space.name}.` });
     return await resolveExpirationRequest(write, input);
   }
   if (!scannerRequest && input.action === 'stop_audit') return await stopAudit(input.auditId);
-  if (!scannerRequest && input.action === 'confirm_waste') return await confirmWaste(input, write);
+  if (!scannerRequest && input.action === 'confirm_waste') {
+    if (!space.features.waste) return json(400, { error: `Waste is not available in ${space.name}.` });
+    return await confirmWaste(input, write);
+  }
   if (!scannerRequest && input.action === 'set_scanner_mode') {
     const { mode } = input;
-    const location = scanLocation(input.location);
-    if (!scanModes.includes(mode)) return json(400, { error: 'Choose Add, Remove, Audit, or Waste.' });
+    const location = scanLocation(input.location, space);
+    if (!allowedModes.includes(mode)) return json(400, { error: `Choose ${modeNames}.` });
     if (input.location != null && (!location || mode !== 'add')) {
-      return json(400, { error: 'Choose Fridge, Freezer, or Cabinets for Add mode.' });
+      return json(400, { error: `Choose ${locationsText} for Add mode.` });
     }
     return await setScannerMode(write, { mode, location });
   }
   const parsed = parseScanInput(input, { scannerRequest });
   if (!parsed.ok) return json(400, { error: parsed.error });
+  if (!scannerRequest && !space.features.expiration && input.askExpiration === true) {
+    return json(400, { error: `Expiration dates are not available in ${space.name}.` });
+  }
   const { barcode, quantity: amount, location: requestedLocation } = parsed.values;
   const receipt = scannerRequest ? scanReceipt(input.eventId) : null;
   if (barcode === testScanBarcode) {
     return receipt ? await commitScan(write, receipt, testScanResult) : json(200, testScanResult);
   }
-  const label = scannerModeLabels.get(barcode);
+  const label = scannerModeLabel(barcode);
   if (label) {
+    if (!allowedModes.includes(label.mode)) return json(400, { error: `Choose ${modeNames}.` });
     if (!scannerRequest) return json(400, { error: 'Scan a mode label with a scanner.' });
     return await setScannerMode(write, label, receipt);
   }
@@ -59,7 +72,7 @@ export async function scansRoute({ input, scannerRequest, write }) {
   const [product, settings] = await Promise.all([
     getItem(productKey), scannerRequest || input.action === 'audit' ? currentScannerMode() : null,
   ]);
-  const scanner = scannerRequest ? settings : { mode: input.action, location: scanLocation(requestedLocation) };
+  const scanner = scannerRequest ? settings : { mode: input.action, location: scanLocation(requestedLocation, space) };
   const now = new Date().toISOString();
   const source = scannerRequest ? 'scanner' : input.source || 'scanner';
   if (scanner.mode === 'audit') {
@@ -69,6 +82,7 @@ export async function scansRoute({ input, scannerRequest, write }) {
     return await auditScan(write, productKey, product, barcode, now, receipt, settings.auditId);
   }
   if (scanner.mode === 'waste') {
+    if (!space.features.waste) return json(400, { error: `Waste is not available in ${space.name}.` });
     if (!scannerRequest) {
       const prompt = product ? wastePrompt(product) : null;
       return json(200, prompt || { status: 'not_in_inventory', barcode });
@@ -79,14 +93,15 @@ export async function scansRoute({ input, scannerRequest, write }) {
   const removing = scanner.mode === 'remove';
   const location = removing ? undefined : scanner.location;
   if (scannerRequest && !removing && !location) {
-    return await commitScan(write, receipt, { status: 'needs_location', message: 'Choose Fridge, Freezer, or Cabinets before scanning items.' });
+    return await commitScan(write, receipt, { status: 'needs_location', message: `Choose ${locationsText} before scanning items.` });
   }
-  if (!scannerRequest && !removing && requestedLocation != null && !location) return json(400, { error: 'Choose Fridge, Freezer, or Cabinets.' });
+  if (!scannerRequest && !removing && requestedLocation != null && !location) return json(400, { error: `Choose ${locationsText}.` });
   const change = removing ? -amount : amount;
-  const askExpiration = scanner.mode === 'add' && input.askExpiration === true;
+  const askExpiration = space.features.expiration && scanner.mode === 'add' && input.askExpiration === true;
   const askDetails = input.askDetails !== false;
+  const lookUp = scannerRequest || askDetails;
   const response = !product
-    ? await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location, askExpiration)
+    ? await applyPendingScan(write, productKey, barcode, change, source, now, receipt, location, askExpiration, lookUp)
     : await applyStock(write, product, change, source, now, receipt, { location, expiration: askExpiration });
   if (!askExpiration) return response;
   const body = JSON.parse(response.body);
@@ -106,11 +121,12 @@ export async function scansRoute({ input, scannerRequest, write }) {
 
 // POST /api/stock: products are keyed by ID, so one GetItem replaces a full read.
 export async function stockRoute(input, write) {
+  const space = currentSpace();
   const productId = typeof input.productId === 'string' ? input.productId : '';
   if (!productId) return json(404, { error: 'Product not found.' });
   const delta = parseQuantity(input.delta, { min: -limits.quantity, max: limits.quantity });
   if (!delta.ok) return json(400, { error: delta.error });
   const item = await getItem({ pk: home, sk: `PRODUCT#${productId}` });
   if (!item || item.id !== productId) return json(404, { error: 'Product not found.' });
-  return await applyStock(write, item, delta.value, 'app', new Date().toISOString(), null, { location: locationName(input.location) });
+  return await applyStock(write, item, delta.value, 'app', new Date().toISOString(), null, { location: locationName(input.location, space) });
 }

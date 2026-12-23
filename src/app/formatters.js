@@ -5,3 +5,8 @@ export function stockSummary(stock) {
 export function foodEmoji(category) {
   return ({ Pantry: '🌾', Produce: '🥬', Dairy: '🥛', 'Meat & seafood': '🍗', Bakery: '🍞', Frozen: '🧊', Beverages: '🧃', Snacks: '🥨', Condiments: '🫙', Other: '🥣' })[category] || '🥣';
 }
+
+export function itemEmoji(category, space) {
+  if (space?.id !== 'home') return foodEmoji(category);
+  return ({ Household: '🧺', 'Personal care': '🧴', Pets: '🐾', Tools: '🔧', Batteries: '🔋', Other: '📦' })[category] || '📦';
+}

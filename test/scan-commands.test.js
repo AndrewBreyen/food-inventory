@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyScannerModeCommand, scanModeCommand, scanModes, scannerModeOptions } from '../src/scan-commands.js';
+import { spaces } from '../src/spaces.js';
 
 test('scanner mode options are the single list of modes and labels', () => {
   assert.deepEqual(scanModes, ['add', 'remove', 'audit', 'waste']);
@@ -22,6 +23,16 @@ test('mode QR labels map to a scanner mode and destination', () => {
   assert.equal(scanModeCommand('012345678901'), null);
   assert.equal(scanModeCommand(''), null);
   assert.equal(scanModeCommand(null), null);
+});
+
+test('mode labels use the locations and modes of the active space', () => {
+  const home = spaces.home;
+  assert.deepEqual(scanModeCommand('PANTRY-MODE-GARAGE', home), { mode: 'add', location: 'Garage' });
+  assert.deepEqual(scanModeCommand(' pantry-mode-office ', home), { mode: 'add', location: 'Office' });
+  assert.deepEqual(scanModeCommand('PANTRY-MODE-REMOVE', home), { mode: 'remove' });
+  assert.equal(scanModeCommand('PANTRY-MODE-FRIDGE', home), null);
+  assert.equal(scanModeCommand('PANTRY-MODE-WASTE', home), null);
+  assert.deepEqual(scanModeCommand('PANTRY-MODE-WASTE'), { mode: 'waste' });
 });
 
 test('saved mode-label changes announce the new mode and destination', async () => {

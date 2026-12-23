@@ -1,23 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import foodFacts from '../open-food-facts.cjs';
+import { productFactsFor } from '../product-facts.mjs';
 import { initialStock, pendingChange } from '../../src/locations.js';
 import { applyStock } from './stock.mjs';
 import { deleteExpirationRequest, deletePending, expirationKey, expirationPrompt, initialEvents, pendingCondition, writeEvent } from './writes.mjs';
-import { expirationRows, getItem, home, json, pendingRow, productRow, store } from './shared.mjs';
+import { currentSpace, expirationRows, getItem, home, json, pendingRow, productRow, store } from './shared.mjs';
 import { canRetryTransaction, isConditionalFailure, isDuplicateScan } from './transactions.mjs';
-
-const { canLookUpBarcode, lookUpBarcode } = foodFacts;
 
 // A scan of a barcode that is not a product yet. It counts up a pending scan and
 // turns it into a product as soon as the name is known.
-export async function applyPendingScan(write, productKey, barcode, amount, source, now, receipt, location, expiration = false) {
+export async function applyPendingScan(write, productKey, barcode, amount, source, now, receipt, location, expiration = false, lookUp = true) {
+  const space = currentSpace();
   const key = { pk: home, sk: `PENDING#${barcode}` };
   const productAbsent = { type: 'check', sk: productKey.sk, if: { exists: false } };
   const removing = amount < 0;
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const pending = await getItem(key);
-    const next = pendingChange(pending, removing ? -1 : 1, location);
+    const next = pendingChange(pending, removing ? -1 : 1, location, space);
     const condition = pendingCondition(pending);
     let change = { type: 'check', sk: key.sk, if: condition };
     if (!removing || next.delta > 0) {
@@ -40,7 +39,7 @@ export async function applyPendingScan(write, productKey, barcode, amount, sourc
     }
 
     const operations = [productAbsent, change];
-    if (removing && pending && next.delta === 0 && Buffer.byteLength(barcode) <= 1000) {
+    if (removing && pending && next.delta === 0 && space.features.expiration && Buffer.byteLength(barcode) <= 1000) {
       const prompts = (await expirationRows()).filter(prompt => prompt.barcode === barcode && prompt.afterAdd);
       for (const prompt of prompts) operations.push(deleteExpirationRequest(prompt.id, barcode));
     }
@@ -59,7 +58,7 @@ export async function applyPendingScan(write, productKey, barcode, amount, sourc
       return json(200, pending ? { status: 'pending_removed', remaining: next.delta } : { status: 'nothing_to_remove' });
     }
     const saved = await getItem(key);
-    const resolved = saved && await resolvePendingProduct(write, saved, source, expiration ? { location } : null);
+    const resolved = saved && await resolvePendingProduct(write, saved, source, expiration ? { location } : null, lookUp);
     if (resolved) {
       return json(200, {
         ...resolved,
@@ -75,9 +74,11 @@ export async function applyPendingScan(write, productKey, barcode, amount, sourc
 
 // Looks the barcode up once, saves the details on the pending scan, and then
 // creates the product. Returns null when another writer takes over.
-export async function resolvePendingProduct(write, pending, source, expiration = null) {
+export async function resolvePendingProduct(write, pending, source, expiration = null, lookUp = true) {
+  const space = currentSpace();
+  const { canLookUpBarcode, lookUpBarcode } = productFactsFor(space);
   const { barcode, pk, sk, id } = pending;
-  if (!canLookUpBarcode(barcode)) return { status: 'needs_product', barcode, lookupStatus: 'not_attempted' };
+  if (!lookUp || !space.features.lookup || !canLookUpBarcode(barcode)) return { status: 'needs_product', barcode, lookupStatus: 'not_attempted' };
   const key = { pk, sk };
   const productKey = { pk, sk: `PRODUCT#${barcode}` };
   try {
@@ -101,9 +102,10 @@ export async function resolvePendingProduct(write, pending, source, expiration =
       if (pending?.id !== id) return null;
       const details = pending.productDetails;
       const at = new Date().toISOString();
-      const stock = initialStock(pending, 'Pantry', pending.delta ?? pending.count);
+      const stock = initialStock(pending, space.defaultLocation, pending.delta ?? pending.count, undefined, space);
       const product = {
-        id: barcode, barcode, name: details.name, brand: details.brand, category: details.category || 'Other',
+        id: barcode, barcode, name: details.name, brand: details.brand,
+        category: space.categories.includes(details.category) ? details.category : 'Other',
         ...stock, unit: 'item', createdAt: at, updatedAt: at, catalogCode: details.code,
       };
       const events = initialEvents(product, source, at);
@@ -119,7 +121,7 @@ export async function resolvePendingProduct(write, pending, source, expiration =
         set: { productName: product.name },
         if: { id: prompt.id },
       });
-      const newPrompt = expiration && product.quantity > 0
+      const newPrompt = expiration && space.features.expiration && product.quantity > 0
         ? expirationPrompt(product, barcode, at, true, { quantity: product.quantity, location: expiration.location || product.location })
         : null;
       if (newPrompt) operations.push(newPrompt.operation);

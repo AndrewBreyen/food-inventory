@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url';
 import { productLookupRoute, productsRoute } from './routes/products.mjs';
 import { inventoryResetRoute } from './routes/reset.mjs';
 import { scansRoute, stockRoute } from './routes/scans.mjs';
-import { json, scannerPath, setAdminCheck, setReset, setStore } from './routes/shared.mjs';
+import { parseSpacePath, spaceList } from '../src/spaces.js';
+import { json, runWithSpace, scannerPath, setAdminCheck, setReset, setStore, store as activeStore } from './routes/shared.mjs';
 import { readBody } from './read-body.mjs';
 import { stateRoute } from './routes/state.mjs';
 import { jsonReset } from './store/json-reset.mjs';
@@ -21,10 +22,12 @@ const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 
 await mkdir(join(root, 'data'), { recursive: true });
 
-// The local server runs the same routes as Lambda, with the file store.
-const store = jsonStore(dataFile);
-setStore(store);
-setReset(jsonReset(store));
+// The local server runs the same routes as Lambda, with one file store per space.
+const localStores = Object.fromEntries(spaceList.map(space => [space.id, jsonStore(dataFile, space.pk)]));
+for (const space of spaceList) {
+  setStore(localStores[space.id], space.id);
+  setReset(jsonReset(localStores[space.id]), space.id);
+}
 setAdminCheck(event => event.localAdmin === true);
 
 function localAdmin(req) {
@@ -57,7 +60,7 @@ async function respond(res, response) {
 async function staticFile(res, url) {
   if (!existsSync(join(distDir, 'index.html'))) {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
-    return res.end('Food Inventory API is running. Start the Vite app with npm run dev.');
+    return res.end('Inventory API is running. Start the Vite app with npm run dev.');
   }
   const requested = normalize(decodeURIComponent(url.pathname)).replace(/^([/\\]|\.\.(?:[/\\]|$))+/, '');
   const candidate = join(distDir, requested || 'index.html');
@@ -78,19 +81,27 @@ const server = createServer(async (req, res) => {
     const method = req.method;
     const path = url.pathname;
 
-    if (method === 'GET' && path === '/api/health') return await respond(res, json(200, { ok: true }));
-    if (method === 'GET' && path === '/api/state') return await respond(res, await stateRoute(event));
-    if (method === 'GET' && path.startsWith('/api/products/lookup/')) return await respond(res, await productLookupRoute(path));
-    if (method === 'POST' && path === '/api/scans' && input.action === 'delete_all_inventory') {
-      return await respond(res, await inventoryResetRoute(event, input));
+    if (path.startsWith('/api/')) {
+      const parsed = parseSpacePath(path);
+      if (!parsed.ok) return await respond(res, json(parsed.status, { error: parsed.error }));
+      const routePath = parsed.path;
+      const routeEvent = { ...event, rawPath: routePath };
+      return await runWithSpace(parsed.spaceId, async () => {
+        if (method === 'GET' && routePath === '/api/health') return await respond(res, json(200, { ok: true }));
+        if (method === 'GET' && routePath === '/api/state') return await respond(res, await stateRoute(routeEvent));
+        if (method === 'GET' && routePath.startsWith('/api/products/lookup/')) return await respond(res, await productLookupRoute(routePath));
+        if (method === 'POST' && routePath === '/api/scans' && input.action === 'delete_all_inventory') {
+          return await respond(res, await inventoryResetRoute(routeEvent, input));
+        }
+        if (method === 'POST' && routePath === '/api/products') return await respond(res, await productsRoute(input, activeStore.write));
+        if (method === 'POST' && routePath === scannerPath) return await respond(res, json(401, { error: 'Unauthorized.' }));
+        if (method === 'POST' && routePath === '/api/scans') {
+          return await respond(res, await scansRoute({ input, scannerRequest: false, write: activeStore.write }));
+        }
+        if (method === 'POST' && routePath === '/api/stock') return await respond(res, await stockRoute(input, activeStore.write));
+        return await respond(res, json(404, { error: 'Not found.' }));
+      });
     }
-    if (method === 'POST' && path === '/api/products') return await respond(res, await productsRoute(input, store.write));
-    if (method === 'POST' && path === scannerPath) return await respond(res, json(401, { error: 'Unauthorized.' }));
-    if (method === 'POST' && path === '/api/scans') {
-      return await respond(res, await scansRoute({ input, scannerRequest: false, write: store.write }));
-    }
-    if (method === 'POST' && path === '/api/stock') return await respond(res, await stockRoute(input, store.write));
-    if (path.startsWith('/api/')) return await respond(res, json(404, { error: 'Not found.' }));
     return await staticFile(res, url);
   } catch (error) {
     if (res.headersSent) return res.end();

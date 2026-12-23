@@ -1,27 +1,31 @@
 import { randomUUID } from 'node:crypto';
-import foodFacts from '../open-food-facts.cjs';
+import { productFactsFor } from '../product-facts.mjs';
 import { addProductLot, lotsWithDate, mergeLots, productLots, productsWithLots, validExpirationDate } from '../../src/expiration.js';
 import { initialStock, locationName } from '../../src/locations.js';
 import { parseProductInput } from '../validation.mjs';
-import { getItem, home, json, livePrompt, productRow, store } from './shared.mjs';
+import { currentSpace, getItem, home, json, livePrompt, productRow, store } from './shared.mjs';
 import { deleteExpirationRequest, deletePending, expirationKey, initialEvents, resolveExpirationRequest, stockEvent, writeEvent } from './writes.mjs';
 
-const { canLookUpBarcode, lookUpBarcode } = foodFacts;
-
 export async function productLookupRoute(path) {
+  const space = currentSpace();
+  const { canLookUpBarcode, lookUpBarcode } = productFactsFor(space);
   const barcode = path.slice('/api/products/lookup/'.length);
   if (!canLookUpBarcode(barcode)) return json(200, { details: null });
   try {
     return json(200, { details: await lookUpBarcode(barcode) });
   } catch {
-    return json(503, { error: 'Open Food Facts is unavailable right now.' });
+    return json(503, { error: `${space.lookupSite.name} is unavailable right now.` });
   }
 }
 
 // POST /api/products: create, edit, or answer an expiration prompt.
 export async function productsRoute(input, write) {
+  const space = currentSpace();
   const parsed = parseProductInput(input);
   if (!parsed.ok) return json(400, { error: parsed.error });
+  if (!space.features.expiration && ['expirationDate', 'lots', 'expirationRequestId'].some(field => input[field] !== undefined)) {
+    return json(400, { error: `Expiration dates are not available in ${space.name}.` });
+  }
   const { barcode, quantity: requestedQuantity, pendingDelta, productId, expirationRequestId } = parsed.values;
   const { expirationDate } = input;
   const fromExpiration = expirationRequestId !== undefined;
@@ -36,14 +40,14 @@ export async function productsRoute(input, write) {
   ]) : productId ? [await getItem(key), null, null] : [];
   const prompt = fromExpiration ? livePrompt(storedPrompt) : null;
   const pending = fromExpiration && !prompt?.afterAdd ? null : foundPending;
-  if (productId && (!old || old.id !== productId)) return json(404, { error: 'This food no longer exists. Refresh and try again.' });
+  if (productId && (!old || old.id !== productId)) return json(404, { error: `This ${space.item} no longer exists. Refresh and try again.` });
   if (fromExpiration && (prompt?.id !== expirationRequestId || prompt.barcode !== barcode)) return json(409, { error: 'This expiration prompt has already been handled.' });
   if (fromExpiration && !prompt.afterAdd && !expirationDate) return json(400, { error: 'Enter a valid expiration date.' });
   const details = {
     name: parsed.values.name,
     brand: parsed.values.brand || '',
     category: parsed.values.category || old?.category || 'Other',
-    location: locationName(parsed.values.location || old?.location) || 'Cabinets',
+    location: locationName(parsed.values.location || old?.location, space) || space.defaultLocation,
     unit: parsed.values.unit || old?.unit || 'item',
     updatedAt: now,
   };
@@ -54,14 +58,14 @@ export async function productsRoute(input, write) {
       name: details.name, brand: details.brand, category: details.category,
       unit: details.unit, updatedAt: now,
     } : null, prompt);
-    if (productId) return await editProduct({ productId, moveStockFrom: parsed.values.moveStockFrom, lots: parsed.values.lots }, old, details, key, expirationDate, now, write);
+    if (productId) return await editProduct({ productId, moveStockFrom: parsed.values.moveStockFrom, lots: parsed.values.lots }, old, details, key, expirationDate, now, write, space);
     const saved = await store.update({ sk: key.sk }, { set: details, if: { createdAt: old.createdAt } });
     return json(201, { product: productRow(saved) });
   }
   const startingQuantity = fromExpiration && prompt?.afterAdd && pendingDelta === undefined
     ? Math.max(requestedQuantity, pending?.delta ?? pending?.count ?? 0) : requestedQuantity;
   const product = {
-    id, barcode, ...details, ...initialStock(pending, details.location, startingQuantity, pendingDelta), createdAt: now,
+    id, barcode, ...details, ...initialStock(pending, details.location, startingQuantity, pendingDelta, space), createdAt: now,
   };
   // A food can come back with its old date, for example when an undo puts it back.
   if (expirationDate) {
@@ -82,19 +86,19 @@ export async function productsRoute(input, write) {
   return json(201, { product });
 }
 
-async function editProduct(input, old, details, key, expirationDate, now, write) {
+async function editProduct(input, old, details, key, expirationDate, now, write, space) {
   const fields = {
     name: details.name, brand: details.brand, category: details.category, unit: details.unit,
     updatedAt: now, revision: randomUUID(),
   };
-  const stockByLocation = { ...(old.stockByLocation || { [locationName(old.location) || 'Cabinets']: Number(old.quantity || 0) }) };
+  const stockByLocation = { ...(old.stockByLocation || { [locationName(old.location, space) || space.defaultLocation]: Number(old.quantity || 0) }) };
   const requestedSource = input.moveStockFrom || old.location;
   const source = Object.hasOwn(stockByLocation, requestedSource)
     ? requestedSource
-    : Object.keys(stockByLocation).find(name => locationName(name) === locationName(requestedSource)) || Object.keys(stockByLocation)[0] || locationName(requestedSource) || 'Cabinets';
+    : Object.keys(stockByLocation).find(name => locationName(name, space) === locationName(requestedSource, space)) || Object.keys(stockByLocation)[0] || locationName(requestedSource, space) || space.defaultLocation;
   const primarySource = Object.hasOwn(stockByLocation, old.location)
     ? old.location
-    : Object.keys(stockByLocation).find(name => locationName(name) === locationName(old.location)) || old.location;
+    : Object.keys(stockByLocation).find(name => locationName(name, space) === locationName(old.location, space)) || old.location;
   const target = details.location;
   const operations = [];
   let lots = mergeLots(productLots(old));
@@ -111,7 +115,7 @@ async function editProduct(input, old, details, key, expirationDate, now, write)
     if (moving > 0) {
       moved = true;
       if (source === primarySource) fields.location = target;
-      if (lots.length) lots = mergeLots(lots.map(lot => (locationName(lot.location) === locationName(source) ? { ...lot, location: target } : lot)));
+      if (lots.length) lots = mergeLots(lots.map(lot => (locationName(lot.location, space) === locationName(source, space) ? { ...lot, location: target } : lot)));
       const movedProduct = { ...productRow(old), ...fields, id: old.id, barcode: old.barcode };
       operations.push(writeEvent(stockEvent(movedProduct, source, -moving, 'app', now)));
       operations.push(writeEvent(stockEvent(movedProduct, target, moving, 'app', now)));
@@ -119,7 +123,7 @@ async function editProduct(input, old, details, key, expirationDate, now, write)
   }
   if (input.lots !== undefined) {
     lots = mergeLots(input.lots.map(lot => {
-      const location = moved && locationName(lot.location) === locationName(source) ? target : locationName(lot.location) || target;
+      const location = moved && locationName(lot.location, space) === locationName(source, space) ? target : locationName(lot.location, space) || target;
       return { ...lot, location };
     }));
     const totals = new Map();
@@ -142,7 +146,7 @@ async function editProduct(input, old, details, key, expirationDate, now, write)
   try {
     await write(operations);
   } catch (error) {
-    if (error.name === 'TransactionCanceledException') return json(409, { error: 'This food changed on another device. Refresh and try again.' });
+    if (error.name === 'TransactionCanceledException') return json(409, { error: `This ${space.item} changed on another device. Refresh and try again.` });
     throw error;
   }
   return json(200, { product: productRow({ ...old, ...fields }) });

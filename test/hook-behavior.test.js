@@ -234,6 +234,21 @@ test('mode labels run the mode command and do not send a scan request', async ()
   assert.deepEqual(feedbackState.calls, []);
 });
 
+test('mode labels use Home locations for the Home space', async () => {
+  const commands = [];
+  apiState.calls = [];
+  const { result } = renderHook(useScanAction, scanActionProps({
+    spaceId: 'home',
+    onModeCommand: async command => { commands.push(command); },
+  }));
+
+  result.scan('PANTRY-MODE-OFFICE', 'add', 'Garage');
+  await result.scanQueue.current;
+
+  assert.deepEqual(commands, [{ mode: 'add', location: 'Office' }]);
+  assert.equal(apiState.calls.length, 0);
+});
+
 test('a failed mode label shows an error and gives failure feedback', async () => {
   const errors = [];
   feedbackState.calls = [];

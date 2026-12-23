@@ -1,4 +1,5 @@
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
+import { parseSpacePath } from '../src/spaces.js';
 import { handler as inventoryRoutes } from './aws-handler.mjs';
 import { authorizedScanner, json, requestOrigin, scannerPath } from './routes/shared.mjs';
 
@@ -51,11 +52,13 @@ function bearer(event) {
 export function createHandler(verify = verifyIdToken) {
   return async event => {
     const method = event.requestContext?.http?.method || 'GET';
-    const path = event.rawPath || '';
+    const rawPath = event.rawPath || '';
+    const parsed = parseSpacePath(rawPath);
+    const path = parsed.ok ? parsed.path : rawPath;
     if (method === 'OPTIONS') return preflight(event);
     if (method === 'GET' && path === '/api/health') return json(200, { ok: true });
     // Home Assistant has no Cognito account; it uses its own scanner token.
-    if (method === 'POST' && path === scannerPath) {
+    if (method === 'POST' && parsed.ok && path === scannerPath) {
       if (!authorizedScanner(event)) return json(401, { error: 'Unauthorized.' });
       return inventoryRoutes(event);
     }

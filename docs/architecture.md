@@ -6,12 +6,16 @@ The stack defines both Cognito app clients in `infra/food-inventory.yaml`. The P
 
 ## Data model
 
-The layout is one DynamoDB table, `InventoryTable`, keyed by the household partition (`HOME#primary`) and a sort key. The sort-key prefixes keep the record types apart:
+The layout is one DynamoDB table, `InventoryTable`, with one partition per space and a sort key. Food uses `HOME#primary`, so existing records need no migration. Home uses `HOME#primary#home`. Every space uses the same sort-key prefixes:
 
-- `PRODUCT#` stores food records.
+- `PRODUCT#` stores item records for the space.
 - `EVENT#` stores stock history.
 - `PENDING#`, `EXPIRATION#`, `AUDIT#`, `AUDITSCAN#`, `AUDITMISS#`, `AUDITFEED#`, and `SCAN#` store pending scans, audit results, expiration requests, and scanner replay receipts.
-- `SETTINGS#` stores scanner and inventory-reset settings.
+- `SETTINGS#` stores scanner and inventory-reset settings for the space.
+
+Each space has its own locations, categories, scanner mode, audit state, and reset. The same barcode can be a Food record and a Home record at the same time. Food has `Fridge`, `Freezer`, and `Cabinets`; Home has `Closet`, `Bathroom`, `Garage`, `Laundry`, and `Office`. Home has no expiration dates, lots, or waste history. Food lookup uses Open Food Facts; Home lookup uses Open Products Facts. The API enforces these limits, not just the UI.
+
+Requests without a space belong to Food, which keeps the old `/api/...` paths. Home uses `/api/spaces/home/...`; `/api/spaces/food/...` also works. Local JSON storage keeps Food at the top level and Home under `spaces.home` in the same file.
 
 The table uses 8 provisioned read and 8 provisioned write units. A transactional write uses 2 write units for each item it writes, so all record types share the one table's capacity. Automatic expiry stays on the `expiresAt` field, which only scan and audit records set. The table has deletion protection and a retain policy. Point-in-time recovery is off because it is not part of the AWS free tier.
 
