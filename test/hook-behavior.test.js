@@ -116,6 +116,7 @@ export { useScannerEvents } from './src/hooks/useScannerEvents.js';
 export { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';
 export { ScanToggles } from './src/components/ScanToggles.jsx';
 export { WasteDialog } from './src/components/scanning/WasteDialog.jsx';
+export { CameraDialog } from './src/components/scanning/CameraDialog.jsx';
 export { __createRuntime } from 'react';
 export { __capacitorState } from '@capacitor/core';
 export { __apiState, __setCloudAuth } from 'test:api';
@@ -151,7 +152,7 @@ async function load() {
 }
 
 const {
-  useScanAction, useHardwareScanner, useScanner, useScannerEvents, ScannerModeDialog, ScanToggles, WasteDialog,
+  useScanAction, useHardwareScanner, useScanner, useScannerEvents, ScannerModeDialog, ScanToggles, WasteDialog, CameraDialog,
   __createRuntime: createRuntime, __apiState: apiState, __setCloudAuth: setCloudAuth,
   __feedbackState: feedbackState, __capacitorState: capacitorState,
 } = await load();
@@ -611,4 +612,56 @@ test('hardware scanner removes a listener that resolves after unmount', async ()
 test('hardware scanner does not register a listener outside the Android app', () => {
   const { calls } = startHardwareScanner(() => {}, { platform: 'web', native: false });
   assert.equal(calls.length, 0);
+});
+
+test('camera dialog keeps its stream running and uses the latest scan handler when the handler changes', async () => {
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  let getUserMediaCalls = 0;
+  let stops = 0;
+  let resolveDetect;
+  const track = { stop() { stops += 1; } };
+  const stream = { getTracks: () => [track], getVideoTracks: () => [track] };
+  const video = { srcObject: null, readyState: 2, play: async () => {} };
+  const dialog = { showModal() {}, close() {} };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { userAgent: 'test', mediaDevices: { getUserMedia: async () => { getUserMediaCalls += 1; return stream; } } },
+  });
+  globalThis.window = {
+    BarcodeDetector: function () { this.detect = () => new Promise(resolve => { resolveDetect = resolve; }); },
+    setTimeout: () => 0, clearTimeout() {},
+  };
+  try {
+    const firstScans = [];
+    const secondScans = [];
+    const props = onScan => ({ onClose() {}, onScan, location: 'Fridge', audit: undefined, error: '' });
+    const { runtime, result } = renderHook(CameraDialog, props(code => firstScans.push(code)));
+    findNode(result, node => node.type === 'dialog').props.ref.current = dialog;
+    findNode(result, node => node.type === 'video').props.ref.current = video;
+    runtime.flushEffects();
+    await settle();
+    await settle();
+    assert.equal(getUserMediaCalls, 1);
+
+    const rerendered = runtime.render(CameraDialog, props(code => secondScans.push(code)));
+    findNode(rerendered, node => node.type === 'dialog').props.ref.current = dialog;
+    findNode(rerendered, node => node.type === 'video').props.ref.current = video;
+    runtime.flushEffects();
+    assert.equal(getUserMediaCalls, 1);
+    assert.equal(stops, 0);
+
+    resolveDetect([{ rawValue: '0123456' }]);
+    await settle();
+    assert.deepEqual(firstScans, []);
+    assert.deepEqual(secondScans, ['0123456']);
+
+    runtime.unmount();
+    assert.equal(stops, 1);
+  } finally {
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else delete globalThis.navigator;
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else delete globalThis.window;
+  }
 });

@@ -4,8 +4,10 @@ import { isBackdropClick } from '../../app/dialog-click.js';
 export function CameraDialog({ onClose, onScan, location, audit, error }) {
   const dialog = useRef(null);
   const video = useRef(null);
+  const onScanRef = useRef(onScan);
   const [message, setMessage] = useState('Starting camera…');
   const continuous = Boolean(audit);
+  onScanRef.current = onScan;
 
   useEffect(() => {
     const element = dialog.current;
@@ -37,7 +39,7 @@ export function CameraDialog({ onClose, onScan, location, audit, error }) {
       if (code === previousCode) return;
       previousCode = code;
       if (!continuous) active = false;
-      onScan(code);
+      onScanRef.current(code);
     }
     async function startZXing() {
       const { BrowserMultiFormatReader } = await import('@zxing/browser');
@@ -107,7 +109,7 @@ export function CameraDialog({ onClose, onScan, location, audit, error }) {
       stream?.getTracks().forEach(track => track.stop());
       if (element) element.srcObject = null;
     };
-  }, [continuous, onScan]);
+  }, [continuous]);
   return <dialog ref={dialog} className="dialog camera-dialog" aria-labelledby="camera-title" onCancel={event => {
     event.preventDefault();
     onClose();
