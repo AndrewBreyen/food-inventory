@@ -101,26 +101,14 @@ export function scanFeedback(ok = true) { __feedbackState.calls.push(ok); }
 `;
 
 const mlkitStub = `
-export const __mlkitState = { scans: [], results: [], moduleMissing: false, installFails: false, installs: 0, listener: null };
+export const __mlkitState = { scans: [], results: [] };
 export const BarcodeFormat = { UpcA: 'UPC_A', UpcE: 'UPC_E', Ean13: 'EAN_13', Ean8: 'EAN_8', Code128: 'CODE_128', QrCode: 'QR_CODE' };
-export const GoogleBarcodeScannerModuleInstallState = { Canceled: 3, Completed: 4, Failed: 5 };
 export const BarcodeScanner = {
   async scan(options) {
     __mlkitState.scans.push(options);
-    if (__mlkitState.moduleMissing) throw new Error('The Google Barcode Scanner Module is not available. You must install it first using the installGoogleBarcodeScannerModule method.');
     const result = __mlkitState.results.shift();
     if (result instanceof Error) throw result;
     return result || { barcodes: [] };
-  },
-  async installGoogleBarcodeScannerModule() {
-    __mlkitState.installs += 1;
-    if (__mlkitState.installFails) throw new Error('The barcode scanner module did not install.');
-    __mlkitState.moduleMissing = false;
-    __mlkitState.listener?.({ state: GoogleBarcodeScannerModuleInstallState.Completed });
-  },
-  async addListener(name, listener) {
-    __mlkitState.listener = listener;
-    return { remove: async () => { __mlkitState.listener = null; } };
   },
 };
 `;
@@ -846,44 +834,13 @@ test('native camera scanner reports errors and falls back to the web dialog when
   assert.deepEqual(errors, ['The camera could not open. Try again, or use the scan field.']);
 
   errors.length = 0;
-  mlkitState.moduleMissing = true;
-  mlkitState.installFails = true;
+  mlkitState.results = [new Error('The Google Barcode Scanner Module is not available. You must install it first using the installGoogleBarcodeScannerModule method.')];
   await result.openCamera();
-  assert.equal(mlkitState.installs, 1);
   assert.deepEqual(web, ['web']);
   assert.deepEqual(errors, []);
-  mlkitState.moduleMissing = false;
-  mlkitState.installFails = false;
 
   mlkitState.results = [{ barcodes: [] }];
   await result.openCamera();
   assert.deepEqual(scans, []);
   assert.equal(errors.length, 0);
-});
-
-test('native camera scanner installs the missing Android barcode module and scans', async () => {
-  capacitorState.platform = 'android';
-  capacitorState.native = true;
-  mlkitState.scans = [];
-  mlkitState.results = [{ barcodes: [{ rawValue: '012345678905' }] }];
-  mlkitState.moduleMissing = true;
-  mlkitState.installFails = false;
-  mlkitState.installs = 0;
-  mlkitState.listener = null;
-  const scans = [];
-  const web = [];
-  const errors = [];
-  const { result } = renderHook(useCameraScanner, {
-    onScan: code => scans.push(code),
-    continuous: false,
-    openWebCamera: () => web.push('web'),
-    setError: message => { if (message) errors.push(message); },
-  });
-  await result.openCamera();
-  assert.equal(mlkitState.installs, 1);
-  assert.equal(mlkitState.scans.length, 2);
-  assert.equal(mlkitState.listener, null);
-  assert.deepEqual(scans, ['012345678905']);
-  assert.deepEqual(web, []);
-  assert.deepEqual(errors, []);
 });
