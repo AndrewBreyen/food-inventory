@@ -545,6 +545,8 @@ dialog.dialog { margin: auto; border: 0; color: inherit; }
 dialog.dialog::backdrop { background: #1b241f66; backdrop-filter: blur(3px); }
 dialog.move-dialog { width: min(100%, 420px); }
 dialog.camera-dialog { width: min(100%, 460px); }
+.camera-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+.switch-camera-btn { border: 0; background: #f1f3ef; color: #4e5e52; border-radius: 16px; padding: 7px 11px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .move-choices { display: grid; gap: 8px; margin-top: 14px; }
 .move-choices .button { justify-content: flex-start; width: 100%; padding: 12px 14px; }
 
@@ -843,6 +845,7 @@ button.scan-pill:focus-visible { outline: 2px solid #9db59a; outline-offset: 1px
 :root[data-theme="dark"] dialog.dialog,
 :root[data-theme="dark"] .admin-dialog { background: var(--dm-surface); border: 1px solid var(--dm-border); color: var(--dm-text); box-shadow: 0 20px 70px #00000073; }
 :root[data-theme="dark"] .close-btn { background: var(--dm-surface-3); color: var(--dm-text-2); }
+:root[data-theme="dark"] .switch-camera-btn { background: var(--dm-surface-3); color: var(--dm-text-2); }
 :root[data-theme="dark"] dialog.dialog::backdrop,
 :root[data-theme="dark"] .admin-dialog::backdrop { background: #050806b3; }
 :root[data-theme="dark"] .dialog label,

@@ -665,3 +665,69 @@ test('camera dialog keeps its stream running and uses the latest scan handler wh
     else delete globalThis.window;
   }
 });
+
+test('camera dialog switch button cycles to the next video input camera', async () => {
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const requests = [];
+  const stopped = [];
+  const makeStream = id => {
+    const track = { getSettings: () => ({ deviceId: id }), stop() { stopped.push(id); } };
+    return { getTracks: () => [track], getVideoTracks: () => [track] };
+  };
+  const video = { srcObject: null, readyState: 2, play: async () => {} };
+  const dialog = { showModal() {}, close() {} };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: {
+      userAgent: 'test',
+      mediaDevices: {
+        enumerateDevices: async () => [
+          { kind: 'videoinput', deviceId: 'back-ultra' },
+          { kind: 'videoinput', deviceId: 'back-wide' },
+          { kind: 'audioinput', deviceId: 'mic' },
+        ],
+        getUserMedia: async constraints => {
+          requests.push(constraints);
+          return makeStream(requests.length === 1 ? 'back-ultra' : 'back-wide');
+        },
+      },
+    },
+  });
+  globalThis.window = {
+    BarcodeDetector: function () { this.detect = () => new Promise(() => {}); },
+    setTimeout: () => 0, clearTimeout() {},
+  };
+  try {
+    const props = { onClose() {}, onScan() {}, location: 'Fridge', audit: undefined, error: '' };
+    const { runtime, result } = renderHook(CameraDialog, props);
+    findNode(result, node => node.type === 'dialog').props.ref.current = dialog;
+    findNode(result, node => node.type === 'video').props.ref.current = video;
+    runtime.flushEffects();
+    await settle();
+    await settle();
+    assert.equal(requests.length, 1);
+    assert.deepEqual(requests[0].video, { facingMode: { ideal: 'environment' } });
+
+    click(result, 'Switch camera');
+    await settle();
+    const rerendered = runtime.render(CameraDialog, props);
+    findNode(rerendered, node => node.type === 'dialog').props.ref.current = dialog;
+    findNode(rerendered, node => node.type === 'video').props.ref.current = video;
+    runtime.flushEffects();
+    await settle();
+    await settle();
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[1].video, { deviceId: { exact: 'back-wide' } });
+    assert.deepEqual(stopped, ['back-ultra']);
+    assert.equal(video.srcObject.getVideoTracks()[0].getSettings().deviceId, 'back-wide');
+
+    runtime.unmount();
+    assert.deepEqual(stopped, ['back-ultra', 'back-wide']);
+  } finally {
+    if (originalNavigator) Object.defineProperty(globalThis, 'navigator', originalNavigator);
+    else delete globalThis.navigator;
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else delete globalThis.window;
+  }
+});
