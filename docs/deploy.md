@@ -36,11 +36,15 @@ sam deploy \
 
 Set `SCANNER_TOKEN_SHA256` from a secure local environment variable when scanner access is enabled; do not store the digest in this file or in source control.
 
-SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained user pool; SAM creates or updates the Function URL, Lambda, both Cognito app clients, and the four DynamoDB tables. The stack's `ApiUrl` output is the Function URL. Put it in `apiBaseUrl` in `public-pages/runtime-config.json`, `public-aws/runtime-config.json`, `public-ios/runtime-config.json`, and `public-android/runtime-config.json`, without a trailing slash, then rebuild Pages and the mobile apps. Update the Home Assistant REST command to the same base also; see [Scanner path](scanner.md).
+SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained user pool; SAM creates or updates the Function URL, Lambda, both Cognito app clients, and the single `InventoryTable`. The stack's `ApiUrl` output is the Function URL. Put it in `apiBaseUrl` in `public-pages/runtime-config.json`, `public-aws/runtime-config.json`, `public-ios/runtime-config.json`, and `public-android/runtime-config.json`, without a trailing slash, then rebuild Pages and the mobile apps. Update the Home Assistant REST command to the same base also; see [Scanner path](scanner.md).
 
 After the first deploy with the template-managed Pages client, copy the `GitHubPagesUserPoolClientId` stack output into `userPoolClientId` in `public-pages/runtime-config.json`, rebuild Pages, and then delete the old out-of-band Pages client from the user pool. The template-created user pool sets MFA to optional TOTP; for the reused pool, enable TOTP MFA in the Cognito console if you want it.
 
 The Lambda package contains only the API and serves no site files. The function verifies the Cognito ID token for inventory requests, and Home Assistant uses its own credential.
+
+## Inventory table
+
+The stack defines one DynamoDB table, `InventoryTable`, with 8 read and 8 write units. Every record type uses that table. The old four tables are no longer in the template. If an older stack created them, they are retained in AWS. Turn off deletion protection on each old table and delete it; a retained table still uses capacity units.
 
 Create the first user in the Cognito console; self-registration is disabled. Open the app at the GitHub Pages URL.
 

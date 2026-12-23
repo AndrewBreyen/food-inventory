@@ -14,6 +14,7 @@ export const handler = async event => {
     if (input === null || typeof input !== 'object' || Array.isArray(input)) {
       return json(400, { error: 'Request body must be a JSON object.' });
     }
+    const writesInventory = method === 'POST' && (scannerRequest || ['/api/products', '/api/scans', '/api/stock'].includes(path));
     if (method === 'POST' && path === '/api/scans' && input.action === 'delete_all_inventory') {
       return await inventoryResetRoute(event, input);
     }
@@ -21,7 +22,6 @@ export const handler = async event => {
     if (method === 'GET' && path === '/api/health') return json(200, { ok: true });
     if (method === 'GET' && path === '/api/state') return await stateRoute(event);
 
-    const writesInventory = method === 'POST' && (scannerRequest || ['/api/products', '/api/scans', '/api/stock'].includes(path));
     const resetState = writesInventory ? await reset.beforeWrite() : null;
     if (resetState?.active) return json(409, { error: 'Inventory is being cleared. Wait for the reset to finish before trying again.' });
     const write = writesInventory && storeWriter(resetState);

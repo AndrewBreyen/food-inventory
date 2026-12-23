@@ -4,10 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-process.env.PRODUCTS_TABLE_NAME = 'Products';
-process.env.EVENTS_TABLE_NAME = 'Events';
-process.env.SCANS_TABLE_NAME = 'Scans';
-process.env.SETTINGS_TABLE_NAME = 'Settings';
+process.env.INVENTORY_TABLE_NAME = 'Inventory';
 const { setStore, store } = await import('../server/routes/shared.mjs');
 const { jsonStore } = await import('../server/store/json-store.mjs');
 

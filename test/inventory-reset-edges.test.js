@@ -3,10 +3,7 @@ import { test } from 'node:test';
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
 import { fakeDb } from './fake-dynamodb.js';
 
-process.env.PRODUCTS_TABLE_NAME = 'Products';
-process.env.EVENTS_TABLE_NAME = 'Events';
-process.env.SCANS_TABLE_NAME = 'Scans';
-process.env.SETTINGS_TABLE_NAME = 'Settings';
+process.env.INVENTORY_TABLE_NAME = 'Inventory';
 const { handler } = await import('../server/aws-handler.mjs');
 
 const pk = 'HOME#primary';

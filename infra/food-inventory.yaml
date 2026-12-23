@@ -7,10 +7,11 @@ Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: GitHub Pages app -> Function URL/JWT -> Lambda -> DynamoDB Products/Events/Scans/Settings tables; Cognito SRP and hosted authorization-code login
+    arch: GitHub Pages app -> Function URL/JWT -> Lambda -> one DynamoDB inventory table; Cognito SRP and hosted authorization-code login
     must:
       - Keep browser AWS credentials out of the app; call only the JWT-protected API
       - Keep HOME#primary partition key stable unless all stored inventory is migrated
+      - Keep every inventory record in the single InventoryTable
     ref:
       - at: ../README.md
         has: Architecture choices, data access patterns, local use, scanner path, deployment steps
@@ -35,7 +36,7 @@ Conditions:
   HasExistingHouseholdUserPool: !Not [!Equals [!Ref ExistingHouseholdUserPoolId, '']]
   CreateHouseholdUserPool: !Equals [!Ref ExistingHouseholdUserPoolId, '']
 Resources:
-  ProductsTable:
+  InventoryTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -51,60 +52,8 @@ Resources:
         - AttributeName: sk
           KeyType: RANGE
       ProvisionedThroughput:
-        ReadCapacityUnits: 2
-        WriteCapacityUnits: 2
-      PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: false
-      DeletionProtectionEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-      Tags:
-        - Key: App
-          Value: pantry-food-inventory
-  EventsTable:
-    Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      AttributeDefinitions:
-        - AttributeName: pk
-          AttributeType: S
-        - AttributeName: sk
-          AttributeType: S
-      KeySchema:
-        - AttributeName: pk
-          KeyType: HASH
-        - AttributeName: sk
-          KeyType: RANGE
-      ProvisionedThroughput:
-        ReadCapacityUnits: 2
-        WriteCapacityUnits: 2
-      PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: false
-      DeletionProtectionEnabled: true
-      SSESpecification:
-        SSEEnabled: true
-      Tags:
-        - Key: App
-          Value: pantry-food-inventory
-  ScansTable:
-    Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      AttributeDefinitions:
-        - AttributeName: pk
-          AttributeType: S
-        - AttributeName: sk
-          AttributeType: S
-      KeySchema:
-        - AttributeName: pk
-          KeyType: HASH
-        - AttributeName: sk
-          KeyType: RANGE
-      ProvisionedThroughput:
-        ReadCapacityUnits: 2
-        WriteCapacityUnits: 2
+        ReadCapacityUnits: 8
+        WriteCapacityUnits: 8
       PointInTimeRecoverySpecification:
         PointInTimeRecoveryEnabled: false
       DeletionProtectionEnabled: true
@@ -113,32 +62,6 @@ Resources:
       TimeToLiveSpecification:
         AttributeName: expiresAt
         Enabled: true
-      Tags:
-        - Key: App
-          Value: pantry-food-inventory
-  SettingsTable:
-    Type: AWS::DynamoDB::Table
-    DeletionPolicy: Retain
-    UpdateReplacePolicy: Retain
-    Properties:
-      AttributeDefinitions:
-        - AttributeName: pk
-          AttributeType: S
-        - AttributeName: sk
-          AttributeType: S
-      KeySchema:
-        - AttributeName: pk
-          KeyType: HASH
-        - AttributeName: sk
-          KeyType: RANGE
-      ProvisionedThroughput:
-        ReadCapacityUnits: 2
-        WriteCapacityUnits: 2
-      PointInTimeRecoverySpecification:
-        PointInTimeRecoveryEnabled: false
-      DeletionProtectionEnabled: true
-      SSESpecification:
-        SSEEnabled: true
       Tags:
         - Key: App
           Value: pantry-food-inventory
@@ -263,7 +186,7 @@ Resources:
       com.aws.cloudformation.Context:
         why: Keeps the Lambda's table permissions in an attached managed policy
         must:
-          - Limit data access to the four inventory tables
+          - Limit data access to the inventory table
           - Keep condition checks restricted to transactional writes
     Properties:
       ManagedPolicyName: !Sub ${InventoryRuntimeNamePrefix}-InventoryTableAccess-live
@@ -279,18 +202,10 @@ Resources:
               - dynamodb:Query
               - dynamodb:UpdateItem
               - dynamodb:DeleteItem
-            Resource:
-              - !GetAtt ProductsTable.Arn
-              - !GetAtt EventsTable.Arn
-              - !GetAtt ScansTable.Arn
-              - !GetAtt SettingsTable.Arn
+            Resource: !GetAtt InventoryTable.Arn
           - Effect: Allow
             Action: dynamodb:ConditionCheckItem
-            Resource:
-              - !GetAtt ProductsTable.Arn
-              - !GetAtt EventsTable.Arn
-              - !GetAtt ScansTable.Arn
-              - !GetAtt SettingsTable.Arn
+            Resource: !GetAtt InventoryTable.Arn
             Condition:
               StringEquals:
                 dynamodb:EnclosingOperation: TransactWriteItems
@@ -335,10 +250,7 @@ Resources:
         LogGroup: !Ref InventoryLogGroup
       Environment:
         Variables:
-          PRODUCTS_TABLE_NAME: !Ref ProductsTable
-          EVENTS_TABLE_NAME: !Ref EventsTable
-          SCANS_TABLE_NAME: !Ref ScansTable
-          SETTINGS_TABLE_NAME: !Ref SettingsTable
+          INVENTORY_TABLE_NAME: !Ref InventoryTable
           SCANNER_TOKEN_SHA256: !Ref ScannerTokenSha256
           COGNITO_USER_POOL_ID: !If [HasExistingHouseholdUserPool, !Ref ExistingHouseholdUserPoolId, !Ref HouseholdUsers]
           COGNITO_CLIENT_ID: !Ref HouseholdWebClient
@@ -385,18 +297,9 @@ Resources:
       FunctionName: !Ref InventoryApiFunction
       Principal: '*'
 Outputs:
-  ProductsTableName:
-    Description: DynamoDB table containing product records.
-    Value: !Ref ProductsTable
-  EventsTableName:
-    Description: DynamoDB table containing stock history.
-    Value: !Ref EventsTable
-  ScansTableName:
-    Description: DynamoDB table containing pending, audit, expiration, and scan receipt records.
-    Value: !Ref ScansTable
-  SettingsTableName:
-    Description: DynamoDB table containing scanner and reset settings.
-    Value: !Ref SettingsTable
+  InventoryTableName:
+    Description: DynamoDB table containing all inventory records.
+    Value: !Ref InventoryTable
   ApiUrl:
     Description: Function URL for the inventory API. Use it as apiBaseUrl.
     Value: !GetAtt InventoryFunctionUrl.FunctionUrl

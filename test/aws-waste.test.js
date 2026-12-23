@@ -4,10 +4,7 @@ import { test } from 'node:test';
 import { DynamoDBDocumentClient, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { fakeDb } from './fake-dynamodb.js';
 
-process.env.PRODUCTS_TABLE_NAME = 'Products';
-process.env.EVENTS_TABLE_NAME = 'Events';
-process.env.SCANS_TABLE_NAME = 'Scans';
-process.env.SETTINGS_TABLE_NAME = 'Settings';
+process.env.INVENTORY_TABLE_NAME = 'Inventory';
 const token = 'e'.repeat(64);
 process.env.SCANNER_TOKEN_SHA256 = createHash('sha256').update(token).digest('hex');
 const { handler } = await import('../server/aws-handler.mjs');
@@ -289,7 +286,7 @@ test('a repeated Home Assistant waste event is a duplicate and removes only one 
   assert.deepEqual(JSON.parse(replay.body), { status: 'duplicate' });
   assert.equal(db.item('PRODUCT#0001').quantity, 1);
   assert.equal([...db.store.values()].filter(entry => entry.sk?.startsWith('EVENT#')).length, 1);
-  assert.ok(db.transactions.at(-1).some(item => item.ConditionCheck?.TableName === 'Settings'), 'the reset guard is part of the write');
+  assert.ok(db.transactions.at(-1).some(item => item.ConditionCheck?.TableName === 'Inventory'), 'the reset guard is part of the write');
 });
 
 test('the waste state view summarizes waste events and excludes ordinary stock history', async t => {

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import { handler } from '../server/aws-handler.mjs';
 import { updateValue } from './fake-dynamodb.js';
+
+process.env.INVENTORY_TABLE_NAME = 'Inventory';
+const { handler } = await import('../server/aws-handler.mjs');
 
 test('stopping Audit clears the scanner feed and resumes the previous destination', async t => {
   const token = 'a'.repeat(64);

@@ -3,10 +3,7 @@ import { test } from 'node:test';
 import { DynamoDBDocumentClient, GetCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { updateValue } from './fake-dynamodb.js';
 
-process.env.PRODUCTS_TABLE_NAME = 'Products';
-process.env.EVENTS_TABLE_NAME = 'Events';
-process.env.SCANS_TABLE_NAME = 'Scans';
-process.env.SETTINGS_TABLE_NAME = 'Settings';
+process.env.INVENTORY_TABLE_NAME = 'Inventory';
 const { handler } = await import('../server/aws-handler.mjs');
 
 test('editing a food updates its details without changing stock or location', async t => {
@@ -25,7 +22,7 @@ test('editing a food updates its details without changing stock or location', as
     assert(command instanceof TransactWriteCommand);
     const update = command.input.TransactItems.find(item => item.Update)?.Update;
     assert.ok(update);
-    assert.equal(update.TableName, 'Products');
+    assert.equal(update.TableName, 'Inventory');
     assert.match(update.ConditionExpression, /Id = /);
     savedProduct = { ...product };
     for (const name of Object.values(update.ExpressionAttributeNames)) {

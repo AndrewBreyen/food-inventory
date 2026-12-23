@@ -4,10 +4,7 @@ import { test } from 'node:test';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { fakeDb } from './fake-dynamodb.js';
 
-process.env.PRODUCTS_TABLE_NAME = 'Products';
-process.env.EVENTS_TABLE_NAME = 'Events';
-process.env.SCANS_TABLE_NAME = 'Scans';
-process.env.SETTINGS_TABLE_NAME = 'Settings';
+process.env.INVENTORY_TABLE_NAME = 'Inventory';
 process.env.COGNITO_USER_POOL_ID = 'us-east-1_test';
 process.env.COGNITO_CLIENT_ID = 'web-client';
 process.env.COGNITO_PAGES_CLIENT_ID = 'pages-client';

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
-import { handler } from '../server/aws-handler.mjs';
+process.env.INVENTORY_TABLE_NAME = 'Inventory';
+const { handler } = await import('../server/aws-handler.mjs');
 
 test('only an admin can clear inventory, and interrupted resets can finish without clearing new scans', async t => {
   const pk = 'HOME#primary';

@@ -3,10 +3,7 @@ import { test } from 'node:test';
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand } from '@aws-sdk/lib-dynamodb';
 import { fakeDb, updateValue } from './fake-dynamodb.js';
 
-process.env.PRODUCTS_TABLE_NAME = 'Products';
-process.env.EVENTS_TABLE_NAME = 'Events';
-process.env.SCANS_TABLE_NAME = 'Scans';
-process.env.SETTINGS_TABLE_NAME = 'Settings';
+process.env.INVENTORY_TABLE_NAME = 'Inventory';
 const { handler } = await import('../server/aws-handler.mjs');
 
 function productItem(overrides = {}) {
@@ -44,13 +41,13 @@ test('adding a scan writes stock and one event for the chosen location', async t
   assert.equal(body.event.delta, 2);
   assert.equal(body.event.location, 'Fridge');
 
-  const update = written.find(item => item.Update?.TableName === 'Products')?.Update;
+  const update = written.find(item => item.Update?.Key.sk === 'PRODUCT#0001')?.Update;
   assert.equal(updateValue(update, 'quantity'), 4);
   assert.match(update.ConditionExpression, /Revision/);
-  const event = written.find(item => item.Put?.TableName === 'Events')?.Put;
+  const event = written.find(item => item.Put?.Item.sk.startsWith('EVENT#'))?.Put;
   assert.equal(event.Item.delta, 2);
   assert.match(event.Item.sk, /^EVENT#.+#[0-9a-f-]+$/);
-  const guard = written.find(item => item.ConditionCheck?.TableName === 'Settings');
+  const guard = written.find(item => item.ConditionCheck?.Key.sk === 'SETTINGS#RESET');
   assert.ok(guard, 'the inventory reset guard is part of every write');
 });
 
@@ -87,9 +84,9 @@ test('removing takes one unit and deletes the product at zero', async t => {
   assert.equal(cleared.event.delta, -1);
 
   const ops = writes.at(-1);
-  assert.ok(ops.some(op => op.Delete?.TableName === 'Products'), 'the empty product is deleted');
-  assert.ok(ops.some(op => op.Delete?.TableName === 'Scans' && op.Delete.Key.sk === 'EXPIRATION#r1'));
-  assert.ok(ops.some(op => op.Put?.TableName === 'Events' && op.Put.Item.delta === -1));
+  assert.ok(ops.some(op => op.Delete?.Key.sk === 'PRODUCT#0001'), 'the empty product is deleted');
+  assert.ok(ops.some(op => op.Delete?.Key.sk === 'EXPIRATION#r1'));
+  assert.ok(ops.some(op => op.Put?.Item.sk.startsWith('EVENT#') && op.Put.Item.delta === -1));
 });
 
 test('a scan in Add mode with the expiration switch queues one prompt per scan', async t => {
@@ -223,7 +220,7 @@ test('an audit scan reports a match and adds it to the audit feed', async t => {
   assert.equal(body.auditScan.productName, 'Milk');
   assert.equal(Number.isNaN(Date.parse(body.auditScan.at)), false);
 
-  const feed = written.find(item => item.Put?.TableName === 'Scans')?.Put;
+  const feed = written.find(item => item.Put?.Item.sk.startsWith('AUDITSCAN#'))?.Put;
   assert.match(feed.Item.sk, /^AUDITSCAN#/);
   assert.ok(feed.Item.expiresAt > Date.now() / 1000);
   assert.equal(written.some(item => item.Update), false, 'a match does not touch the miss list');
@@ -247,12 +244,12 @@ test('an audit scan reports a miss and counts it', async t => {
   assert.equal(body.productName, undefined);
   assert.equal(body.auditScan.productName, undefined);
 
-  const absent = written.find(item => item.ConditionCheck?.TableName === 'Products');
+  const absent = written.find(item => item.ConditionCheck?.Key.sk === 'PRODUCT#0009');
   assert.ok(absent, 'the product must still be absent when the miss is recorded');
-  const miss = written.find(item => item.Update?.TableName === 'Scans')?.Update;
+  const miss = written.find(item => item.Update?.Key.sk === 'AUDIT#0009')?.Update;
   assert.equal(miss.Key.sk, 'AUDIT#0009');
   assert.match(miss.UpdateExpression, /ADD #uCount/);
-  assert.ok(written.find(item => item.Put?.TableName === 'Scans')?.Put.Item.sk.startsWith('AUDITSCAN#'));
+  assert.ok(written.find(item => item.Put?.Item.sk.startsWith('AUDITSCAN#')));
 });
 
 test('scans without a barcode and audits from an ended audit are rejected', async t => {

@@ -2,10 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { fakeDb, conditionalFailure, updateValue } from './fake-dynamodb.js';
 
-process.env.PRODUCTS_TABLE_NAME = 'Products';
-process.env.EVENTS_TABLE_NAME = 'Events';
-process.env.SCANS_TABLE_NAME = 'Scans';
-process.env.SETTINGS_TABLE_NAME = 'Settings';
+process.env.INVENTORY_TABLE_NAME = 'Inventory';
 const { handler } = await import('../server/aws-handler.mjs');
 
 const post = (rawPath, body) => handler({ rawPath, body: JSON.stringify(body), requestContext: { http: { method: 'POST' } } });
@@ -186,7 +183,7 @@ test('saving an expiration bumps revision and conditions on the revision read', 
     name: 'Milk', brand: 'Farm', barcode: '0001', expirationRequestId: 'r1', expirationDate: '2027-01-01',
   });
   assert.equal(response.statusCode, 201);
-  const update = db.transactions.at(-1).find(op => op.Update?.TableName === 'Products').Update;
+  const update = db.transactions.at(-1).find(op => op.Update?.Key.sk === 'PRODUCT#0001').Update;
   assert.match(update.ConditionExpression, /Revision/);
   assert.ok(Object.values(update.ExpressionAttributeValues).includes('rev-1'));
   const newRevision = updateValue(update, 'revision');
