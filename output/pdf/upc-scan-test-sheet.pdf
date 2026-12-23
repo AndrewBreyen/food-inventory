@@ -9,13 +9,14 @@ endobj
 << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >> >> /Contents 4 0 R >>
 endobj
 4 0 obj
-<< /Length 24860 >>
+<< /Length 25138 >>
 stream
 BT /F1 18 Tf 0 0 0 rg 24 754 Td (UPC-A scan test sheet) Tj ET
 BT /F2 8.5 Tf 0.27 0.27 0.27 rg 24 738 Td (12 sample UPC-A codes with valid check digits for testing the camera scanner. Print at 100% size) Tj ET
-BT /F2 8.5 Tf 0.27 0.27 0.27 rg 24 726 Td (\(do not use fit to page\) so the bars keep their proportions. Each code is valid; leading zeros are part of the code.) Tj ET
+BT /F2 8.5 Tf 0.27 0.27 0.27 rg 24 726 Td (\(do not use fit to page\) so the bars keep their proportions. Names are what Open Food Facts returns for each code.) Tj ET
 q [3 3] 0 d 0.6 0.6 0.6 RG 0.6 w 24 547.5 182.67 166.5 re S Q
 BT /F2 7.5 Tf 0.35 0.35 0.35 rg 31 700 Td (01 - UPC-A) Tj ET
+BT /F1 8 Tf 0 0 0 rg 31 688 Td (Alaska Peanut Butter - Creamy) Tj ET
 q 0 0 0 rg 43.59 605.1 1.51 66.45 re f Q
 q 0 0 0 rg 46.61 605.1 1.51 66.45 re f Q
 q 0 0 0 rg 52.65 614.16 3.02 57.39 re f Q
@@ -60,7 +61,7 @@ BT /F3 12.84 Tf 0 0 0 rg 162.83 588.48 Td (5) Tj ET
 BT /F3 12.84 Tf 0 0 0 rg 190.02 588.48 Td (2) Tj ET
 q [3 3] 0 d 0.6 0.6 0.6 RG 0.6 w 214.67 547.5 182.67 166.5 re S Q
 BT /F2 7.5 Tf 0.35 0.35 0.35 rg 221.67 700 Td (02 - UPC-A) Tj ET
-BT /F1 8 Tf 0 0 0 rg 221.67 688 Td (Coca-Cola Classic) Tj ET
+BT /F1 8 Tf 0 0 0 rg 221.67 688 Td (Coca-Cola Classic \(OFF: Cans\)) Tj ET
 q 0 0 0 rg 234.26 605.1 1.51 66.45 re f Q
 q 0 0 0 rg 237.28 605.1 1.51 66.45 re f Q
 q 0 0 0 rg 243.32 614.16 3.02 57.39 re f Q
@@ -328,6 +329,7 @@ BT /F3 12.84 Tf 0 0 0 rg 162.83 239.48 Td (2) Tj ET
 BT /F3 12.84 Tf 0 0 0 rg 190.02 239.48 Td (3) Tj ET
 q [3 3] 0 d 0.6 0.6 0.6 RG 0.6 w 214.67 198.5 182.67 166.5 re S Q
 BT /F2 7.5 Tf 0.35 0.35 0.35 rg 221.67 351 Td (08 - UPC-A) Tj ET
+BT /F1 8 Tf 0 0 0 rg 221.67 339 Td (erytritol \(OFF match\)) Tj ET
 q 0 0 0 rg 234.26 256.1 1.51 66.45 re f Q
 q 0 0 0 rg 237.28 256.1 1.51 66.45 re f Q
 q 0 0 0 rg 243.32 265.16 3.02 57.39 re f Q
@@ -372,6 +374,7 @@ BT /F3 12.84 Tf 0 0 0 rg 353.5 239.48 Td (0) Tj ET
 BT /F3 12.84 Tf 0 0 0 rg 380.69 239.48 Td (0) Tj ET
 q [3 3] 0 d 0.6 0.6 0.6 RG 0.6 w 405.33 198.5 182.67 166.5 re S Q
 BT /F2 7.5 Tf 0.35 0.35 0.35 rg 412.33 351 Td (09 - UPC-A) Tj ET
+BT /F1 8 Tf 0 0 0 rg 412.33 339 Td (Turkey Gouda On Ciabatta) Tj ET
 q 0 0 0 rg 424.93 256.1 1.51 66.45 re f Q
 q 0 0 0 rg 427.95 256.1 1.51 66.45 re f Q
 q 0 0 0 rg 433.99 265.16 1.51 57.39 re f Q
@@ -416,6 +419,7 @@ BT /F3 12.84 Tf 0 0 0 rg 544.17 239.48 Td (9) Tj ET
 BT /F3 12.84 Tf 0 0 0 rg 571.35 239.48 Td (3) Tj ET
 q [3 3] 0 d 0.6 0.6 0.6 RG 0.6 w 24 24 182.67 166.5 re S Q
 BT /F2 7.5 Tf 0.35 0.35 0.35 rg 31 176.5 Td (10 - UPC-A) Tj ET
+BT /F1 8 Tf 0 0 0 rg 31 164.5 Td (Peanut Butter Crunch) Tj ET
 q 0 0 0 rg 43.59 81.6 1.51 66.45 re f Q
 q 0 0 0 rg 46.61 81.6 1.51 66.45 re f Q
 q 0 0 0 rg 51.14 90.66 3.02 57.39 re f Q
@@ -564,11 +568,11 @@ xref
 0000000058 00000 n 
 0000000115 00000 n 
 0000000261 00000 n 
-0000025173 00000 n 
-0000025248 00000 n 
-0000025345 00000 n 
+0000025451 00000 n 
+0000025526 00000 n 
+0000025623 00000 n 
 trailer
 << /Size 8 /Root 1 0 R >>
 startxref
-25413
+25691
 %%EOF
