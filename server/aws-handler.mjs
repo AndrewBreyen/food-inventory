@@ -3,7 +3,6 @@ import { productLookupRoute, productsRoute } from './routes/products.mjs';
 import { scansRoute, stockRoute } from './routes/scans.mjs';
 import { stateRoute } from './routes/state.mjs';
 import { authorizedScanner, json, reset, scannerPath, storeWriter } from './routes/shared.mjs';
-import { inventoryWritesPaused, WRITES_PAUSED_ERROR } from './write-pause.mjs';
 
 export const handler = async event => {
   try {
@@ -16,7 +15,6 @@ export const handler = async event => {
       return json(400, { error: 'Request body must be a JSON object.' });
     }
     const writesInventory = method === 'POST' && (scannerRequest || ['/api/products', '/api/scans', '/api/stock'].includes(path));
-    if (writesInventory && inventoryWritesPaused()) return json(503, { error: WRITES_PAUSED_ERROR });
     if (method === 'POST' && path === '/api/scans' && input.action === 'delete_all_inventory') {
       return await inventoryResetRoute(event, input);
     }

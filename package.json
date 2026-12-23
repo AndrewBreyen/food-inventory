@@ -24,8 +24,6 @@
     "android:install": "npm run android:build && adb install -r android/app/build/outputs/apk/debug/app-debug.apk",
     "start": "node server/index.mjs",
     "check:dynamo": "node scripts/dynamo-driver-check.mjs",
-    "migrate:dynamo": "node scripts/migrate-dynamodb-tables.mjs",
-    "restore:dynamo": "node scripts/restore-dynamodb-table.mjs",
     "package:lambda": "rm -rf .build/lambda && mkdir -p .build/lambda && esbuild server/lambda-entry.mjs --bundle --platform=node --target=node22 --format=cjs --outfile=.build/lambda/index.js && cp server/lambda-package.json .build/lambda/package.json && cd .build/lambda && rm -f ../../inventory-api.zip && zip -q -r ../../inventory-api.zip ."
   },
   "dependencies": {

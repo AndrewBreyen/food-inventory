@@ -11,7 +11,6 @@ import { readBody } from './read-body.mjs';
 import { stateRoute } from './routes/state.mjs';
 import { jsonReset } from './store/json-reset.mjs';
 import { jsonStore } from './store/json-store.mjs';
-import { inventoryWritesPaused, WRITES_PAUSED_ERROR } from './write-pause.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dataFile = join(root, 'data', 'inventory.json');
@@ -82,8 +81,6 @@ const server = createServer(async (req, res) => {
     if (method === 'GET' && path === '/api/health') return await respond(res, json(200, { ok: true }));
     if (method === 'GET' && path === '/api/state') return await respond(res, await stateRoute(event));
     if (method === 'GET' && path.startsWith('/api/products/lookup/')) return await respond(res, await productLookupRoute(path));
-    const writesInventory = method === 'POST' && ['/api/products', '/api/scans', '/api/stock'].includes(path);
-    if (writesInventory && inventoryWritesPaused()) return await respond(res, json(503, { error: WRITES_PAUSED_ERROR }));
     if (method === 'POST' && path === '/api/scans' && input.action === 'delete_all_inventory') {
       return await respond(res, await inventoryResetRoute(event, input));
     }

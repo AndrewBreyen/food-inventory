@@ -3,21 +3,21 @@ import { test } from 'node:test';
 import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { dynamoStore } from '../server/store/dynamo-store.mjs';
 
-const tables = { products: 'Products', events: 'Events', scans: 'Scans', settings: 'Settings' };
+const table = 'Inventory';
 
 test('an unknown operation is refused before it reaches DynamoDB', async () => {
   const sent = [];
   const client = { send: async command => { sent.push(command); return {}; } };
-  const store = dynamoStore(client, tables, 'HOME#primary');
+  const store = dynamoStore(client, table, 'HOME#primary');
 
   await assert.rejects(store.write([{ type: 'magic', sk: 'PRODUCT#0001' }]), /Unknown store operation: magic/);
   assert.deepEqual(sent, []);
 });
 
-test('the batch becomes one transaction, in order', async () => {
+test('the batch becomes one transaction, in order, all in the inventory table', async () => {
   const sent = [];
   const client = { send: async command => { sent.push(command); return {}; } };
-  const store = dynamoStore(client, tables, 'HOME#primary');
+  const store = dynamoStore(client, table, 'HOME#primary');
 
   await store.write([
     { type: 'put', sk: 'PRODUCT#0001', item: { name: 'Milk' }, if: { exists: false } },
@@ -28,37 +28,25 @@ test('the batch becomes one transaction, in order', async () => {
 
   const items = sent[0].input.TransactItems;
   assert.equal(items.length, 4);
-  assert.equal(items[0].Put.TableName, 'Products');
+  assert.equal(items[0].Put.TableName, 'Inventory');
   assert.equal(items[0].Put.Item.pk, 'HOME#primary');
   assert.match(items[0].Put.ConditionExpression, /attribute_not_exists/);
-  assert.equal(items[1].Update.TableName, 'Scans');
+  assert.equal(items[1].Update.TableName, 'Inventory');
   assert.match(items[1].Update.ConditionExpression, /Revision/);
-  assert.equal(items[2].Delete.TableName, 'Scans');
-  assert.equal(items[3].ConditionCheck.TableName, 'Settings');
+  assert.equal(items[2].Delete.TableName, 'Inventory');
+  assert.equal(items[3].ConditionCheck.TableName, 'Inventory');
 });
 
-test('one table mode sends every record type to the same table', async () => {
+test('reads, history queries, and updates use the same table', async () => {
   const sent = [];
   const client = { send: async command => { sent.push(command); return {}; } };
-  const store = dynamoStore(client, { single: 'Inventory' }, 'HOME#primary');
-
-  await store.write([
-    { type: 'put', sk: 'PRODUCT#0001', item: { name: 'Milk' }, if: { exists: false } },
-    { type: 'put', sk: 'EVENT#2026-01-01T00:00:00.000Z#1', item: { delta: 1 } },
-    { type: 'update', sk: 'PENDING#0001', set: { count: 1 } },
-    { type: 'update', sk: 'SETTINGS#SCANNER', set: { mode: 'add' } },
-    { type: 'check', sk: 'SETTINGS#RESET', if: { exists: false } },
-  ]);
-  assert.deepEqual(
-    sent[0].input.TransactItems.map(item => (item.Put ?? item.Update ?? item.Delete ?? item.ConditionCheck).TableName),
-    ['Inventory', 'Inventory', 'Inventory', 'Inventory', 'Inventory'],
-  );
+  const store = dynamoStore(client, table, 'HOME#primary');
 
   await store.readOne({ pk: 'HOME#primary', sk: 'PRODUCT#0001' });
   await store.readMany('PRODUCT#');
   await store.recentEvents(5, new Date().toISOString());
   await store.update({ sk: 'PRODUCT#0001' }, { set: { name: 'Oat milk' } });
-  assert.deepEqual(sent.slice(1).map(command => command.input.TableName), ['Inventory', 'Inventory', 'Inventory', 'Inventory']);
+  assert.deepEqual(sent.map(command => command.input.TableName), ['Inventory', 'Inventory', 'Inventory', 'Inventory']);
 });
 
 test('scanner events are filtered before the limit and keep paging past app activity', async () => {
@@ -72,7 +60,7 @@ test('scanner events are filtered before the limit and keep paging past app acti
     assert.equal(command.input.Limit, undefined);
     return pages[calls++];
   } };
-  const store = dynamoStore(client, tables, 'HOME#primary');
+  const store = dynamoStore(client, table, 'HOME#primary');
   const events = await store.recentEvents(2, '2026-11-28T12:00:30.000Z', { source: 'scanner' });
   assert.deepEqual(events.map(event => event.id), ['s1', 's2']);
   assert.equal(calls, 2);

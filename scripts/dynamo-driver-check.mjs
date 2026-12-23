@@ -91,9 +91,7 @@ try {
   setup = dryRun ? await fakeTables() : await dynamoTables();
   const doc = setup.doc;
 
-  for (const name of ['PRODUCTS_TABLE_NAME', 'EVENTS_TABLE_NAME', 'SCANS_TABLE_NAME', 'SETTINGS_TABLE_NAME']) delete process.env[name];
   process.env.INVENTORY_TABLE_NAME = names.inventory;
-  delete process.env.INVENTORY_WRITES_PAUSED;
   const { handler } = await import('../server/aws-handler.mjs');
 
   const request = async (method, path, { body, query, admin = false } = {}) => {

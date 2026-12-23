@@ -1,13 +1,12 @@
 import { GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { conditionExpression, updateExpression } from './operations.mjs';
-import { tableFor } from './table-names.mjs';
 
 // The storage layer that the routes call. This driver turns the shared
 // operations into DynamoDB commands; the JSON driver applies the same
 // operations to one file.
-export function dynamoStore(client, tables, home) {
+export function dynamoStore(client, table, home) {
   const transactionItem = (operation, condition) => {
-    const TableName = tableFor(tables, operation.sk);
+    const TableName = table;
     const Key = { pk: home, sk: operation.sk };
     const ConditionExpression = condition.text || undefined;
     const names = Object.keys(condition.names).length ? condition.names : undefined;
@@ -35,14 +34,14 @@ export function dynamoStore(client, tables, home) {
   };
 
   const readOne = async ({ pk, sk }, { consistentRead = true } = {}) =>
-    (await client.send(new GetCommand({ TableName: tableFor(tables, sk), Key: { pk, sk }, ConsistentRead: consistentRead }))).Item;
+    (await client.send(new GetCommand({ TableName: table, Key: { pk, sk }, ConsistentRead: consistentRead }))).Item;
 
   async function readMany(prefix, { consistentRead = true } = {}) {
     const Items = [];
     let ExclusiveStartKey;
     do {
       const page = await client.send(new QueryCommand({
-        TableName: tableFor(tables, prefix),
+        TableName: table,
         KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
         ExpressionAttributeValues: { ':pk': home, ':prefix': prefix },
         ConsistentRead: consistentRead,
@@ -60,7 +59,7 @@ export function dynamoStore(client, tables, home) {
     const cursor = Date.parse(since);
     const start = Number.isFinite(cursor) ? new Date(Math.max(0, Math.min(cursor, Date.now()) - 20_000)).toISOString() : null;
     const query = {
-      TableName: tableFor(tables, 'EVENT#'),
+      TableName: table,
       KeyConditionExpression: start ? 'pk = :pk AND sk BETWEEN :start AND :end' : 'pk = :pk AND begins_with(sk, :prefix)',
       ExpressionAttributeValues: start ? { ':pk': home, ':start': `EVENT#${start}#`, ':end': 'EVENT$' } : { ':pk': home, ':prefix': 'EVENT#' },
       ConsistentRead: false,
@@ -96,7 +95,7 @@ export function dynamoStore(client, tables, home) {
     const condition = conditionExpression(change.if);
     const expression = updateExpression(change);
     const { Attributes } = await client.send(new UpdateCommand({
-      TableName: tableFor(tables, sk),
+      TableName: table,
       Key: { pk: home, sk },
       UpdateExpression: expression.text,
       ConditionExpression: condition.text || undefined,

@@ -3,7 +3,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { inventoryReset, isInventoryAdmin as dynamoAdminCheck } from '../inventory-reset.mjs';
 import { dynamoStore } from '../store/dynamo-store.mjs';
-import { resolveTables } from '../store/table-names.mjs';
+import { resolveTable } from '../store/table-names.mjs';
 import { scanLocation } from '../../src/locations.js';
 import { legacyAuditId, scanModes } from '../../src/scan-commands.js';
 
@@ -21,14 +21,14 @@ export function requestOrigin(event) {
 export const home = 'HOME#primary';
 export const scannerModeKey = { pk: home, sk: 'SETTINGS#SCANNER' };
 
-export const tables = resolveTables();
+export const tableName = resolveTable();
 
 export const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
-const dynamoReset = inventoryReset(db, tables, home, scannerModeKey);
+const dynamoReset = inventoryReset(db, tableName, home, scannerModeKey);
 
 // A process uses one backend. Lambda keeps DynamoDB and the DynamoDB reset;
 // the local server swaps in the JSON file driver before it starts to serve.
-let backend = dynamoStore(db, tables, home);
+let backend = dynamoStore(db, tableName, home);
 let resetBackend = dynamoReset;
 let adminCheck = dynamoAdminCheck;
 export function setStore(next) { backend = next; }

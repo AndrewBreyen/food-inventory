@@ -2,12 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { fakeDb } from './fake-dynamodb.js';
-import { WRITES_PAUSED_ERROR } from '../server/write-pause.mjs';
 
 process.env.INVENTORY_TABLE_NAME = 'Inventory';
-for (const name of ['PRODUCTS_TABLE_NAME', 'EVENTS_TABLE_NAME', 'SCANS_TABLE_NAME', 'SETTINGS_TABLE_NAME', 'INVENTORY_WRITES_PAUSED']) {
-  delete process.env[name];
-}
 const token = 'f'.repeat(64);
 process.env.SCANNER_TOKEN_SHA256 = createHash('sha256').update(token).digest('hex');
 const { handler } = await import('../server/aws-handler.mjs');
@@ -82,30 +78,3 @@ test('the inventory reset uses the one table for progress, settings, and deleted
   assert.ok(db.calls.every(call => call.tableName === 'Inventory'));
 });
 
-test('the write pause refuses every inventory write and keeps state reads available', async t => {
-  const db = fakeDb({
-    'PRODUCT#0001': product,
-    'SETTINGS#SCANNER': { pk, sk: 'SETTINGS#SCANNER', mode: 'add', location: 'Fridge', auditId: 'legacy' },
-  });
-  db.install(t);
-  process.env.INVENTORY_WRITES_PAUSED = 'true';
-  t.after(() => { delete process.env.INVENTORY_WRITES_PAUSED; });
-
-  assert.equal((await getState()).statusCode, 200);
-  const callsAfterRead = db.calls.length;
-  const scanner = await post('/api/integrations/home-assistant/scans',
-    { barcode: '0001', eventId: '01M8G1EF6TPQT2351TT9YEWDA1' }, { headers: { authorization: `Bearer ${token}` } });
-  const responses = [
-    scanner,
-    await post('/api/products', { barcode: '0002', name: 'Oats', quantity: 1, location: 'Cabinets' }),
-    await post('/api/scans', { action: 'add', barcode: '0001', location: 'Fridge' }),
-    await post('/api/stock', { productId: '0001', delta: 1, location: 'Fridge' }),
-    await post('/api/scans', { action: 'delete_all_inventory', confirmation: 'DELETE ALL', id: resetId, previousId: null }, { admin: true }),
-  ];
-  for (const response of responses) {
-    assert.equal(response.statusCode, 503);
-    assert.deepEqual(JSON.parse(response.body), { error: WRITES_PAUSED_ERROR });
-  }
-  assert.equal(db.transactions.length, 0);
-  assert.equal(db.calls.length, callsAfterRead, 'paused writes do not touch the database');
-});
