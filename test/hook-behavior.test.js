@@ -100,10 +100,24 @@ export const __feedbackState = { calls: [] };
 export function scanFeedback(ok = true) { __feedbackState.calls.push(ok); }
 `;
 
+const mlkitStub = `
+export const __mlkitState = { scans: [], results: [] };
+export const BarcodeFormat = { UpcA: 'UPC_A', UpcE: 'UPC_E', Ean13: 'EAN_13', Ean8: 'EAN_8', Code128: 'CODE_128', QrCode: 'QR_CODE' };
+export const BarcodeScanner = {
+  async scan(options) {
+    __mlkitState.scans.push(options);
+    const result = __mlkitState.results.shift();
+    if (result instanceof Error) throw result;
+    return result || { barcodes: [] };
+  },
+};
+`;
+
 const stubs = {
   react: reactStub,
   'react/jsx-runtime': jsxStub,
   '@capacitor/core': capacitorStub,
+  '@capacitor-mlkit/barcode-scanning': mlkitStub,
   'test:api': apiStub,
   'test:feedback': feedbackStub,
 };
@@ -111,6 +125,7 @@ const stubs = {
 const entry = `
 export { useScanAction } from './src/hooks/useScanAction.js';
 export { useHardwareScanner } from './src/hooks/useHardwareScanner.js';
+export { useCameraScanner } from './src/hooks/useCameraScanner.js';
 export { useScanner } from './src/hooks/useScanner.js';
 export { useScannerEvents } from './src/hooks/useScannerEvents.js';
 export { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';
@@ -119,6 +134,7 @@ export { WasteDialog } from './src/components/scanning/WasteDialog.jsx';
 export { CameraDialog } from './src/components/scanning/CameraDialog.jsx';
 export { __createRuntime } from 'react';
 export { __capacitorState } from '@capacitor/core';
+export { __mlkitState } from '@capacitor-mlkit/barcode-scanning';
 export { __apiState, __setCloudAuth } from 'test:api';
 export { __feedbackState } from 'test:feedback';
 `;
@@ -152,9 +168,9 @@ async function load() {
 }
 
 const {
-  useScanAction, useHardwareScanner, useScanner, useScannerEvents, ScannerModeDialog, ScanToggles, WasteDialog, CameraDialog,
+  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ScanToggles, WasteDialog, CameraDialog,
   __createRuntime: createRuntime, __apiState: apiState, __setCloudAuth: setCloudAuth,
-  __feedbackState: feedbackState, __capacitorState: capacitorState,
+  __feedbackState: feedbackState, __capacitorState: capacitorState, __mlkitState: mlkitState,
 } = await load();
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -730,4 +746,101 @@ test('camera dialog switch button cycles to the next video input camera', async 
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
     else delete globalThis.window;
   }
+});
+
+test('native camera scanner sends scanned barcodes and keeps the web dialog for browsers', async () => {
+  capacitorState.platform = 'ios';
+  capacitorState.native = true;
+  mlkitState.scans = [];
+  mlkitState.results = [{ barcodes: [{ rawValue: '036000291452' }] }];
+  const scans = [];
+  const web = [];
+  const errors = [];
+  const { result } = renderHook(useCameraScanner, {
+    onScan: code => scans.push(code),
+    continuous: false,
+    openWebCamera: () => web.push('web'),
+    setError: message => { if (message) errors.push(message); },
+  });
+  await result.openCamera();
+  assert.deepEqual(mlkitState.scans[0], {
+    formats: ['UPC_A', 'UPC_E', 'EAN_13', 'EAN_8', 'CODE_128', 'QR_CODE'],
+    autoZoom: true,
+  });
+  assert.deepEqual(scans, ['036000291452']);
+  assert.deepEqual(web, []);
+  assert.deepEqual(errors, []);
+
+  capacitorState.platform = 'web';
+  capacitorState.native = false;
+  mlkitState.scans = [];
+  await result.openCamera();
+  assert.deepEqual(mlkitState.scans, []);
+  assert.deepEqual(web, ['web']);
+});
+
+test('native camera scanner stays open in Audit mode until canceled', async () => {
+  capacitorState.platform = 'android';
+  capacitorState.native = true;
+  mlkitState.scans = [];
+  mlkitState.results = [
+    { barcodes: [{ rawValue: '111' }] },
+    { barcodes: [{ rawValue: '222' }] },
+    new Error('scan canceled.'),
+  ];
+  const scans = [];
+  const web = [];
+  const errors = [];
+  const { result } = renderHook(useCameraScanner, {
+    onScan: code => scans.push(code),
+    continuous: true,
+    openWebCamera: () => web.push('web'),
+    setError: message => { if (message) errors.push(message); },
+  });
+  await result.openCamera();
+  assert.deepEqual(scans, ['111', '222']);
+  assert.equal(mlkitState.scans.length, 3);
+  assert.deepEqual(web, []);
+  assert.deepEqual(errors, []);
+});
+
+test('native camera scanner reports errors and falls back to the web dialog when the scanner is missing', async () => {
+  capacitorState.platform = 'android';
+  capacitorState.native = true;
+  const scans = [];
+  const web = [];
+  const errors = [];
+  const { result } = renderHook(useCameraScanner, {
+    onScan: code => scans.push(code),
+    continuous: false,
+    openWebCamera: () => web.push('web'),
+    setError: message => { if (message) errors.push(message); },
+  });
+
+  mlkitState.scans = [];
+  mlkitState.results = [new Error('User denied access to camera.')];
+  await result.openCamera();
+  assert.deepEqual(errors, ['Allow camera access in your device settings, then try again.']);
+  assert.deepEqual(web, []);
+
+  errors.length = 0;
+  mlkitState.results = [new Error('No capture device available.')];
+  await result.openCamera();
+  assert.deepEqual(errors, ['No camera was found. Use the scan field or manual entry instead.']);
+
+  errors.length = 0;
+  mlkitState.results = [new Error('The scan failed.')];
+  await result.openCamera();
+  assert.deepEqual(errors, ['The camera could not open. Try again, or use the scan field.']);
+
+  errors.length = 0;
+  mlkitState.results = [new Error('The Google Barcode Scanner Module is not available. You must install it first using the installGoogleBarcodeScannerModule method.')];
+  await result.openCamera();
+  assert.deepEqual(web, ['web']);
+  assert.deepEqual(errors, []);
+
+  mlkitState.results = [{ barcodes: [] }];
+  await result.openCamera();
+  assert.deepEqual(scans, []);
+  assert.equal(errors.length, 0);
 });
