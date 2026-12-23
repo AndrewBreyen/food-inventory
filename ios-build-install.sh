@@ -33,6 +33,12 @@ if [[ -z "$device" || -z "$team" ]]; then
   exit 2
 fi
 
+# Install dependencies when missing, or when package-lock.json changed since the last install.
+if [ ! -f node_modules/.package-lock.json ] || [ package-lock.json -nt node_modules/.package-lock.json ]; then
+  printf 'Dependencies changed. Running npm ci...\n'
+  npm ci
+fi
+
 if ! grep -q 'func handle(openURL:' node_modules/@capacitor/ios/Sources/Capacitor/CAPSceneDelegateProxy.swift 2>/dev/null; then
   printf 'The installed @capacitor/ios package is not Capacitor 9.2. Run npm ci, then try again.\n' >&2
   exit 1
