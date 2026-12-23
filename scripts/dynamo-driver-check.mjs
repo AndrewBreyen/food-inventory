@@ -1,20 +1,20 @@
 // Runs the real Lambda handler and the DynamoDB driver through add, edit,
-// stock, scan, and clear inventory, then deletes the tables it used.
+// stock, scan, and clear inventory, then deletes the table it used.
 //
 //   npm run check:dynamo              one throwaway DynamoDB table
 //   DRY_RUN=1 npm run check:dynamo    the in-memory fake, no AWS calls
 //
 // The DynamoDB mode needs AWS credentials that can create, read, write, and
 // delete the `pantry-driver-check-*` table. Household data is never touched.
-// Set KEEP_TABLES=1 to leave the tables for inspection.
+// Set KEEP_TABLES=1 to leave the table for inspection.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 
 const region = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || 'us-east-1';
 const dryRun = process.env.DRY_RUN === '1';
-const keepTables = process.env.KEEP_TABLES === '1' && !dryRun;
+const keepTable = process.env.KEEP_TABLES === '1' && !dryRun;
 const suffix = `${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
-const names = { inventory: dryRun ? 'Inventory' : `pantry-driver-check-${suffix}` };
+const tableName = dryRun ? 'Inventory' : `pantry-driver-check-${suffix}`;
 
 if (!dryRun && (!process.env.AWS_ACCESS_KEY_ID || !process.env.AWS_SECRET_ACCESS_KEY)) {
   throw new Error('Set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY first, or run with DRY_RUN=1.');
@@ -24,10 +24,9 @@ const results = [];
 let failed = null;
 let setup = null;
 
-async function dynamoTables() {
+async function dynamoTable() {
   const { CreateTableCommand, DeleteTableCommand, DescribeTableCommand, DynamoDBClient } = await import('@aws-sdk/client-dynamodb');
   const client = new DynamoDBClient({ region });
-  const tableName = names.inventory;
   await client.send(new CreateTableCommand({
     TableName: tableName,
     AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }, { AttributeName: 'sk', AttributeType: 'S' }],
@@ -53,7 +52,7 @@ async function dynamoTables() {
   };
 }
 
-async function fakeTables() {
+async function fakeTable() {
   const { DynamoDBDocumentClient } = await import('@aws-sdk/lib-dynamodb');
   const { fakeDb } = await import('../test/fake-dynamodb.js');
   const fake = fakeDb();
@@ -88,10 +87,10 @@ function check(name, condition, detail) {
 }
 
 try {
-  setup = dryRun ? await fakeTables() : await dynamoTables();
+  setup = dryRun ? await fakeTable() : await dynamoTable();
   const doc = setup.doc;
 
-  process.env.INVENTORY_TABLE_NAME = names.inventory;
+  process.env.INVENTORY_TABLE_NAME = tableName;
   const { handler } = await import('../server/aws-handler.mjs');
 
   const request = async (method, path, { body, query, admin = false } = {}) => {
@@ -117,7 +116,7 @@ try {
 
   let snapshot = await state();
   check('product is in the table', snapshot.products.length === 1 && snapshot.products[0].name === 'Driver Check Cereal',
-    `${snapshot.products.length} products, ${await countRows(doc, names.inventory, 'PRODUCT#')} product rows`);
+    `${snapshot.products.length} products, ${await countRows(doc, tableName, 'PRODUCT#')} product rows`);
 
   const edited = await request('POST', '/api/products', {
     body: { productId: barcode, barcode, name: 'Driver Check Cereal v2', brand: 'Test', quantity: 2, location: 'Cabinets', unit: 'item' },
@@ -146,7 +145,7 @@ try {
   snapshot = await state();
   const scannedProduct = snapshot.products.find(product => product.barcode === scanBarcode);
   check('scan adds stock', scanned.status === 200 && scannedProduct?.quantity === 3,
-    `status ${scanned.status}, quantity ${scannedProduct?.quantity}, ${await countRows(doc, names.inventory, 'EVENT#')} history rows`);
+    `status ${scanned.status}, quantity ${scannedProduct?.quantity}, ${await countRows(doc, tableName, 'EVENT#')} history rows`);
 
   const resetId = randomUUID();
   let cleared = false;
@@ -165,13 +164,13 @@ try {
   check('clear inventory', cleared && snapshot.products.length === 0 && snapshot.pendingScans.length === 0,
     `${batches} batches, ${snapshot.products.length} products, ${resetState.inventoryReset?.id === resetId ? 'reset id matches' : 'reset id differs'}`);
   check('the table has no stock records after the clear',
-    await countRows(doc, names.inventory, 'PRODUCT#') === 0 && await countRows(doc, names.inventory, 'EVENT#') === 0,
+    await countRows(doc, tableName, 'PRODUCT#') === 0 && await countRows(doc, tableName, 'EVENT#') === 0,
     'no product or history rows left');
 } catch (error) {
   failed = error;
   console.error(`FAIL ${error.message}`);
 } finally {
-  if (keepTables) console.log(`Kept tables: ${Object.values(names).join(', ')}`);
+  if (keepTable) console.log(`Kept table: ${tableName}`);
   else await setup?.cleanup?.();
 }
 

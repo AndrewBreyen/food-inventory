@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fakeDb } from './fake-dynamodb.js';
 
@@ -78,3 +79,15 @@ test('the inventory reset uses the one table for progress, settings, and deleted
   assert.ok(db.calls.every(call => call.tableName === 'Inventory'));
 });
 
+test('the stack template defines only the single inventory table', () => {
+  const template = readFileSync(new URL('../infra/food-inventory.yaml', import.meta.url), 'utf8');
+  assert.equal((template.match(/Type: AWS::DynamoDB::Table/g) || []).length, 1);
+  assert.match(template, /^ {2}InventoryTable:/m);
+  for (const removed of [
+    'ProductsTable', 'EventsTable', 'ScansTable', 'SettingsTable',
+    'InventoryStorageMode', 'WritesPaused', 'UseSingleTable',
+    'PRODUCTS_TABLE_NAME', 'EVENTS_TABLE_NAME', 'SCANS_TABLE_NAME', 'SETTINGS_TABLE_NAME', 'INVENTORY_WRITES_PAUSED',
+  ]) {
+    assert.doesNotMatch(template, new RegExp(`\\b${removed}\\b`), removed);
+  }
+});

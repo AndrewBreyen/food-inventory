@@ -6,24 +6,23 @@ import { conditionExpression, updateExpression } from './operations.mjs';
 // operations to one file.
 export function dynamoStore(client, table, home) {
   const transactionItem = (operation, condition) => {
-    const TableName = table;
     const Key = { pk: home, sk: operation.sk };
     const ConditionExpression = condition.text || undefined;
     const names = Object.keys(condition.names).length ? condition.names : undefined;
     const values = Object.keys(condition.values).length ? condition.values : undefined;
     if (operation.type === 'check') {
-      return { ConditionCheck: { TableName, Key, ConditionExpression, ExpressionAttributeNames: names, ExpressionAttributeValues: values } };
+      return { ConditionCheck: { TableName: table, Key, ConditionExpression, ExpressionAttributeNames: names, ExpressionAttributeValues: values } };
     }
     if (operation.type === 'delete') {
-      return { Delete: { TableName, Key, ConditionExpression, ExpressionAttributeNames: names, ExpressionAttributeValues: values } };
+      return { Delete: { TableName: table, Key, ConditionExpression, ExpressionAttributeNames: names, ExpressionAttributeValues: values } };
     }
     if (operation.type === 'put') {
-      return { Put: { TableName, Item: { pk: home, sk: operation.sk, ...operation.item }, ConditionExpression, ExpressionAttributeNames: names, ExpressionAttributeValues: values } };
+      return { Put: { TableName: table, Item: { pk: home, sk: operation.sk, ...operation.item }, ConditionExpression, ExpressionAttributeNames: names, ExpressionAttributeValues: values } };
     }
     if (operation.type === 'update') {
       const update = updateExpression(operation);
       return { Update: {
-        TableName, Key,
+        TableName: table, Key,
         UpdateExpression: update.text,
         ConditionExpression,
         ExpressionAttributeNames: { ...names, ...update.names },

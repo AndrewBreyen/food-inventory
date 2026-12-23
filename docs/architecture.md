@@ -19,7 +19,7 @@ This model suits a small household and key-based lookups. If expiration tracking
 
 ## Retired old tables
 
-The stack used to define four separate tables: `Products`, `Events`, `Scans`, and `Settings`. The template now defines only `InventoryTable`. Older deploys left the four old tables in AWS because they were retained. Turn off deletion protection on each old table and delete it. A retained table still uses 8 capacity units.
+The stack used to define four separate tables: `Products`, `Events`, `Scans`, and `Settings`. The template now defines only `InventoryTable`. Older deploys left the four old tables in AWS because they were retained. Turn off deletion protection on each old table and delete it. Each old table used 2 read and 2 write units, so deleting all four frees 8 read and 8 write units.
 
 ## Free tier
 
