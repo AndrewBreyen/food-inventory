@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { api, cloudAuth } from '../services/api.js';
+import { apiPath, defaultSpaceId } from '../spaces.js';
 
 // Polls the audit feed while the scanner is in audit mode.
-export function useAuditFeed({ auditing, applyAudit, auditIdRef }) {
+export function useAuditFeed({ spaceId = defaultSpaceId, auditing, applyAudit, auditIdRef }) {
   const [error, setError] = useState(false);
 
   useEffect(() => {
@@ -14,7 +15,7 @@ export function useAuditFeed({ auditing, applyAudit, auditIdRef }) {
       if (!document.hidden) {
         try {
           const expectedAuditId = auditIdRef.current;
-          const feed = await api('/api/state?auditFeed=1');
+          const feed = await api(apiPath(spaceId, '/api/state?auditFeed=1'));
           if (active && feed.auditScans) {
             // The scanner settings poll confirms a new audit before its feed can replace the current one.
             if (!cloudAuth || feed.auditId === expectedAuditId) applyAudit(feed, expectedAuditId);
@@ -28,7 +29,7 @@ export function useAuditFeed({ auditing, applyAudit, auditIdRef }) {
     }
     poll();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [auditing, applyAudit, auditIdRef]);
+  }, [spaceId, auditing, applyAudit, auditIdRef]);
 
   return { error, clearError: () => setError(false) };
 }

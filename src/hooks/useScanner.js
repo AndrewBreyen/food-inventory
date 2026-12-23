@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { api, cloudAuth } from '../services/api.js';
+import { apiPath, defaultSpaceId } from '../spaces.js';
 import { scanModes } from '../scan-commands.js';
 
 // The scanner settings, the mode change call, and the settings poll.
-export function useScanner({ inventoryReady, applyAudit, auditIdRef, readAuditReport, manualBarcodeOpen, scanInput, setError, announce }) {
+export function useScanner({ spaceId = defaultSpaceId, inventoryReady, applyAudit, auditIdRef, readAuditReport, manualBarcodeOpen, scanInput, setError, announce }) {
   const [scannerSettings, setScannerSettings] = useState(() => cloudAuth ? null : { mode: 'add' });
   const [savingScanner, setSavingScanner] = useState(false);
   const scannerRequestId = React.useRef(0);
@@ -15,7 +16,7 @@ export function useScanner({ inventoryReady, applyAudit, auditIdRef, readAuditRe
     if (scannerWrite.current) return;
     const requestId = ++scannerRequestId.current;
     const expectedAuditId = auditIdRef.current;
-    const { auditMisses, ...settings } = await api(readAuditReport.current ? '/api/state?scanner=1&audit=1' : '/api/state?scanner=1');
+    const { auditMisses, ...settings } = await api(apiPath(spaceId, readAuditReport.current ? '/api/state?scanner=1&audit=1' : '/api/state?scanner=1'));
     if (requestId === scannerRequestId.current && scanModes.includes(settings.mode)) {
       readAuditReport.current = settings.mode === 'audit';
       setScannerSettings(settings);
@@ -23,7 +24,7 @@ export function useScanner({ inventoryReady, applyAudit, auditIdRef, readAuditRe
       // Keep the scanner settings, and let applyAudit ignore a stale audit report.
       applyAudit({ auditId: settings.auditId, auditMisses }, expectedAuditId);
     }
-  }, [applyAudit, auditIdRef, readAuditReport]);
+  }, [spaceId, applyAudit, auditIdRef, readAuditReport]);
 
   useEffect(() => {
     // The first state request gets the inventory; this sync starts after it arrives.
@@ -52,7 +53,7 @@ export function useScanner({ inventoryReady, applyAudit, auditIdRef, readAuditRe
     setError('');
     const expectedAuditId = auditIdRef.current;
     try {
-      const saved = await api('/api/scans', {
+      const saved = await api(apiPath(spaceId, '/api/scans'), {
         method: 'POST',
         body: JSON.stringify(stopping
           ? { action: 'stop_audit', auditId: expectedAuditId }

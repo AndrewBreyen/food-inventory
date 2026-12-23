@@ -2,7 +2,7 @@ import { legacyAuditId } from '../../src/scan-commands.js';
 
 // One record per item, keyed by a sort key that starts with the record type.
 // Both drivers use these keys, so one set of routes can read either store.
-const pk = 'HOME#primary';
+const defaultPk = 'HOME#primary';
 
 const auditFeedKey = (auditId, scan) =>
   auditId === legacyAuditId ? `AUDITSCAN#${scan.at}#${scan.id}` : `AUDITFEED#${auditId}#${scan.at}#${scan.id}`;
@@ -17,7 +17,7 @@ const auditIdOf = sk => {
 };
 
 // Turns the local data file from the shape the app shows into keyed records.
-export function stateToRecords(state) {
+export function stateToRecords(state, pk = defaultPk) {
   const records = new Map();
   const add = (sk, kind, item) => records.set(sk, { pk, sk, kind, ...item });
   // The routes find a product by its barcode, so that is the sort key.

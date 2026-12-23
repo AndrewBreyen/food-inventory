@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { testScanBarcode } from '../src/scan-commands.js';
+import { spaces } from '../src/spaces.js';
 import {
   categoryBreakdown, expirationTotals, inventoryTotals, locationBreakdown, scanControls, stockRows, visibleRows,
 } from '../src/app/inventory-view.js';
@@ -39,6 +40,11 @@ test('the test barcode works without a destination, and a reset makes every cont
   const modeCode = scanControls({ action: 'add', settings: { mode: 'add' }, saving: false, resetInProgress: false, rememberedLocation: undefined, barcode: 'PANTRY-MODE-FRIDGE' });
   assert.equal(modeCode.disabled, true);
   assert.equal(modeCode.submitDisabled, false);
+
+  const homeCode = scanControls({ action: 'add', settings: { mode: 'add' }, saving: false, resetInProgress: false, rememberedLocation: undefined, barcode: 'PANTRY-MODE-GARAGE', space: spaces.home });
+  assert.equal(homeCode.submitDisabled, false);
+  const otherSpaceCode = scanControls({ action: 'add', settings: { mode: 'add' }, saving: false, resetInProgress: false, rememberedLocation: undefined, barcode: 'PANTRY-MODE-FRIDGE', space: spaces.home });
+  assert.equal(otherSpaceCode.submitDisabled, true);
 
   const resetting = scanControls({ action: 'remove', settings: { mode: 'add' }, saving: true, resetInProgress: true, rememberedLocation: 'Fridge', barcode: '0001' });
   assert.equal(resetting.busy, true);

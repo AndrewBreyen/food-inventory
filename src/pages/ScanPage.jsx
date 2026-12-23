@@ -1,7 +1,8 @@
 import { scannerModeOptions } from '../scan-commands.js';
+import { formatList, spaces } from '../spaces.js';
 import { ScanToggles } from '../components/ScanToggles.jsx';
 
-export function ScanPage({ scanner, form, locations, audit }) {
+export function ScanPage({ scanner, form, locations, audit, space = spaces.food }) {
   const {
     cloudAuth, saving: savingScanner, settings: scannerSettings, label: scannerLabel, action,
     busy: scannerBusy, chooseMode, auditing, disabled: scanDisabled,
@@ -11,6 +12,8 @@ export function ScanPage({ scanner, form, locations, audit }) {
   const { open: manualBarcodeOpen, setOpen: setManualBarcodeOpen, inputRef, barcode, setBarcode, submit: submitScan, submitDisabled } = form;
   const { list: scanLocations, destination: activeDestination, openDialog } = locations;
   const { feedError: auditFeedError, scans: auditScans, misses: auditMisses, dateFormat: auditDate, shortDate } = audit;
+  const modeOptions = scannerModeOptions.filter(option => space.features.waste || option.id !== 'waste');
+  const locationsText = formatList(scanLocations);
 
   return <>
 
@@ -29,7 +32,7 @@ export function ScanPage({ scanner, form, locations, audit }) {
             </div>
             <div className="scan-actions">
               <div className="segmented" role="group" aria-label="Scan action">
-                {scannerModeOptions.map(option => {
+                {modeOptions.map(option => {
                   const active = action === option.id;
                   const className = active ? (option.id === 'remove' ? 'selected remove-selected' : 'selected') : '';
                   return <button key={option.id} className={className} aria-pressed={active} disabled={scannerBusy} onClick={() => chooseMode(option.id)}>{option.buttonLabel}</button>;
@@ -44,7 +47,7 @@ export function ScanPage({ scanner, form, locations, audit }) {
               {scanLocations.map(location => <button type="button" key={location} aria-pressed={activeDestination === location} disabled={scannerBusy} onClick={() => chooseMode('add', location)}>{location}</button>)}
             </div>
           </div>}
-          {action === 'add' && <ScanToggles busy={scannerBusy} askExpiration={askExpiration} setAskExpiration={setAskExpiration} askDetails={askDetails} setAskDetails={setAskDetails} />}
+          {action === 'add' && <ScanToggles busy={scannerBusy} askExpiration={askExpiration} setAskExpiration={setAskExpiration} askDetails={askDetails} setAskDetails={setAskDetails} showExpiration={space.features.expiration} />}
           <button type="button" className="button button-light manual-entry-toggle" aria-expanded={manualBarcodeOpen} onClick={() => setManualBarcodeOpen(open => !open)}>
             {manualBarcodeOpen ? 'Hide barcode entry' : 'Enter barcode'}
           </button>
@@ -57,8 +60,8 @@ export function ScanPage({ scanner, form, locations, audit }) {
             ? 'Wait for the scanner mode to update before scanning.'
             : action === 'add'
               ? activeDestination
-                ? `Keep scanning to add items to ${activeDestination}.${askExpiration ? ' Each scan opens its expiration date form.' : ''}${askDetails ? '' : ' Unknown items go to the pending queue.'}`
-                : 'Choose Fridge, Freezer, or Cabinets before scanning.'
+                ? `Keep scanning to add items to ${activeDestination}.${space.features.expiration && askExpiration ? ' Each scan opens its expiration date form.' : ''}${askDetails ? '' : ' Unknown items go to the pending queue.'}`
+                : `Choose ${locationsText} before scanning.`
               : action === 'waste' ? 'Scan a barcode to record why a food was wasted.'
                 : auditing ? 'Each scan appears below with its inventory match.'
                   : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>

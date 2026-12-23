@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
@@ -5,6 +6,7 @@ import { inventoryReset, isInventoryAdmin as dynamoAdminCheck } from '../invento
 import { dynamoStore } from '../store/dynamo-store.mjs';
 import { resolveTable } from '../store/table-names.mjs';
 import { scanLocation } from '../../src/locations.js';
+import { defaultSpaceId, resolveSpace, spaces } from '../../src/spaces.js';
 import { legacyAuditId, scanModes } from '../../src/scan-commands.js';
 
 export const scannerPath = '/api/integrations/home-assistant/scans';
@@ -22,30 +24,63 @@ export const home = 'HOME#primary';
 export const scannerModeKey = { pk: home, sk: 'SETTINGS#SCANNER' };
 
 export const tableName = resolveTable();
-
 export const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
-const dynamoReset = inventoryReset(db, tableName, home, scannerModeKey);
 
-// A process uses one backend. Lambda keeps DynamoDB and the DynamoDB reset;
-// the local server swaps in the JSON file driver before it starts to serve.
-let backend = dynamoStore(db, tableName, home);
-let resetBackend = dynamoReset;
+// Each space has its own storage and reset objects, all inside the one table.
+// The request context picks the objects, so concurrent Lambda calls stay apart.
+const dynamoContexts = new Map();
+const overrides = new Map();
+
+function dynamoContext(spaceId) {
+  if (!dynamoContexts.has(spaceId)) {
+    const space = resolveSpace(spaceId) || spaces.food;
+    dynamoContexts.set(spaceId, {
+      space,
+      store: dynamoStore(db, tableName, space.pk),
+      reset: inventoryReset(db, tableName, space.pk, { pk: space.pk, sk: 'SETTINGS#SCANNER' }, space),
+    });
+  }
+  return dynamoContexts.get(spaceId);
+}
+
+function contextFor(spaceId) {
+  return overrides.get(spaceId) || dynamoContext(spaceId);
+}
+
+const requestContext = new AsyncLocalStorage();
 let adminCheck = dynamoAdminCheck;
-export function setStore(next) { backend = next; }
-export function setReset(next) { resetBackend = next; }
+
+// The local server swaps its file-backed stores in for each space.
+export function setStore(next, spaceId = defaultSpaceId) {
+  overrides.set(spaceId, { ...contextFor(spaceId), store: next });
+}
+export function setReset(next, spaceId = defaultSpaceId) {
+  overrides.set(spaceId, { ...contextFor(spaceId), reset: next });
+}
 export function setAdminCheck(next) { adminCheck = next; }
+
+export function runWithSpace(spaceId, fn) {
+  return requestContext.run(contextFor(resolveSpace(spaceId) ? spaceId : defaultSpaceId), fn);
+}
+export function currentContext() {
+  return requestContext.getStore() || contextFor(defaultSpaceId);
+}
+export function currentSpace() {
+  return currentContext().space;
+}
+
 export const reset = {
-  read: (...args) => resetBackend.read(...args),
-  beforeWrite: (...args) => resetBackend.beforeWrite(...args),
-  advance: (...args) => resetBackend.advance(...args),
+  read: (...args) => currentContext().reset.read(...args),
+  beforeWrite: (...args) => currentContext().reset.beforeWrite(...args),
+  advance: (...args) => currentContext().reset.advance(...args),
 };
 export const isInventoryAdmin = event => adminCheck(event);
 export const store = {
-  readOne: (...args) => backend.readOne(...args),
-  readMany: (...args) => backend.readMany(...args),
-  recentEvents: (...args) => backend.recentEvents(...args),
-  write: (...args) => backend.write(...args),
-  update: (...args) => backend.update(...args),
+  readOne: (...args) => currentContext().store.readOne(...args),
+  readMany: (...args) => currentContext().store.readMany(...args),
+  recentEvents: (...args) => currentContext().store.recentEvents(...args),
+  write: (...args) => currentContext().store.write(...args),
+  update: (...args) => currentContext().store.update(...args),
 };
 
 // The transaction executor the routes write with. When a reset exists, every
@@ -76,11 +111,13 @@ export const eventRow = item => { const { pk, sk, kind, ...event } = item; retur
 export const pendingRow = item => { const { pk, sk, kind, revision, ...pending } = item; return pending; };
 
 export async function currentScannerMode(consistentRead = true) {
+  const space = currentSpace();
   const setting = await getItem(scannerModeKey, consistentRead);
-  const mode = setting?.mode;
+  const mode = scanModes.includes(setting?.mode) && (space.features.waste || setting?.mode !== 'waste')
+    ? setting.mode : 'add';
   return {
-    mode: scanModes.includes(mode) ? mode : 'add',
-    location: scanLocation(setting?.location),
+    mode,
+    location: scanLocation(setting?.location, space),
     auditId: setting?.auditId || legacyAuditId,
   };
 }

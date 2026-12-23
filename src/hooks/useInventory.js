@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { api, canRetryRequest, cloudAuth, wait } from '../services/api.js';
+import { apiPath, defaultSpaceId, spaceList } from '../spaces.js';
 import { nextStateRequest } from '../app/state-request.js';
 
 // The last inventory stays in this browser, so a repeat visit has data to show
-// before the first server answer arrives. The mode is part of the key because
-// the local file and the shared household hold different data.
-const cacheKey = () => `food-inventory:inventory:${cloudAuth ? 'cloud' : 'local'}:v1`;
+// before the first server answer arrives. The mode and space are part of the
+// key so local, shared, Food, and Home data never mix.
+const cacheKey = spaceId => `food-inventory:inventory:${cloudAuth ? 'cloud' : 'local'}:${spaceId}:v1`;
 
-function readCachedData() {
+function readCachedData(spaceId) {
   try {
-    const cached = JSON.parse(window.localStorage.getItem(cacheKey()));
+    const cached = JSON.parse(window.localStorage.getItem(cacheKey(spaceId)));
     if (!Array.isArray(cached?.products)) return null;
     return {
       data: {
@@ -24,17 +25,20 @@ function readCachedData() {
   }
 }
 
-function cacheInventory(data) {
+function cacheInventory(data, spaceId) {
   try {
-    window.localStorage.setItem(cacheKey(), JSON.stringify({
+    window.localStorage.setItem(cacheKey(spaceId), JSON.stringify({
       products: data.products || [], events: data.events || [], pendingScans: data.pendingScans || [],
       savedAt: new Date().toISOString(),
     }));
   } catch { /* A full storage area only costs the shortcut, not the load. */ }
 }
 
-export function clearCachedInventory() {
-  try { window.localStorage.removeItem(cacheKey()); } catch { /* Nothing to clear. */ }
+export function clearCachedInventory(spaceId) {
+  try {
+    if (spaceId) window.localStorage.removeItem(cacheKey(spaceId));
+    else for (const space of spaceList) window.localStorage.removeItem(cacheKey(space.id));
+  } catch { /* Nothing to clear. */ }
 }
 
 // The sign-in gate starts the first inventory request as soon as the session is
@@ -61,26 +65,27 @@ const loadError = error => cloudAuth
   ? `Could not load inventory. ${error.message}`
   : 'Could not connect to the inventory server. Start the app server and try again.';
 
-// Loads the inventory, retries a busy server, and follows an inventory reset.
-export function useInventory({ applyAudit, auditIdRef }) {
-  const [cached] = useState(readCachedData);
-  const [prefetch] = useState(() => ({ request: takeInventoryPrefetch() }));
+// Loads the inventory for one space, retries a busy server, and follows a reset.
+export function useInventory({ spaceId = defaultSpaceId, applyAudit, auditIdRef }) {
+  const [cached] = useState(() => readCachedData(spaceId));
+  const [prefetch] = useState(() => ({ request: spaceId === defaultSpaceId ? takeInventoryPrefetch() : null }));
   const [data, setData] = useState(() => cached?.data || { products: [], events: [], pendingScans: [] });
   const [inventoryReady, setInventoryReady] = useState(Boolean(cached?.data));
   const [initialLoadError, setInitialLoadError] = useState('');
   // The time of the saved copy, shown when the server cannot be reached.
   const [staleAt, setStaleAt] = useState('');
   const stateRequestId = React.useRef(0);
+  const statePath = apiPath(spaceId, '/api/state?recentActivity=1');
 
   const refresh = React.useCallback(async () => {
     const requestId = ++stateRequestId.current;
     const expectedAuditId = auditIdRef.current;
     for (let attempt = 0; requestId === stateRequestId.current; attempt++) {
       try {
-        const state = await nextStateRequest(prefetch, () => api('/api/state?recentActivity=1'));
+        const state = await nextStateRequest(prefetch, () => api(statePath));
         if (requestId === stateRequestId.current) {
           setData(state);
-          cacheInventory(state);
+          cacheInventory(state, spaceId);
           applyAudit(state, expectedAuditId);
           setInventoryReady(true);
           setInitialLoadError('');
@@ -93,7 +98,7 @@ export function useInventory({ applyAudit, auditIdRef }) {
         await wait(750 * 2 ** attempt);
       }
     }
-  }, [applyAudit, auditIdRef, prefetch]);
+  }, [applyAudit, auditIdRef, prefetch, spaceId, statePath]);
 
   useEffect(() => {
     refresh().catch(async error => {
@@ -102,10 +107,10 @@ export function useInventory({ applyAudit, auditIdRef }) {
       if (cached?.savedAt) setStaleAt(cached.savedAt);
       else setInventoryReady(false);
       if (!cloudAuth) return;
-      const admin = await api('/api/state?inventoryAdmin=1').catch(() => null);
+      const admin = await api(apiPath(spaceId, '/api/state?inventoryAdmin=1')).catch(() => null);
       if (admin?.inventoryReset) setData(current => ({ ...current, inventoryReset: current.inventoryReset || admin.inventoryReset }));
     });
-  }, [refresh, cached]);
+  }, [refresh, cached, spaceId]);
 
   // While saved rows are on screen, keep asking, so the note clears when the server returns.
   useEffect(() => {
@@ -130,5 +135,8 @@ export function useInventory({ applyAudit, auditIdRef }) {
     stateRequestId.current += 1;
   }
 
-  return { data, setData, inventoryReady, initialLoadError, retryInitialLoad, refresh, cancel, clearCached: clearCachedInventory, staleAt };
+  return {
+    data, setData, inventoryReady, initialLoadError, retryInitialLoad, refresh, cancel,
+    clearCached: () => clearCachedInventory(spaceId), staleAt,
+  };
 }

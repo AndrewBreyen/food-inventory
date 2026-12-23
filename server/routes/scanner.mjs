@@ -1,16 +1,24 @@
 import { randomUUID } from 'node:crypto';
-import { scanLocation, scanLocations } from '../../src/locations.js';
+import { scanLocation } from '../../src/locations.js';
 import { legacyAuditId } from '../../src/scan-commands.js';
-import { currentScannerMode, json, scannerModeKey, store } from './shared.mjs';
+import { currentScannerMode, currentSpace, json, scannerModeKey, store } from './shared.mjs';
 import { commitScan, isConditionalFailure } from './transactions.mjs';
 
-export const scannerModeLabels = new Map([
-  ['PANTRY-MODE-ADD', { mode: 'add' }],
-  ['PANTRY-MODE-REMOVE', { mode: 'remove' }],
-  ['PANTRY-MODE-AUDIT', { mode: 'audit' }],
-  ['PANTRY-MODE-WASTE', { mode: 'waste' }],
-  ...scanLocations.map(location => [`PANTRY-MODE-${location.toUpperCase()}`, { mode: 'add', location }]),
-]);
+const modeLabels = {
+  ADD: { mode: 'add' },
+  REMOVE: { mode: 'remove' },
+  AUDIT: { mode: 'audit' },
+  WASTE: { mode: 'waste' },
+};
+
+export function scannerModeLabel(barcode) {
+  const code = String(barcode || '').replace(/\s/g, '').toUpperCase();
+  if (!code.startsWith('PANTRY-MODE-')) return null;
+  const key = code.slice('PANTRY-MODE-'.length);
+  if (modeLabels[key]) return modeLabels[key];
+  const location = currentSpace().locations.find(item => item.toUpperCase() === key);
+  return location ? { mode: 'add', location } : null;
+}
 
 export function setScannerMode(write, { mode, location }, receipt) {
   const change = { type: 'update', sk: scannerModeKey.sk, set: location ? { mode, location } : { mode } };
@@ -29,7 +37,7 @@ export async function stopAudit(expectedAuditId) {
       set: { mode: 'add', auditId },
       if: { mode: 'audit', ...(legacy ? { missing: ['auditId'] } : { auditId: expectedAuditId }) },
     });
-    return json(200, { status: 'audit_stopped', mode: 'add', location: scanLocation(saved.location), auditId, auditMisses: [], auditScans: [] });
+    return json(200, { status: 'audit_stopped', mode: 'add', location: scanLocation(saved.location, currentSpace()), auditId, auditMisses: [], auditScans: [] });
   } catch (error) {
     if (isConditionalFailure(error)) {
       return json(409, { error: 'This audit has already ended or the scanner mode changed.' });

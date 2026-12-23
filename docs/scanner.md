@@ -1,21 +1,22 @@
 # Scanner path
 
-Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint accepts a barcode and an Add, Remove, Audit, or Waste action. Hosted requests require Cognito authorization.
+Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not implemented: the right option depends on whether its firmware sends keyboard input, posts to a configurable HTTP endpoint, or speaks a vendor protocol. Once a specific model is selected, add a Mac mini listener only if its protocol needs one. The API's `/api/scans` endpoint accepts a barcode and an Add, Remove, Audit, or Waste action. Hosted requests require Cognito authorization. Food uses `/api/scans`. Home uses `/api/spaces/home/scans` and supports Add, Remove, and Audit only. Food remains the default when a request does not name a space.
 
 ## Modes
 
-For a bulk add in **Quick scan**, choose **Fridge**, **Freezer**, or **Cabinets**. In the hosted app, this sets the same destination for the scanner, barcode field, and camera. Wait for the scanner status in **Quick scan** to show the new destination before scanning. **Remove** and **Waste** remember the last destination, and **Add** resumes it. Choose a destination before your first add. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
+For a bulk add in **Quick scan**, choose a location for the active space. Food uses **Fridge**, **Freezer**, or **Cabinets**; Home uses **Closet**, **Bathroom**, **Garage**, **Laundry**, or **Office**. In the hosted app, this sets the same destination for the scanner, barcode field, and camera. Each space has its own scanner mode and destination, so switching spaces does not change the other space's mode. Wait for the scanner status in **Quick scan** to show the new destination before scanning. **Remove** and **Waste** remember the last destination, and **Add** resumes it. Choose a destination before your first add. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
 
 In **Audit** mode, a scan checks for a product record by barcode, even if its stock is zero. **Recent audit scans** updates automatically and shows the latest 20 results from the past day, including scans from your scanner. Missing barcodes also appear under **Missing from inventory**, with a scan count and the time of the last miss. **Stop audit** clears both lists and returns the scanner to Add at the last selected destination. Switching modes with the other controls keeps the current audit results. The scan API returns `audit_matched` or `audit_unmatched`.
 
-In **Add** mode, turn on **Ask for expiration date**. The app remembers this switch on this device. Each scan adds its stock, then opens an expiration-date popup for that product. For an existing food, the popup shows its current dates and asks for a date for the new items. The popup closes after saving or skipping; scans are not added to a queue list. Type six digits and the date field inserts the slashes for `MM/DD/YY`; for example, `022928` becomes `02/29/28`. Press Enter to save. The product form uses the scanned storage destination when available. A food can have several expiration dates, one per dated group, and the inventory shows its dates with the earliest first. To correct or remove a date, edit the food and change or remove that lot. Moving stock merges lots with the same date and location. When you remove stock, dated groups are used first, starting with the earliest date. Undated stock is used last.
+In **Add** mode for Food, turn on **Ask for expiration date**. Home has no expiration dates, so this switch and the expiration fields do not appear there. The app remembers this switch on this device. Each scan adds its stock, then opens an expiration-date popup for that product. For an existing food, the popup shows its current dates and asks for a date for the new items. The popup closes after saving or skipping; scans are not added to a queue list. Type six digits and the date field inserts the slashes for `MM/DD/YY`; for example, `022928` becomes `02/29/28`. Press Enter to save. The product form uses the scanned storage destination when available. A food can have several expiration dates, one per dated group, and the inventory shows its dates with the earliest first. To correct or remove a date, edit the food and change or remove that lot. Moving stock merges lots with the same date and location. When you remove stock, dated groups are used first, starting with the earliest date. Undated stock is used last.
 
-**Ask for details for unknown items** is on by default. When it is on, a scan of an unknown barcode opens the product form and checks Open Food Facts for details. When it is off, the scan goes to the pending scan queue on the Item list page, so you can add the details later.
+**Ask for details for unknown items** is on by default. When it is on, a Food scan of an unknown barcode uses Open Food Facts for details, and a Home scan uses Open Products Facts. When it is off, the scan goes to the pending scan queue on the Item list page, so you can add the details later. Label scans that are too short to be a barcode are not looked up and return `lookupStatus: "not_attempted"`.
 
 ## Home Assistant
 
 The hosted API also accepts scans from Home Assistant at
-`POST /api/integrations/home-assistant/scans`. Set the stack's
+`POST /api/integrations/home-assistant/scans` for Food. For Home, use
+`POST /api/spaces/home/integrations/home-assistant/scans`. Both paths use the same scanner token and JSON body. Set the stack's
 `ScannerTokenSha256` to the lowercase SHA-256 digest of a 32-byte random
 token encoded as lowercase hex. Store the token itself in Home Assistant's
 secrets and send it as an HTTPS Authorization bearer token. If the digest
@@ -40,16 +41,18 @@ rest_command:
 Keep the token and its authorization header as they are. The automation
 does not change, because the API returns the same JSON.
 
+The Home Assistant scanner path for Home reads and changes only the Home scanner mode, pending scans, and inventory. The Food path and the default `/api/integrations/home-assistant/scans` path read and change Food only.
+
 For the Eyoyo scanner, trigger on `eyoyo_barcode_scanned`. If you use a different scanner, trigger on the event that scanner sends. Forward the barcode as text with the
 Home Assistant event context ID, for example
 `{"barcode":"000100","eventId":"01M8G1EF6TPQT2351TT9YEWDA1"}`. Submit each
 event with its own context ID. Retries using the same ID within seven days
 do not change stock or audit counts twice. Unknown barcodes scanned in Add mode appear in the pending setup list.
-The hosted scanner looks up the barcode in [Open Food Facts](https://world.openfoodfacts.org/) after recording the scan. An exact match creates the product and applies the accumulated scans in one transaction. The inventory keeps the barcode exactly as scanned, including any leading zeros. Scans without a match or received during an outage remain available for manual entry.
+The hosted scanner looks up the barcode after recording the scan. Food uses [Open Food Facts](https://world.openfoodfacts.org/). Home uses [Open Products Facts](https://world.openproductsfacts.org/) and assigns a matching Home category or `Other`. An exact match creates the product and applies the accumulated scans in one transaction. The inventory keeps the barcode exactly as scanned, including any leading zeros. Scans without a match or received during an outage remain available for manual entry.
 
 ### Announce an unknown barcode
 
-To announce a barcode that Open Food Facts does not recognize, keep `response_variable: scan_result` on the REST command in the scanner forwarding automation and add this action after it:
+To announce a barcode that the product database does not recognize, keep `response_variable: scan_result` on the REST command in the scanner forwarding automation and add this action after it:
 
 ```yaml
 - if:
@@ -64,7 +67,7 @@ To announce a barcode that Open Food Facts does not recognize, keep `response_va
         barcode: "{{ scan_result.content.get('barcode') }}"
 ```
 
-This event fires only when the lookup completed and returned no product. It does not announce when Open Food Facts is unavailable or the lookup is deferred. Duplicate your existing kitchen announcement automation, trigger it on `food_inventory_unknown_product`, and use a message such as **Unknown barcode, please add product details**. The barcode is available in the event data as `barcode`.
+This event fires only when the lookup completed and returned no product. It does not announce when the product database is unavailable or the lookup is deferred. Duplicate your existing kitchen announcement automation, trigger it on `food_inventory_unknown_product`, and use a message such as **Unknown barcode, please add product details**. The barcode is available in the event data as `barcode`.
 
 ## Scanner mode labels
 
@@ -74,11 +77,18 @@ Choose a destination from **Quick scan** or scan a destination code before your 
 | --- | --- |
 | `PANTRY-MODE-FRIDGE` | Add to Fridge |
 | `PANTRY-MODE-FREEZER` | Add to Freezer |
-| `PANTRY-MODE-CABINETS` | Add to Cabinets |
+| `PANTRY-MODE-CABINETS` | Add to Cabinets (Food) |
+| `PANTRY-MODE-CLOSET` | Add to Closet (Home) |
+| `PANTRY-MODE-BATHROOM` | Add to Bathroom (Home) |
+| `PANTRY-MODE-GARAGE` | Add to Garage (Home) |
+| `PANTRY-MODE-LAUNDRY` | Add to Laundry (Home) |
+| `PANTRY-MODE-OFFICE` | Add to Office (Home) |
 | `PANTRY-MODE-ADD` | Resume adding to the last selected destination |
 | `PANTRY-MODE-REMOVE` | Remove one unit |
 | `PANTRY-MODE-AUDIT` | Check whether each barcode is in the inventory |
-| `PANTRY-MODE-WASTE` | Record wasted items with No reason given |
+| `PANTRY-MODE-WASTE` | Record wasted items with No reason given (Food only) |
+
+Home recognizes only Home location labels. Food recognizes only Food location labels. A location label for the other space does not change the mode; the scan continues as a product barcode. In Home, `PANTRY-MODE-WASTE` returns the `Choose Add, Remove, or Audit.` error.
 
 Remove mode also cancels one unit from a matching pending barcode and clears the entry when the last unit is removed. To remove from a specific location, use the corresponding row in the inventory.
 

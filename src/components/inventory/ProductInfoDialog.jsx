@@ -1,15 +1,16 @@
 import { useEffect, useRef } from 'react';
 import { earliestExpiration, productLots } from '../../expiration.js';
 import { stockLocations } from '../../locations.js';
+import { spaces } from '../../spaces.js';
 import { expirationDateFormat, shortDate } from '../../app/constants.js';
 import { isBackdropClick } from '../../app/dialog-click.js';
 
-export function ProductInfoDialog({ product, onClose }) {
+export function ProductInfoDialog({ product, space = spaces.food, onClose }) {
   const dialog = useRef(null);
-  const offCode = product.catalogCode || product.barcode;
-  const storedLocations = Object.entries(stockLocations(product)).filter(([, quantity]) => Number(quantity) > 0);
-  const expirationDate = earliestExpiration(product);
-  const lots = productLots(product);
+  const lookupCode = product.catalogCode || product.barcode;
+  const storedLocations = Object.entries(stockLocations(product, space)).filter(([, quantity]) => Number(quantity) > 0);
+  const expirationDate = space.features.expiration ? earliestExpiration(product) : null;
+  const lots = space.features.expiration ? productLots(product) : [];
 
   useEffect(() => {
     const element = dialog.current;
@@ -28,11 +29,11 @@ export function ProductInfoDialog({ product, onClose }) {
       <div><dt>Barcode</dt><dd><code>{product.barcode || 'Not available'}</code></dd></div>
       <div><dt>In stock</dt><dd>{Number(product.quantity || 0)} {product.unit || 'item'}{Number(product.quantity || 0) === 1 ? '' : 's'}</dd></div>
       {storedLocations.length > 0 && <div><dt>Locations</dt><dd>{storedLocations.map(([location, quantity]) => `${location}: ${quantity}`).join(' · ')}</dd></div>}
-      <div><dt>Expiration</dt><dd>{expirationDate ? lots.map((lot, index) => <span key={`${lot.expirationDate}-${lot.location || 'Cabinets'}-${index}`}>{index > 0 && <br/>}{expirationDateFormat.format(new Date(`${lot.expirationDate}T00:00:00Z`))}{lots.length > 1 || lot.quantity ? ` · ${lot.quantity} ${product.unit || 'item'}${lot.quantity === 1 ? '' : 's'} · ${lot.location || 'Cabinets'}` : ''}</span>) : 'No date set'}</dd></div>
+      {space.features.expiration && <div><dt>Expiration</dt><dd>{expirationDate ? lots.map((lot, index) => <span key={`${lot.expirationDate}-${lot.location || space.defaultLocation}-${index}`}>{index > 0 && <br/>}{expirationDateFormat.format(new Date(`${lot.expirationDate}T00:00:00Z`))}{lots.length > 1 || lot.quantity ? ` · ${lot.quantity} ${product.unit || 'item'}${lot.quantity === 1 ? '' : 's'} · ${lot.location || space.defaultLocation}` : ''}</span>) : 'No date set'}</dd></div>}
       {product.createdAt && <div><dt>Added</dt><dd>{shortDate(product.createdAt)}</dd></div>}
       {product.updatedAt && <div><dt>Last updated</dt><dd>{shortDate(product.updatedAt)}</dd></div>}
     </dl>
-    {offCode && <a className="off-info-link" href={`https://world.openfoodfacts.org/product/${offCode}`} target="_blank" rel="noreferrer">View on Open Food Facts <span aria-hidden="true">↗</span></a>}
+    {space.features.lookup && lookupCode && <a className="lookup-info-link" href={`${space.lookupSite.productBase}${lookupCode}`} target="_blank" rel="noreferrer">View on {space.lookupSite.name} <span aria-hidden="true">↗</span></a>}
     <div className="dialog-actions"><button type="button" className="button button-light" onClick={onClose}>Close</button></div>
   </dialog>;
 }

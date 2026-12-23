@@ -2,21 +2,22 @@ import { randomUUID } from 'node:crypto';
 import { earliestExpiration, earliestExpirationAt, lotsAfterRemoval, productLots } from '../../src/expiration.js';
 import { stockChange } from '../../src/locations.js';
 import { expirationPrompt, stockEvent, writeEvent } from './writes.mjs';
-import { expirationRows, getItem, home, json, productRow } from './shared.mjs';
+import { currentSpace, expirationRows, getItem, home, json, productRow } from './shared.mjs';
 import { canRetryTransaction, commitScan } from './transactions.mjs';
 
 export const staleWasteMessage = 'This food changed. Scan it again.';
 
 // Adds or removes stock. It reads the product again when another device wins the race.
 export async function applyStock(write, item, requestedDelta, source, now, receipt, { location: requestedLocation, expiration = false, waste = null } = {}) {
+  const space = currentSpace();
   const key = { pk: home, sk: item.sk };
   const barcode = item.barcode || item.id;
   for (let attempt = 0; attempt < 5 && item; attempt++) {
-    const { delta, location, quantity, stockByLocation } = stockChange(item, requestedDelta, requestedLocation);
+    const { delta, location, quantity, stockByLocation } = stockChange(item, requestedDelta, requestedLocation, space);
     if (receipt && delta === 0) {
       return commitScan(write, receipt, waste ? { status: 'not_in_inventory', barcode } : { status: 'nothing_to_remove' });
     }
-    const lotsChanged = delta < 0 && productLots(item).length > 0;
+    const lotsChanged = space.features.expiration && delta < 0 && productLots(item).length > 0;
     let crossedLocation = null;
     const lots = lotsChanged ? lotsAfterRemoval(item, {
       amount: -delta,
@@ -40,7 +41,7 @@ export async function applyStock(write, item, requestedDelta, source, now, recei
       expirationDate: earliestExpirationAt(item, location) || earliestExpiration(item) || null,
     } : null;
     const event = { ...stockEvent(product, location, delta, source, now), ...wasteFields };
-    const prompt = expiration && delta > 0
+    const prompt = space.features.expiration && expiration && delta > 0
       ? expirationPrompt(product, product.barcode || item.barcode, now, true, { quantity: delta, location })
       : null;
     const condition = {
@@ -60,7 +61,7 @@ export async function applyStock(write, item, requestedDelta, source, now, recei
         if: condition,
       };
     const operations = [stockOperation, writeEvent(event), ...(prompt ? [prompt.operation] : [])];
-    if (quantity === 0 && product.barcode) {
+    if (quantity === 0 && product.barcode && space.features.expiration) {
       const prompts = (await expirationRows()).filter(prompt => prompt.barcode === product.barcode);
       for (const prompt of prompts) {
         operations.push({ type: 'delete', sk: prompt.sk, ...(prompt.id ? { if: { id: prompt.id } } : {}) });

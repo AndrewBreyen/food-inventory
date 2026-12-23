@@ -68,13 +68,16 @@ test('product lookup answers with details, skips non-barcodes, and reports an ou
   const original = globalThis.fetch;
   t.after(() => { globalThis.fetch = original; });
 
-  globalThis.fetch = async () => ({
-    ok: true,
-    json: async () => ({
-      hits: [{ code: '0012345678905', product_name: ' Oat milk ', brands: 'Oatly', categories: ['en:plant-based-milks'] }],
-      timed_out: false,
-    }),
-  });
+  globalThis.fetch = async url => {
+    assert.match(String(url), /^https:\/\/search\.openfoodfacts\.org\/search\?/);
+    return {
+      ok: true,
+      json: async () => ({
+        hits: [{ code: '0012345678905', product_name: ' Oat milk ', brands: 'Oatly', categories: ['en:plant-based-milks'] }],
+        timed_out: false,
+      }),
+    };
+  };
   const found = await get('/api/products/lookup/0012345678905');
   assert.equal(found.statusCode, 200);
   const details = JSON.parse(found.body).details;

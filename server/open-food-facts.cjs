@@ -1,6 +1,7 @@
+const { label, lookupLimiter, userAgent } = require('./lookup-helpers.cjs');
+
 const productFields = ['code', 'product_name', 'brands', 'categories', 'obsolete'];
-const userAgent = 'PantryFoodInventory/0.1 (https://github.com/AndrewBreyen/food-inventory)';
-const recentRequests = [];
+const checkLimit = lookupLimiter('Open Food Facts');
 const categoryPatterns = [
   ['Frozen', /frozen|ice-?creams|frozen-desserts/],
   ['Meat & seafood', /meats|meat-products|poultry|fish|seafood|sausages|ham-products/],
@@ -15,10 +16,6 @@ const categoryPatterns = [
 
 function canLookUpBarcode(barcode) {
   return typeof barcode === 'string' && /^\d{7,14}$/.test(barcode);
-}
-
-function label(value, limit) {
-  return typeof value === 'string' ? value.trim().slice(0, limit) : '';
 }
 
 function normalizeBarcode(barcode) {
@@ -38,10 +35,7 @@ function brandLabel(brands) {
 async function lookUpBarcode(barcode) {
   if (!canLookUpBarcode(barcode)) return null;
 
-  const now = Date.now();
-  while (recentRequests[0] <= now - 60_000) recentRequests.shift();
-  if (recentRequests.length >= 12) throw new Error('Open Food Facts lookup limit reached');
-  recentRequests.push(now);
+  checkLimit();
 
   const code = normalizeBarcode(barcode);
   const url = new URL('https://search.openfoodfacts.org/search');

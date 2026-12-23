@@ -1,28 +1,37 @@
 import { DynamoDBDocumentClient, GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 
 const clone = value => (value === undefined ? undefined : structuredClone(value));
+const foodPk = 'HOME#primary';
+const keyFor = (pk, sk) => (pk === foodPk ? sk : `${pk}\u0000${sk}`);
 
 export function fakeDb(items = {}, { pageSize } = {}) {
-  const store = new Map(Object.entries(items));
+  const store = new Map();
+  for (const [key, item] of Object.entries(items)) {
+    const value = item || {};
+    const pk = value.pk || foodPk;
+    const sk = value.sk || key;
+    store.set(keyFor(pk, sk), clone({ ...value, pk, sk }));
+  }
   const calls = [];
   const transactions = [];
   const failures = [];
 
-  function read(sk) {
-    return clone(store.get(sk));
+  function read(sk, pk = foodPk) {
+    return clone(store.get(keyFor(pk, sk)));
   }
 
-  function write(sk, item) {
-    if (item === undefined) store.delete(sk);
-    else store.set(sk, clone(item));
+  function write(sk, item, pk = foodPk) {
+    if (item === undefined) store.delete(keyFor(pk, sk));
+    else store.set(keyFor(item.pk || pk, sk), clone(item));
   }
 
   function applyOperation(operation) {
     const { Put, Delete, Update } = operation;
-    if (Put) return write(Put.Item.sk, Put.Item);
-    if (Delete) return write(Delete.Key.sk, undefined);
+    if (Put) return write(Put.Item.sk, Put.Item, Put.Item.pk || foodPk);
+    if (Delete) return write(Delete.Key.sk, undefined, Delete.Key.pk || foodPk);
     if (!Update) return undefined;
-    const current = store.get(Update.Key.sk) ?? { ...Update.Key };
+    const pk = Update.Key.pk || foodPk;
+    const current = store.get(keyFor(pk, Update.Key.sk)) ?? { ...Update.Key };
     const next = clone(current);
     const names = Update.ExpressionAttributeNames ?? {};
     const values = Update.ExpressionAttributeValues ?? {};
@@ -50,14 +59,14 @@ export function fakeDb(items = {}, { pageSize } = {}) {
         for (const name of body.split(',').map(part => part.trim())) delete next[field(name)];
       }
     }
-    return write(next.sk, next);
+    return write(next.sk, next, next.pk || pk);
   }
 
   const db = {
     store, calls, transactions, failures,
     item: read,
-    put(sk, item) { write(sk, item); },
-    remove(sk) { write(sk, undefined); },
+    put(sk, item, pk) { write(sk, item, pk); },
+    remove(sk, pk) { write(sk, undefined, pk); },
     failNext(error) { failures.push({ error, when: () => true }); },
     failNextWrite(error) { failures.push({ error, when: command => command instanceof TransactWriteCommand }); },
     failNextQuery(error) { failures.push({ error, when: command => command instanceof QueryCommand }); },
@@ -66,16 +75,17 @@ export function fakeDb(items = {}, { pageSize } = {}) {
       const index = failures.findIndex(failure => failure.when(command));
       if (index >= 0) throw failures.splice(index, 1)[0].error;
       if (command instanceof GetCommand) {
-        calls.push({ kind: 'get', tableName: command.input.TableName, key: command.input.Key.sk });
-        return { Item: read(command.input.Key.sk) };
+        calls.push({ kind: 'get', tableName: command.input.TableName, key: command.input.Key.sk, pk: command.input.Key.pk });
+        return { Item: read(command.input.Key.sk, command.input.Key.pk) };
       }
       if (command instanceof QueryCommand) {
         const { ExpressionAttributeValues = {}, Limit, ScanIndexForward = true } = command.input;
-        const { ':prefix': prefix, ':start': start, ':end': end } = ExpressionAttributeValues;
-        calls.push({ kind: 'query', tableName: command.input.TableName, key: prefix ?? command.input.KeyConditionExpression });
+        const { ':pk': pk = foodPk, ':prefix': prefix, ':start': start, ':end': end } = ExpressionAttributeValues;
+        calls.push({ kind: 'query', tableName: command.input.TableName, key: prefix ?? command.input.KeyConditionExpression, pk });
         const after = command.input.ExclusiveStartKey?.sk;
         const matches = [...store.values()]
-          .filter(item => (prefix ? String(item.sk).startsWith(prefix) : true)
+          .filter(item => item.pk === pk
+            && (prefix ? String(item.sk).startsWith(prefix) : true)
             && (start === undefined || (item.sk >= start && item.sk <= end))
             && (after === undefined || item.sk > after))
           .sort((a, b) => (ScanIndexForward ? 1 : -1) * a.sk.localeCompare(b.sk));
@@ -87,10 +97,10 @@ export function fakeDb(items = {}, { pageSize } = {}) {
         };
       }
       if (command instanceof UpdateCommand) {
-        calls.push({ kind: 'update', tableName: command.input.TableName, key: command.input.Key.sk });
-        const before = store.get(command.input.Key.sk);
+        calls.push({ kind: 'update', tableName: command.input.TableName, key: command.input.Key.sk, pk: command.input.Key.pk });
+        const before = store.get(keyFor(command.input.Key.pk || foodPk, command.input.Key.sk));
         applyOperation({ Update: command.input });
-        return { Attributes: read(command.input.Key.sk) ?? before };
+        return { Attributes: read(command.input.Key.sk, command.input.Key.pk) ?? before };
       }
       if (command instanceof TransactWriteCommand) {
         transactions.push(command.input.TransactItems);

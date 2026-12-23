@@ -332,6 +332,33 @@ test('a pending scan looks the barcode up, and reports a deferred or failed look
   assert.equal(JSON.parse(notFound.body).lookupStatus, 'not_found');
 });
 
+test('a scan with ask details off queues the barcode without lookup', async t => {
+  const db = fakeDb();
+  db.install(t);
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  let fetchCalls = 0;
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    return { ok: true, json: async () => ({ hits: [{ code: '0012345678905', product_name: 'Oat milk', brands: ['en:oatly'], categories: ['en:plant-based-milks'] }], timed_out: false }) };
+  };
+
+  const queued = await post('/api/scans', { action: 'add', barcode: '0012345678905', location: 'Fridge', askDetails: false });
+  assert.equal(queued.statusCode, 200);
+  const queuedBody = JSON.parse(queued.body);
+  assert.equal(queuedBody.status, 'needs_product');
+  assert.equal(queuedBody.lookupStatus, 'not_attempted');
+  assert.equal(fetchCalls, 0);
+  assert.equal(db.item('PENDING#0012345678905').count, 1);
+  assert.equal(db.item('PRODUCT#0012345678905'), undefined);
+
+  const resolved = await post('/api/scans', { action: 'add', barcode: '0012345678905', location: 'Fridge' });
+  assert.equal(JSON.parse(resolved.body).status, 'recorded');
+  assert.equal(JSON.parse(resolved.body).product.name, 'Oat milk');
+  assert.equal(fetchCalls, 1);
+  assert.equal(db.item('PENDING#0012345678905'), undefined);
+});
+
 test('removing a pending scan cancels units and clears the entry', async t => {
   const db = fakeDb({ 'PENDING#0004': { ...pending('0004'), count: 1, delta: 1 } });
   db.install(t);

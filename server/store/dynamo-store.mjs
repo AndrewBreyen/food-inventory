@@ -4,9 +4,9 @@ import { conditionExpression, updateExpression } from './operations.mjs';
 // The storage layer that the routes call. This driver turns the shared
 // operations into DynamoDB commands; the JSON driver applies the same
 // operations to one file.
-export function dynamoStore(client, table, home) {
+export function dynamoStore(client, table, partition) {
   const transactionItem = (operation, condition) => {
-    const Key = { pk: home, sk: operation.sk };
+    const Key = { pk: partition, sk: operation.sk };
     const ConditionExpression = condition.text || undefined;
     const names = Object.keys(condition.names).length ? condition.names : undefined;
     const values = Object.keys(condition.values).length ? condition.values : undefined;
@@ -17,7 +17,7 @@ export function dynamoStore(client, table, home) {
       return { Delete: { TableName: table, Key, ConditionExpression, ExpressionAttributeNames: names, ExpressionAttributeValues: values } };
     }
     if (operation.type === 'put') {
-      return { Put: { TableName: table, Item: { pk: home, sk: operation.sk, ...operation.item }, ConditionExpression, ExpressionAttributeNames: names, ExpressionAttributeValues: values } };
+      return { Put: { TableName: table, Item: { pk: partition, sk: operation.sk, ...operation.item }, ConditionExpression, ExpressionAttributeNames: names, ExpressionAttributeValues: values } };
     }
     if (operation.type === 'update') {
       const update = updateExpression(operation);
@@ -32,8 +32,9 @@ export function dynamoStore(client, table, home) {
     throw new Error(`Unknown store operation: ${operation.type}`);
   };
 
-  const readOne = async ({ pk, sk }, { consistentRead = true } = {}) =>
-    (await client.send(new GetCommand({ TableName: table, Key: { pk, sk }, ConsistentRead: consistentRead }))).Item;
+  // The store is bound to one space, so every read uses its partition key.
+  const readOne = async ({ sk }, { consistentRead = true } = {}) =>
+    (await client.send(new GetCommand({ TableName: table, Key: { pk: partition, sk }, ConsistentRead: consistentRead }))).Item;
 
   async function readMany(prefix, { consistentRead = true } = {}) {
     const Items = [];
@@ -42,7 +43,7 @@ export function dynamoStore(client, table, home) {
       const page = await client.send(new QueryCommand({
         TableName: table,
         KeyConditionExpression: 'pk = :pk AND begins_with(sk, :prefix)',
-        ExpressionAttributeValues: { ':pk': home, ':prefix': prefix },
+        ExpressionAttributeValues: { ':pk': partition, ':prefix': prefix },
         ConsistentRead: consistentRead,
         ExclusiveStartKey,
       }));
@@ -60,7 +61,7 @@ export function dynamoStore(client, table, home) {
     const query = {
       TableName: table,
       KeyConditionExpression: start ? 'pk = :pk AND sk BETWEEN :start AND :end' : 'pk = :pk AND begins_with(sk, :prefix)',
-      ExpressionAttributeValues: start ? { ':pk': home, ':start': `EVENT#${start}#`, ':end': 'EVENT$' } : { ':pk': home, ':prefix': 'EVENT#' },
+      ExpressionAttributeValues: start ? { ':pk': partition, ':start': `EVENT#${start}#`, ':end': 'EVENT$' } : { ':pk': partition, ':prefix': 'EVENT#' },
       ConsistentRead: false,
       ScanIndexForward: false,
     };
@@ -95,7 +96,7 @@ export function dynamoStore(client, table, home) {
     const expression = updateExpression(change);
     const { Attributes } = await client.send(new UpdateCommand({
       TableName: table,
-      Key: { pk: home, sk },
+      Key: { pk: partition, sk },
       UpdateExpression: expression.text,
       ConditionExpression: condition.text || undefined,
       ExpressionAttributeNames: { ...condition.names, ...expression.names },

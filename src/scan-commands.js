@@ -1,3 +1,5 @@
+import { spaces } from './spaces.js';
+
 export const testScanBarcode = 'PANTRY-TEST-SCAN';
 export const testScanResult = { status: 'test_scan', message: 'Scan successful' };
 export const scannerModeOptions = [
@@ -8,16 +10,20 @@ export const scannerModeOptions = [
 ];
 export const scanModes = scannerModeOptions.map(option => option.id);
 const modeCommands = {
-  'PANTRY-MODE-ADD': { mode: 'add' },
-  'PANTRY-MODE-REMOVE': { mode: 'remove' },
-  'PANTRY-MODE-AUDIT': { mode: 'audit' },
-  'PANTRY-MODE-WASTE': { mode: 'waste' },
-  'PANTRY-MODE-FRIDGE': { mode: 'add', location: 'Fridge' },
-  'PANTRY-MODE-FREEZER': { mode: 'add', location: 'Freezer' },
-  'PANTRY-MODE-CABINETS': { mode: 'add', location: 'Cabinets' },
+  ADD: { mode: 'add' },
+  REMOVE: { mode: 'remove' },
+  AUDIT: { mode: 'audit' },
+  WASTE: { mode: 'waste', needsWaste: true },
 };
-export function scanModeCommand(code) {
-  return modeCommands[String(code || '').replace(/\s/g, '').toUpperCase()] || null;
+
+export function scanModeCommand(code, space = spaces.food) {
+  const key = String(code || '').replace(/\s/g, '').toUpperCase();
+  if (!key.startsWith('PANTRY-MODE-')) return null;
+  const suffix = key.slice('PANTRY-MODE-'.length);
+  const command = modeCommands[suffix];
+  if (command) return command.needsWaste && !space.features.waste ? null : { mode: command.mode };
+  const location = space.locations.find(item => item.toUpperCase() === suffix);
+  return location ? { mode: 'add', location } : null;
 }
 const modeNames = Object.fromEntries(scannerModeOptions.map(option => [option.id, option.label]));
 

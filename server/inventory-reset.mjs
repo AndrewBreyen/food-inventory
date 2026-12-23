@@ -22,7 +22,7 @@ function isInventoryAdmin(event) {
     .some(group => group.trim().replace(/^"|"$/g, '') === adminGroup);
 }
 
-function inventoryReset(db, table, pk, scannerKey) {
+function inventoryReset(db, table, pk, scannerKey, space) {
   const Key = { pk, sk: 'SETTINGS#RESET' };
   const resetItem = { TableName: table, Key };
   const read = async () => (await db.send(new GetCommand({ ...resetItem, ConsistentRead: true }))).Item;
@@ -96,7 +96,7 @@ function inventoryReset(db, table, pk, scannerKey) {
       }
 
       const { Item: scanner } = await db.send(new GetCommand({ TableName: table, Key: scannerKey, ConsistentRead: true }));
-      const location = scanLocation(scanner?.location) ?? null;
+      const location = scanLocation(scanner?.location, space) ?? null;
       await db.send(new TransactWriteCommand({ TransactItems: [
         { Update: progress(reset, recordsToClear.length, location) },
         { Update: {
