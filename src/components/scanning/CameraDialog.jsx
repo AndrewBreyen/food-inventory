@@ -1,11 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { isBackdropClick } from '../../app/dialog-click.js';
 
+function videoConstraints({ deviceId, facingMode }) {
+  return deviceId
+    ? { deviceId: { exact: deviceId } }
+    : { facingMode: { ideal: facingMode || 'environment' } };
+}
+
 export function CameraDialog({ onClose, onScan, location, audit, error }) {
   const dialog = useRef(null);
   const video = useRef(null);
   const onScanRef = useRef(onScan);
+  const activeDeviceId = useRef(undefined);
   const [message, setMessage] = useState('Starting camera…');
+  const [camera, setCamera] = useState({ facingMode: 'environment' });
   const continuous = Boolean(audit);
   onScanRef.current = onScan;
 
@@ -15,24 +23,51 @@ export function CameraDialog({ onClose, onScan, location, audit, error }) {
     return () => element.close();
   }, []);
 
-  async function preferIOSMacroZoom(track) {
+  async function preferMacroZoom(track) {
+    if (!track?.getCapabilities || !track.applyConstraints) return;
+    const zoom = track.getCapabilities().zoom;
+    if (!zoom) return;
     const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
       || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-    if (!isIOS || !track?.getCapabilities || !track.applyConstraints) return;
-    const zoom = track.getCapabilities().zoom;
-    if (!zoom || zoom.min > 2 || zoom.max < 2) return;
-    await track.applyConstraints({ advanced: [{ zoom: 2 }] }).catch(() => {});
+    // A lens range that starts below 1 is the ultra-wide camera. Move to the
+    // main lens so a product held close can focus, and zoom further on iPhone.
+    const target = isIOS && zoom.min <= 2 && zoom.max >= 2 ? 2
+      : zoom.min < 1 && zoom.max >= 1 ? 1
+        : null;
+    if (target === null) return;
+    await track.applyConstraints({ advanced: [{ zoom: target }] }).catch(() => {});
+  }
+  async function switchCamera() {
+    let devices;
+    try {
+      devices = (await navigator.mediaDevices?.enumerateDevices?.() || []).filter(device => device.kind === 'videoinput');
+    } catch { devices = []; }
+    if (devices.length > 1) {
+      const current = activeDeviceId.current;
+      const index = devices.findIndex(device => device.deviceId === current);
+      const next = devices[(index + 1) % devices.length];
+      if (next?.deviceId) {
+        setCamera(currentCamera => ({ ...currentCamera, deviceId: next.deviceId }));
+        return;
+      }
+    }
+    setCamera(currentCamera => ({
+      facingMode: currentCamera.facingMode === 'user' ? 'environment' : 'user',
+      deviceId: undefined,
+    }));
   }
   useEffect(() => {
     // Keep the video element for this effect and its cleanup, so a changed
     // ref cannot stop the wrong stream.
     const element = video.current;
+    const constraints = videoConstraints(camera);
     let stream;
     let controls;
     let active = true;
     let timer;
     let previousCode;
     let missedFrames = 0;
+    setMessage('Starting camera…');
     function acceptCode(code) {
       if (!active || !code) return;
       missedFrames = 0;
@@ -46,7 +81,7 @@ export function CameraDialog({ onClose, onScan, location, audit, error }) {
       if (!active || !element) return;
       const reader = new BrowserMultiFormatReader();
       controls = await reader.decodeFromConstraints(
-        { video: { facingMode: { ideal: 'environment' } }, audio: false },
+        { video: constraints, audio: false },
         element,
         result => {
           if (result) acceptCode(result.getText());
@@ -57,7 +92,9 @@ export function CameraDialog({ onClose, onScan, location, audit, error }) {
         controls.stop();
         return;
       }
-      await preferIOSMacroZoom(element.srcObject?.getVideoTracks?.()[0]);
+      const zxingTrack = element.srcObject?.getVideoTracks?.()[0];
+      activeDeviceId.current = zxingTrack?.getSettings?.()?.deviceId || activeDeviceId.current;
+      await preferMacroZoom(zxingTrack);
       setMessage(continuous ? 'Move the barcode out of view between items.' : 'Point the camera at a barcode');
     }
     function cameraErrorMessage(cameraError) {
@@ -74,10 +111,11 @@ export function CameraDialog({ onClose, onScan, location, audit, error }) {
           return;
         }
         const detector = new window.BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'qr_code'] });
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+        stream = await navigator.mediaDevices.getUserMedia({ video: constraints, audio: false });
         if (!active || !element) return stream.getTracks().forEach(track => track.stop());
         element.srcObject = stream;
-        await preferIOSMacroZoom(stream.getVideoTracks()[0]);
+        activeDeviceId.current = stream.getVideoTracks()[0]?.getSettings?.()?.deviceId || activeDeviceId.current;
+        await preferMacroZoom(stream.getVideoTracks()[0]);
         await element.play();
         if (!active) return;
         setMessage(continuous ? 'Move the barcode out of view between items.' : 'Point the camera at a barcode');
@@ -109,12 +147,12 @@ export function CameraDialog({ onClose, onScan, location, audit, error }) {
       stream?.getTracks().forEach(track => track.stop());
       if (element) element.srcObject = null;
     };
-  }, [continuous]);
+  }, [camera, continuous]);
   return <dialog ref={dialog} className="dialog camera-dialog" aria-labelledby="camera-title" onCancel={event => {
     event.preventDefault();
     onClose();
   }} onClick={event => isBackdropClick(event) && onClose()}>
-    <div className="dialog-top"><h2 id="camera-title">{audit ? 'Audit barcodes' : location ? `Scan to ${location}` : 'Scan a barcode'}</h2><button type="button" className="close-btn" onClick={onClose} aria-label="Close camera">×</button></div>
+    <div className="dialog-top"><h2 id="camera-title">{audit ? 'Audit barcodes' : location ? `Scan to ${location}` : 'Scan a barcode'}</h2><div className="camera-actions"><button type="button" className="switch-camera-btn" onClick={switchCamera} aria-label="Switch camera">⇄ Switch camera</button><button type="button" className="close-btn" onClick={onClose} aria-label="Close camera">×</button></div></div>
     <video ref={video} muted playsInline />
     <p className="camera-message">{message}</p>
     {error && <p className="camera-error" role="alert">{error}</p>}

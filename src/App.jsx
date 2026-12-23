@@ -12,6 +12,7 @@ import { useAuditFeed } from './hooks/useAuditFeed.js';
 import { useInventory } from './hooks/useInventory.js';
 import { useScanAction } from './hooks/useScanAction.js';
 import { useHardwareScanner } from './hooks/useHardwareScanner.js';
+import { useCameraScanner } from './hooks/useCameraScanner.js';
 import { useScanner } from './hooks/useScanner.js';
 import { useScannerEvents } from './hooks/useScannerEvents.js';
 import { Brand } from './components/Brand.jsx';
@@ -421,6 +422,18 @@ export function App({ signedInEmail, onSignOut }) {
     if (!scanDisabled || scanModeCommand(code)) scan(code, action, activeDestination, askExpiration, askDetails);
   }, [action, activeDestination, auditing, scan, scanDisabled, askExpiration, askDetails]);
 
+  // The installed apps use the phone's native barcode scanner. Browsers open
+  // the web camera dialog. Audit mode keeps the native scanner open after each scan.
+  const { openCamera } = useCameraScanner({
+    onScan: code => {
+      setFailedScan(null);
+      cameraScan(code);
+    },
+    continuous: auditing,
+    openWebCamera: () => setDialog({ type: 'camera' }),
+    setError,
+  });
+
   // A scan from the built-in hardware engine works from any page and stays
   // on that page. It uses the current mode and destination.
   useHardwareScanner({
@@ -450,7 +463,7 @@ export function App({ signedInEmail, onSignOut }) {
       barcode, setBarcode, submit: submitScan, submitDisabled,
     },
     locations: {
-      list: scanLocations, destination: activeDestination, openDialog: setDialog,
+      list: scanLocations, destination: activeDestination, openDialog: openCamera,
     },
     audit: {
       auditing, feedError: feed.error, scans: audit.audit.auditScans,
