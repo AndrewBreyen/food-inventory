@@ -7,10 +7,11 @@ Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: GitHub Pages app -> Function URL/JWT -> Lambda -> DynamoDB Products/Events/Scans/Settings tables; Cognito SRP and hosted authorization-code login
+    arch: GitHub Pages app -> Function URL/JWT -> Lambda -> DynamoDB inventory storage (new one-table layout and four-table migration fallback); Cognito SRP and hosted authorization-code login
     must:
       - Keep browser AWS credentials out of the app; call only the JWT-protected API
       - Keep HOME#primary partition key stable unless all stored inventory is migrated
+      - Keep the four old tables until the one-table layout is verified
     ref:
       - at: ../README.md
         has: Architecture choices, data access patterns, local use, scanner path, deployment steps
@@ -31,10 +32,54 @@ Parameters:
     Default: ''
     AllowedPattern: '^$|^[a-z0-9-]+_[A-Za-z0-9]+$'
     Description: ID of a retained Cognito user pool to reuse instead of creating a pool.
+  InventoryStorageMode:
+    Type: String
+    Default: four-tables
+    AllowedValues:
+      - four-tables
+      - one-table
+    Description: Storage layout used by the Lambda. Keep four-tables while copying records to the new table.
+  WritesPaused:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'false'
+      - 'true'
+    Description: Refuse inventory writes during the table move while reads stay available.
 Conditions:
   HasExistingHouseholdUserPool: !Not [!Equals [!Ref ExistingHouseholdUserPoolId, '']]
   CreateHouseholdUserPool: !Equals [!Ref ExistingHouseholdUserPoolId, '']
+  UseSingleTable: !Equals [!Ref InventoryStorageMode, one-table]
 Resources:
+  InventoryTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      ProvisionedThroughput:
+        ReadCapacityUnits: 8
+        WriteCapacityUnits: 8
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: false
+      DeletionProtectionEnabled: true
+      SSESpecification:
+        SSEEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      Tags:
+        - Key: App
+          Value: pantry-food-inventory
   ProductsTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
@@ -263,7 +308,7 @@ Resources:
       com.aws.cloudformation.Context:
         why: Keeps the Lambda's table permissions in an attached managed policy
         must:
-          - Limit data access to the four inventory tables
+          - Limit data access to the inventory tables
           - Keep condition checks restricted to transactional writes
     Properties:
       ManagedPolicyName: !Sub ${InventoryRuntimeNamePrefix}-InventoryTableAccess-live
@@ -280,6 +325,7 @@ Resources:
               - dynamodb:UpdateItem
               - dynamodb:DeleteItem
             Resource:
+              - !GetAtt InventoryTable.Arn
               - !GetAtt ProductsTable.Arn
               - !GetAtt EventsTable.Arn
               - !GetAtt ScansTable.Arn
@@ -287,6 +333,7 @@ Resources:
           - Effect: Allow
             Action: dynamodb:ConditionCheckItem
             Resource:
+              - !GetAtt InventoryTable.Arn
               - !GetAtt ProductsTable.Arn
               - !GetAtt EventsTable.Arn
               - !GetAtt ScansTable.Arn
@@ -335,6 +382,8 @@ Resources:
         LogGroup: !Ref InventoryLogGroup
       Environment:
         Variables:
+          INVENTORY_TABLE_NAME: !If [UseSingleTable, !Ref InventoryTable, '']
+          INVENTORY_WRITES_PAUSED: !Ref WritesPaused
           PRODUCTS_TABLE_NAME: !Ref ProductsTable
           EVENTS_TABLE_NAME: !Ref EventsTable
           SCANS_TABLE_NAME: !Ref ScansTable
@@ -385,6 +434,9 @@ Resources:
       FunctionName: !Ref InventoryApiFunction
       Principal: '*'
 Outputs:
+  InventoryTableName:
+    Description: DynamoDB table for the one-table inventory layout.
+    Value: !Ref InventoryTable
   ProductsTableName:
     Description: DynamoDB table containing product records.
     Value: !Ref ProductsTable

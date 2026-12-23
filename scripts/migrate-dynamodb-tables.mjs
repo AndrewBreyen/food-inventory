@@ -1,51 +1,54 @@
+// Copy the four old inventory tables into the one-table layout.
+//
+//   PRODUCTS_TABLE_NAME=... EVENTS_TABLE_NAME=... SCANS_TABLE_NAME=... SETTINGS_TABLE_NAME=... \
+//   INVENTORY_TABLE_NAME=... npm run migrate:dynamo
+//
+// The destination must be empty. For the final copy, pause writes and add
+// --replace so records that are no longer in the old tables are removed.
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { BatchWriteCommand, DynamoDBDocumentClient, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { assertTableNames, formatKinds, scanAll, syncTables, validateItems } from './dynamo-copy.mjs';
 
-const source = process.env.SOURCE_TABLE_NAME;
-const targets = {
-  products: process.env.PRODUCTS_TABLE_NAME,
-  events: process.env.EVENTS_TABLE_NAME,
-  scans: process.env.SCANS_TABLE_NAME,
-  settings: process.env.SETTINGS_TABLE_NAME,
-};
-if (!source || Object.values(targets).some(name => !name)) {
-  throw new Error('Set SOURCE_TABLE_NAME and all four destination table names.');
-}
-if (new Set([source, ...Object.values(targets)]).size !== 5) {
-  throw new Error('The source and destination tables must all be different.');
-}
+export const migrationSettingNames = [
+  'PRODUCTS_TABLE_NAME', 'EVENTS_TABLE_NAME', 'SCANS_TABLE_NAME', 'SETTINGS_TABLE_NAME', 'INVENTORY_TABLE_NAME',
+];
 
-const client = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
-const destinationFor = item => item.sk.startsWith('PRODUCT#') ? targets.products
-  : item.sk.startsWith('EVENT#') ? targets.events
-    : item.sk.startsWith('SETTINGS#') ? targets.settings : targets.scans;
-const counts = Object.fromEntries(Object.keys(targets).map(key => [key, 0]));
-
-async function writeBatch(tableName, items) {
-  for (let offset = 0; offset < items.length; offset += 25) {
-    let requestItems = { [tableName]: items.slice(offset, offset + 25).map(Item => ({ PutRequest: { Item } })) };
-    while (Object.keys(requestItems).length) {
-      const result = await client.send(new BatchWriteCommand({ RequestItems: requestItems }));
-      requestItems = Object.fromEntries(Object.entries(result.UnprocessedItems || {}).filter(([, requests]) => requests.length));
-      if (Object.keys(requestItems).length) await new Promise(resolve => setTimeout(resolve, 250));
-    }
-  }
+export function migrationTables(env = process.env) {
+  const [products, events, scans, settings, target] = assertTableNames(
+    migrationSettingNames.map(name => env[name]),
+    migrationSettingNames,
+  );
+  return { sources: { products, events, scans, settings }, target };
 }
 
-let ExclusiveStartKey;
-do {
-  const page = await client.send(new ScanCommand({ TableName: source, ExclusiveStartKey }));
-  const grouped = new Map(Object.values(targets).map(tableName => [tableName, []]));
-  for (const item of page.Items || []) {
-    if (item.pk !== 'HOME#primary' || typeof item.sk !== 'string') continue;
-    grouped.get(destinationFor(item)).push(item);
-  }
-  for (const [tableName, items] of grouped) {
-    await writeBatch(tableName, items);
-    const key = Object.keys(targets).find(name => targets[name] === tableName);
-    counts[key] += items.length;
-  }
-  ExclusiveStartKey = page.LastEvaluatedKey;
-} while (ExclusiveStartKey);
+export async function copyToSingleTable({ client, env = process.env, replace = false, wait, log = console.log }) {
+  const { sources, target } = migrationTables(env);
+  const items = [];
+  for (const tableName of Object.values(sources)) items.push(...await scanAll(client, tableName));
+  if (!items.length) throw new Error('The four source tables are empty; refusing to change the destination table.');
+  validateItems(items);
+  const [result] = await syncTables({ client, targets: [{ tableName: target, items }], replace, wait });
+  log(`Copied and verified ${result.written} records in ${target} (${formatKinds(items)}, sha256 ${result.fingerprint.slice(0, 12)}). Removed ${result.removed} stale records.`);
+  return { ...result, items };
+}
 
-console.log(`Copied records: ${Object.entries(counts).map(([name, count]) => `${name}=${count}`).join(', ')}`);
+function readOptions(argv) {
+  const unknown = argv.filter(flag => flag !== '--replace');
+  if (unknown.length) throw new Error(`Unknown option: ${unknown[0]}. Use --replace to replace records in the destination table.`);
+  return { replace: argv.includes('--replace') };
+}
+
+async function main() {
+  const { replace } = readOptions(process.argv.slice(2));
+  const client = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
+  await copyToSingleTable({ client, replace });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

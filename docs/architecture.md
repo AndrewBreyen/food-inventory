@@ -6,50 +6,76 @@ The stack defines both Cognito app clients in `infra/food-inventory.yaml`. The P
 
 ## Data model
 
-The stack uses four DynamoDB tables, each keyed by the household partition (`HOME#primary`) and a sort key:
+The target layout is one DynamoDB table, `InventoryTable`, keyed by the household partition (`HOME#primary`) and a sort key. The sort-key prefixes keep the record types apart:
 
-- `Products` stores food records.
-- `Events` stores stock history.
-- `Scans` stores pending scans, audit results, expiration requests, and scanner replay receipts.
-- `Settings` stores scanner and inventory-reset settings.
+- `PRODUCT#` stores food records.
+- `EVENT#` stores stock history.
+- `PENDING#`, `EXPIRATION#`, `AUDIT#`, `AUDITSCAN#`, `AUDITMISS#`, `AUDITFEED#`, and `SCAN#` store pending scans, audit results, expiration requests, and scanner replay receipts.
+- `SETTINGS#` stores scanner and inventory-reset settings.
 
-Stock changes and event writes remain atomic across tables. Each table uses 2 provisioned read and 2 provisioned write units, so the four tables use 8 of the AWS free tier's 25 units. A transactional write uses 2 write units on each table it touches, so 2 units allow one stock change per second. Unused capacity stays available for short bursts. Each table has deletion protection and a retain policy. Point-in-time recovery is off on all four tables because it is not part of the AWS free tier.
+The target table uses 8 provisioned read and 8 provisioned write units. A transactional write uses 2 write units for each item it writes, so all record types share the one table's capacity. Automatic expiry stays on the `expiresAt` field, which only scan and audit records set. The table has deletion protection and a retain policy. Point-in-time recovery is off because it is not part of the AWS free tier.
+
+During the move, the template still defines the four old tables: `Products`, `Events`, `Scans`, and `Settings`. Each old table keeps 2 read and 2 write units. The template defaults to `InventoryStorageMode=four-tables`, which keeps the Lambda on the old layout. `InventoryStorageMode=one-table` sets `INVENTORY_TABLE_NAME` so every record type uses `InventoryTable`. `WritesPaused=true` sets `INVENTORY_WRITES_PAUSED` and makes write routes return 503 while reads stay available.
 
 This model suits a small household and key-based lookups. If expiration tracking, reporting, complex filters, or multiple homes become central, revisit the schema and compare a relational database before building those features.
 
-## Migrate from the combined table
+## Move to the one table
 
-For the existing deployment, the old combined table is retained as the migration source. Pause inventory changes during cutover. Deploy the stack to create and connect the four tables, then copy the records before resuming use. Read the four table names from the stack outputs and run:
+The old four tables and the new `InventoryTable` both stay in the template until the new layout is verified. Read `InventoryTableName` and the four old table names from the stack outputs.
+
+1. Deploy with the default parameters (`InventoryStorageMode=four-tables`, `WritesPaused=false`). This creates `InventoryTable`; the app still uses the old tables.
+2. Run the first copy while the app stays live. The destination must be empty, so the script refuses to overwrite records without `--replace`:
+
+   ```sh
+   PRODUCTS_TABLE_NAME=YOUR-PRODUCTS-TABLE \
+   EVENTS_TABLE_NAME=YOUR-EVENTS-TABLE \
+   SCANS_TABLE_NAME=YOUR-SCANS-TABLE \
+   SETTINGS_TABLE_NAME=YOUR-SETTINGS-TABLE \
+   INVENTORY_TABLE_NAME=YOUR-INVENTORY-TABLE \
+   npm run migrate:dynamo
+   ```
+
+   The command checks for duplicate keys before writing. After the write it reads the new table back, compares every record with the source, and stops with an error on a mismatch. It prints the verified count, checksum, stale-record count, and counts by sort-key prefix.
+3. Deploy again with `WritesPaused=true` and `InventoryStorageMode=four-tables`. Wait at least 10 seconds for requests already in progress to finish. Then run the final copy with `--replace`. It writes every source record, then removes target records that are not in the old tables:
+
+   ```sh
+   PRODUCTS_TABLE_NAME=YOUR-PRODUCTS-TABLE \
+   EVENTS_TABLE_NAME=YOUR-EVENTS-TABLE \
+   SCANS_TABLE_NAME=YOUR-SCANS-TABLE \
+   SETTINGS_TABLE_NAME=YOUR-SETTINGS-TABLE \
+   INVENTORY_TABLE_NAME=YOUR-INVENTORY-TABLE \
+   npm run migrate:dynamo -- --replace
+   ```
+
+   The script verifies the copied records again before it reports success.
+4. Deploy with `InventoryStorageMode=one-table` and `WritesPaused=false`. Check that the app loads the same products, history, scanner mode, and pending scans. Do one test add and remove.
+
+The old tables stay untouched during this switch. While both layouts exist, the tables use 17 of the 25 free units: 8 for `InventoryTable`, 8 for the four old tables, and 1 for the other table on the account.
+
+## Roll back to the four tables
+
+Keep the old tables until the new table passes verification. If rollback is needed before any new write, set `InventoryStorageMode=four-tables` and `WritesPaused=false`. If the new table has received writes, pause writes first, copy back, then switch the Lambda:
 
 ```sh
-SOURCE_TABLE_NAME=YOUR-OLD-COMBINED-TABLE \
 PRODUCTS_TABLE_NAME=YOUR-PRODUCTS-TABLE \
 EVENTS_TABLE_NAME=YOUR-EVENTS-TABLE \
 SCANS_TABLE_NAME=YOUR-SCANS-TABLE \
 SETTINGS_TABLE_NAME=YOUR-SETTINGS-TABLE \
-npm run migrate:dynamo
+INVENTORY_TABLE_NAME=YOUR-INVENTORY-TABLE \
+npm run restore:dynamo -- --replace
 ```
 
-While inventory changes remain paused, rerun the copy if it is interrupted; it overwrites matching keys in the destination tables. Keep the old table until the new inventory has been checked.
+1. Deploy with `WritesPaused=true` and `InventoryStorageMode=one-table`.
+2. Wait at least 10 seconds. Run the rollback command above. It refuses an empty source table, checks every old table before writing, writes records by sort-key prefix, removes old records that are not in the new table, and verifies each old table before reporting success. Without `--replace`, all four old tables must be empty.
+3. Deploy with `InventoryStorageMode=four-tables` and `WritesPaused=false`.
 
-## Roll back to the combined table
+## Remove the old tables
 
-The migration leaves the old table untouched. If the app needs to return to it, pause inventory changes, restore the latest records from the four new tables, then redeploy the pre-cutover single-table version of the Lambda and template. The restore command replaces only the `HOME#primary` partition in the old table and requires an explicit flag:
-
-```sh
-OLD_TABLE_NAME=YOUR-OLD-COMBINED-TABLE \
-PRODUCTS_TABLE_NAME=YOUR-PRODUCTS-TABLE \
-EVENTS_TABLE_NAME=YOUR-EVENTS-TABLE \
-SCANS_TABLE_NAME=YOUR-SCANS-TABLE \
-SETTINGS_TABLE_NAME=YOUR-SETTINGS-TABLE \
-npm run restore:dynamo -- --replace-old-household-data
-```
-
-The pre-cutover code and template are in Git revision `f2bb6e0f7e1ab1b3cd4f93d65f0aed31285542fe`. Keep the four new tables until the rollback is complete; they use a retain policy too.
+After the new table passes verification, remove the four old tables from the template and delete them in AWS after turning off deletion protection. Removing a retained resource from the template leaves the table in place, and a retained table still uses its 8 units. Remove the old table-name settings and the dual-layout fallback from the Lambda at the same time.
 
 ## Free tier
 
-The stack uses only services that stay inside their always-free allowances for a household, because the account is past the 12-month introductory free tier. DynamoDB uses 2 read and 2 write capacity units per table, so the four tables use 8 of the free-tier 25 units, and storage stays under 25 GB. The free allowance is one pool for the whole account, and every table counts toward it: another table on this account uses 1 more unit, so 16 units stay free. Retained tables from older stacks count toward the same 25 units, so delete tables you no longer use. Lambda gives 1 million requests and 400,000 GB-seconds each month. The Function URL adds no charge. The Lambda keeps no reserved concurrency because the account concurrency limit is 10 and AWS requires 10 unreserved executions. Cognito has a free tier of 10,000 monthly active users. CloudWatch Logs keeps 7 days, under the 5 GB free tier. API Gateway is not used: its free tier for HTTP APIs ends after 12 months. Data transfer stays under the 100 GB monthly allowance. Check current pricing and billing alerts before deploying.
+The stack uses only services that stay inside their always-free allowances for a household, because the account is past the 12-month introductory free tier. DynamoDB storage stays under 25 GB. The target `InventoryTable` uses 8 read and 8 write capacity units. While the move keeps the four old tables, the account uses 17 of the free-tier 25 units: 8 for the new table, 8 for the old four tables, and 1 for another table on the account. After the old tables are deleted, 9 units are used and 16 stay free. The free allowance is one pool for the whole account, and every table counts toward it. Retained tables from older stacks count toward the same 25 units, so delete tables you no longer use. Lambda gives 1 million requests and 400,000 GB-seconds each month. The Function URL adds no charge. The Lambda keeps no reserved concurrency because the account concurrency limit is 10 and AWS requires 10 unreserved executions. Cognito has a free tier of 10,000 monthly active users. CloudWatch Logs keeps 7 days, under the 5 GB free tier. API Gateway is not used: its free tier for HTTP APIs ends after 12 months. Data transfer stays under the 100 GB monthly allowance. Check current pricing and billing alerts before deploying.
 
 ## Barcode scanning dependency
 

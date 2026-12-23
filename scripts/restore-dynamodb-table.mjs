@@ -1,72 +1,69 @@
+// Roll back from the one-table layout into the four old inventory tables.
+//
+//   INVENTORY_TABLE_NAME=... PRODUCTS_TABLE_NAME=... EVENTS_TABLE_NAME=... \
+//   SCANS_TABLE_NAME=... SETTINGS_TABLE_NAME=... npm run restore:dynamo -- --replace
+//
+// The four old tables must be empty unless --replace is passed. With --replace,
+// the old tables are synchronized to match the source before the switch back.
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { BatchWriteCommand, DynamoDBDocumentClient, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
+import { assertTableNames, formatKinds, scanAll, syncTables, validateItems } from './dynamo-copy.mjs';
 
-if (!process.argv.includes('--replace-old-household-data')) {
-  throw new Error('Refusing to replace the old household records. Pass --replace-old-household-data to continue.');
-}
-
-const oldTable = process.env.OLD_TABLE_NAME;
-const sourceTables = [
-  process.env.PRODUCTS_TABLE_NAME,
-  process.env.EVENTS_TABLE_NAME,
-  process.env.SCANS_TABLE_NAME,
-  process.env.SETTINGS_TABLE_NAME,
+export const rollbackSettingNames = [
+  'PRODUCTS_TABLE_NAME', 'EVENTS_TABLE_NAME', 'SCANS_TABLE_NAME', 'SETTINGS_TABLE_NAME', 'INVENTORY_TABLE_NAME',
 ];
-if (!oldTable || sourceTables.some(name => !name)) {
-  throw new Error('Set OLD_TABLE_NAME and all four source table names.');
-}
-if (new Set([oldTable, ...sourceTables]).size !== 5) {
-  throw new Error('The old table and source tables must all be different.');
-}
 
-const household = 'HOME#primary';
-const client = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
-
-async function scanHousehold(tableName) {
-  const items = [];
-  let ExclusiveStartKey;
-  do {
-    const page = await client.send(new ScanCommand({
-      TableName: tableName,
-      FilterExpression: 'pk = :pk',
-      ExpressionAttributeValues: { ':pk': household },
-      ExclusiveStartKey,
-    }));
-    items.push(...(page.Items || []));
-    ExclusiveStartKey = page.LastEvaluatedKey;
-  } while (ExclusiveStartKey);
-  return items;
+export function rollbackTables(env = process.env) {
+  const [products, events, scans, settings, source] = assertTableNames(
+    rollbackSettingNames.map(name => env[name]),
+    rollbackSettingNames,
+  );
+  return { source, targets: { products, events, scans, settings } };
 }
 
-async function writeRequests(tableName, requests) {
-  for (let offset = 0; offset < requests.length; offset += 25) {
-    let requestItems = { [tableName]: requests.slice(offset, offset + 25) };
-    while (Object.keys(requestItems).length) {
-      const result = await client.send(new BatchWriteCommand({ RequestItems: requestItems }));
-      requestItems = Object.fromEntries(Object.entries(result.UnprocessedItems || {}).filter(([, pending]) => pending.length));
-      if (Object.keys(requestItems).length) await new Promise(resolve => setTimeout(resolve, 250));
-    }
-  }
+export function rollbackTarget(item) {
+  if (item.sk.startsWith('PRODUCT#')) return 'products';
+  if (item.sk.startsWith('EVENT#')) return 'events';
+  if (item.sk.startsWith('SETTINGS#')) return 'settings';
+  return 'scans';
 }
 
-const copiedItems = [];
-for (const tableName of sourceTables) copiedItems.push(...await scanHousehold(tableName));
-if (!copiedItems.length) throw new Error('All four source tables are empty; refusing to clear the old table.');
+export async function restoreFourTables({ client, env = process.env, replace = false, wait, log = console.log }) {
+  const { source, targets } = rollbackTables(env);
+  const items = await scanAll(client, source);
+  if (!items.length) throw new Error(`The source table ${source} is empty; refusing to change the four old tables.`);
+  validateItems(items);
+  const groups = { products: [], events: [], scans: [], settings: [] };
+  for (const item of items) groups[rollbackTarget(item)].push(item);
+  const results = await syncTables({
+    client,
+    targets: Object.entries(targets).map(([kind, tableName]) => ({ tableName, items: groups[kind] })),
+    replace,
+    wait,
+  });
+  const summary = results.map(({ tableName, written, removed, fingerprint: digest }) =>
+    `${tableName}: ${written} verified (sha256 ${digest.slice(0, 12)}), ${removed} removed`).join('; ');
+  log(`Restored ${items.length} records from ${source} (${formatKinds(items)}). ${summary}.`);
+  return { items, results };
+}
 
-const oldItems = [];
-let ExclusiveStartKey;
-do {
-  const page = await client.send(new QueryCommand({
-    TableName: oldTable,
-    KeyConditionExpression: 'pk = :pk',
-    ExpressionAttributeValues: { ':pk': household },
-    ProjectionExpression: 'pk, sk',
-    ExclusiveStartKey,
-  }));
-  oldItems.push(...(page.Items || []));
-  ExclusiveStartKey = page.LastEvaluatedKey;
-} while (ExclusiveStartKey);
+function readOptions(argv) {
+  const unknown = argv.filter(flag => flag !== '--replace');
+  if (unknown.length) throw new Error(`Unknown option: ${unknown[0]}. Use --replace to replace records in the old tables.`);
+  return { replace: argv.includes('--replace') };
+}
 
-await writeRequests(oldTable, oldItems.map(Key => ({ DeleteRequest: { Key } })));
-await writeRequests(oldTable, copiedItems.map(Item => ({ PutRequest: { Item } })));
-console.log(`Restored ${copiedItems.length} records to ${oldTable}; replaced ${oldItems.length} existing household records.`);
+async function main() {
+  const { replace } = readOptions(process.argv.slice(2));
+  const client = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
+  await restoreFourTables({ client, replace });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}

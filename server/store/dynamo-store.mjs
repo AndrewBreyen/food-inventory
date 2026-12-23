@@ -1,10 +1,6 @@
 import { GetCommand, QueryCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { conditionExpression, updateExpression } from './operations.mjs';
-
-// One record lives in one table, so the sort key prefix picks the table.
-const tableFor = (tables, sk) => sk.startsWith('PRODUCT#') ? tables.products
-  : sk.startsWith('EVENT#') ? tables.events
-    : sk.startsWith('SETTINGS#') ? tables.settings : tables.scans;
+import { tableFor } from './table-names.mjs';
 
 // The storage layer that the routes call. This driver turns the shared
 // operations into DynamoDB commands; the JSON driver applies the same
@@ -64,7 +60,7 @@ export function dynamoStore(client, tables, home) {
     const cursor = Date.parse(since);
     const start = Number.isFinite(cursor) ? new Date(Math.max(0, Math.min(cursor, Date.now()) - 20_000)).toISOString() : null;
     const query = {
-      TableName: tables.events,
+      TableName: tableFor(tables, 'EVENT#'),
       KeyConditionExpression: start ? 'pk = :pk AND sk BETWEEN :start AND :end' : 'pk = :pk AND begins_with(sk, :prefix)',
       ExpressionAttributeValues: start ? { ':pk': home, ':start': `EVENT#${start}#`, ':end': 'EVENT$' } : { ':pk': home, ':prefix': 'EVENT#' },
       ConsistentRead: false,

@@ -66,13 +66,13 @@ export function fakeDb(items = {}, { pageSize } = {}) {
       const index = failures.findIndex(failure => failure.when(command));
       if (index >= 0) throw failures.splice(index, 1)[0].error;
       if (command instanceof GetCommand) {
-        calls.push({ kind: 'get', key: command.input.Key.sk });
+        calls.push({ kind: 'get', tableName: command.input.TableName, key: command.input.Key.sk });
         return { Item: read(command.input.Key.sk) };
       }
       if (command instanceof QueryCommand) {
         const { ExpressionAttributeValues = {}, Limit, ScanIndexForward = true } = command.input;
         const { ':prefix': prefix, ':start': start, ':end': end } = ExpressionAttributeValues;
-        calls.push({ kind: 'query', key: prefix ?? command.input.KeyConditionExpression });
+        calls.push({ kind: 'query', tableName: command.input.TableName, key: prefix ?? command.input.KeyConditionExpression });
         const after = command.input.ExclusiveStartKey?.sk;
         const matches = [...store.values()]
           .filter(item => (prefix ? String(item.sk).startsWith(prefix) : true)
@@ -87,7 +87,7 @@ export function fakeDb(items = {}, { pageSize } = {}) {
         };
       }
       if (command instanceof UpdateCommand) {
-        calls.push({ kind: 'update', key: command.input.Key.sk });
+        calls.push({ kind: 'update', tableName: command.input.TableName, key: command.input.Key.sk });
         const before = store.get(command.input.Key.sk);
         applyOperation({ Update: command.input });
         return { Attributes: read(command.input.Key.sk) ?? before };

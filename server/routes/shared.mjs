@@ -3,6 +3,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { inventoryReset, isInventoryAdmin as dynamoAdminCheck } from '../inventory-reset.mjs';
 import { dynamoStore } from '../store/dynamo-store.mjs';
+import { resolveTables } from '../store/table-names.mjs';
 import { scanLocation } from '../../src/locations.js';
 import { legacyAuditId, scanModes } from '../../src/scan-commands.js';
 
@@ -20,12 +21,7 @@ export function requestOrigin(event) {
 export const home = 'HOME#primary';
 export const scannerModeKey = { pk: home, sk: 'SETTINGS#SCANNER' };
 
-export const tables = {
-  products: process.env.PRODUCTS_TABLE_NAME,
-  events: process.env.EVENTS_TABLE_NAME,
-  scans: process.env.SCANS_TABLE_NAME,
-  settings: process.env.SETTINGS_TABLE_NAME,
-};
+export const tables = resolveTables();
 
 export const db = DynamoDBDocumentClient.from(new DynamoDBClient({}), { marshallOptions: { removeUndefinedValues: true } });
 const dynamoReset = inventoryReset(db, tables, home, scannerModeKey);
