@@ -1,6 +1,8 @@
 import { useRef } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { BarcodeScanner, BarcodeFormat } from '@capacitor-mlkit/barcode-scanning';
+import {
+  BarcodeScanner, BarcodeFormat, GoogleBarcodeScannerModuleInstallState,
+} from '@capacitor-mlkit/barcode-scanning';
 
 // The same formats the web camera dialog looks for.
 export const nativeCameraFormats = [
@@ -29,6 +31,45 @@ export function nativeCameraErrorMessage(error) {
   return 'The camera could not open. Try again, or use the scan field.';
 }
 
+function isMissingScannerModule(error) {
+  return /google barcode scanner module/i.test(error?.message || '');
+}
+
+// On Android, the first scan may need Google Play services to download the
+// barcode scanner module. Wait for the download, then scan again.
+async function installBarcodeModule() {
+  let listener;
+  let timer;
+  try {
+    const finished = new Promise(resolve => {
+      timer = setTimeout(() => resolve(false), 60_000);
+      BarcodeScanner.addListener('googleBarcodeScannerModuleInstallProgress', event => {
+        if (event.state === GoogleBarcodeScannerModuleInstallState.Completed) resolve(true);
+        if (event.state === GoogleBarcodeScannerModuleInstallState.Failed
+          || event.state === GoogleBarcodeScannerModuleInstallState.Canceled) resolve(false);
+      }).then(handle => { listener = handle; });
+    });
+    await BarcodeScanner.installGoogleBarcodeScannerModule();
+    return await finished;
+  } catch (error) {
+    return /already installed/i.test(error?.message || '');
+  } finally {
+    clearTimeout(timer);
+    await listener?.remove?.();
+  }
+}
+
+async function scanWithModule() {
+  const options = { formats: nativeCameraFormats, autoZoom: true };
+  try {
+    return await BarcodeScanner.scan(options);
+  } catch (failure) {
+    if (!isMissingScannerModule(failure)) throw failure;
+    if (!(await installBarcodeModule())) throw failure;
+    return await BarcodeScanner.scan(options);
+  }
+}
+
 // Opens the native barcode scanner in the installed apps and sends each barcode
 // to onScan. In Audit mode it opens again after each scan until the user closes it.
 export function useCameraScanner({ onScan, continuous, openWebCamera, setError }) {
@@ -50,7 +91,7 @@ export function useCameraScanner({ onScan, continuous, openWebCamera, setError }
       do {
         let result;
         try {
-          result = await BarcodeScanner.scan({ formats: nativeCameraFormats, autoZoom: true });
+          result = await scanWithModule();
         } catch (failure) {
           if (isCameraScanCanceled(failure)) return;
           if (shouldUseWebCamera(failure)) {
