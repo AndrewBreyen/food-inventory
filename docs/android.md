@@ -5,11 +5,19 @@ The Android app bundles the inventory interface locally and connects to the host
 Install dependencies once with `npm ci`. Then run these commands from the project root:
 
 - `npm run android:build` builds the web assets, syncs the Android project, and makes a debug APK at `android/app/build/outputs/apk/debug/app-debug.apk`.
-- `npm run android:install` builds the debug APK and installs it on a phone that is connected over USB with USB debugging turned on. It uses `adb install -r` from the Android SDK platform tools.
+- `npm run android:install` builds the debug APK and installs it on a phone. It uses USB when a phone is connected with USB debugging on, or finds a phone with Wireless debugging on the same Wi-Fi network and connects to its current port automatically.
 - `npm run android:sync` updates the Android project after web changes, without making an APK.
 - `npm run android:open` opens the Android project in Android Studio.
 
-Set `JAVA_HOME` and `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) in your shell if Gradle cannot find Java or the Android SDK. The build makes a debug APK only; release signing is not configured.
+Set `JAVA_HOME` and `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) in your shell if Gradle cannot find Java or the Android SDK. If `adb` is not in your shell path, the install script checks `ANDROID_HOME`, `ANDROID_SDK_ROOT`, and the default Android Studio SDK locations. The build makes a debug APK only; release signing is not configured.
+
+## Install over Wi-Fi
+
+Pair the phone with this computer once. Use **Pair device with pairing code** in Android Studio, or run `adb pair` with the pairing IP, port, and code shown on the phone. Pairing stays saved on the phone until you remove this computer under Paired devices or revoke adb authorizations.
+
+After pairing, turn on **Wireless debugging** on the phone and keep the phone on the same Wi-Fi network as the computer. Run `npm run android:install`. The script asks `adb mdns services` for the phone’s current connection port, connects with `adb connect`, and runs `adb install -r`. You do not need to copy the connection port or pair again. On many phones, Wireless debugging turns off after a restart, so turn it on again before you install.
+
+The script remembers the phone serial in the ignored `.env.android.local` file after the first successful install with one phone. You can set `ANDROID_DEVICE_ID` there or pass a serial to the script to choose a phone when more than one is available. If your network blocks mDNS discovery, set `ANDROID_DEVICE_ADDRESS=IP:PORT` in `.env.android.local` or pass the current `IP:PORT` as the argument. The connection port changes each time Wireless debugging starts, so update a saved address after a restart.
 
 The app asks for camera access the first time you open the barcode scanner. The camera permission is declared in `android/app/src/main/AndroidManifest.xml`. Android backups are off, so backup copies do not include sign-in tokens or inventory data.
 
