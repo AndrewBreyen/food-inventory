@@ -8,5 +8,9 @@ export function foodEmoji(category) {
 
 export function itemEmoji(category, space) {
   if (space?.id !== 'home') return foodEmoji(category);
-  return ({ Household: '🧺', 'Personal care': '🧴', Pets: '🐾', Tools: '🔧', Batteries: '🔋', Other: '📦' })[category] || '📦';
+  return ({
+    Household: '🧺', 'Personal care': '🧴', Pets: '🐾', Tools: '🔧', Batteries: '🔋', Filament: '🧵',
+    Clothing: '👕', Electronics: '🔌', Kitchen: '🍳', Office: '📎', Toys: '🧸', Sports: '⚽',
+    Automotive: '🚗', Decor: '🖼️', Holiday: '🎄', Other: '📦',
+  })[category] || '📦';
 }

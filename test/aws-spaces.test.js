@@ -87,7 +87,7 @@ test('Home scanner mode, scans, audit, and unknown barcodes stay inside Home', a
 
   const scanned = await post('/api/spaces/home/scans', { barcode: '0002', action: 'add', location: 'Garage', source: 'app' });
   assert.equal(jsonBody(scanned).status, 'recorded');
-  assert.deepEqual(jsonBody(scanned).product.stockByLocation, { Closet: 1, Garage: 1 });
+  assert.deepEqual(jsonBody(scanned).product.stockByLocation, { 'Main Level Double Cabinet': 1, Garage: 1 });
   assert.equal(jsonBody(await get('/api/state')).products[0].quantity, 2);
 
   const scopedScanner = (body, auth = true) => post('/api/spaces/home/integrations/home-assistant/scans', body, auth ? { headers: scannerAuth } : {});
@@ -160,9 +160,9 @@ test('Home rejects food-only requests and skips lookup for non-barcodes', async 
   assert.equal(jsonBody(await post('/api/spaces/home/scans', { action: 'set_scanner_mode', mode: 'waste' })).error,
     'Choose Add, Remove, or Audit.');
   assert.equal(jsonBody(await post('/api/spaces/home/scans', { action: 'set_scanner_mode', mode: 'add', location: 'Fridge' })).error,
-    'Choose Closet, Bathroom, Garage, Laundry, or Office for Add mode.');
+    'Choose Main Level Double Cabinet, Bathroom, Garage, Laundry, Office, Game Room, Basement, or Print Farm for Add mode.');
   assert.equal(jsonBody(await post('/api/spaces/home/scans', { barcode: '0001', action: 'add', location: 'Fridge' })).error,
-    'Choose Closet, Bathroom, Garage, Laundry, or Office.');
+    'Choose Main Level Double Cabinet, Bathroom, Garage, Laundry, Office, Game Room, Basement, or Print Farm.');
   assert.equal(jsonBody(await post('/api/spaces/home/scans', { barcode: '0001', action: 'waste' })).error,
     'Waste is not available in Home.');
   const wasteLabel = await post('/api/spaces/home/integrations/home-assistant/scans', {

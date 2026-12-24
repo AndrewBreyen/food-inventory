@@ -525,7 +525,7 @@ test('the Home item dialog hides expiration and uses Open Products Facts lookup'
   assert.match(edit, /<h2 id="product-heading">Edit item<\/h2>/);
   assert.match(edit, /Item name/);
   assert.match(edit, />Save changes</);
-  assert.match(edit, /<option[^>]*>Closet<\/option>/);
+  assert.match(edit, /<option[^>]*>Main Level Double Cabinet<\/option>/);
   assert.match(edit, /<option[^>]*>Garage<\/option>/);
   assert.doesNotMatch(edit, /Expiration|Open Food Facts|Look up|Food name/);
 
@@ -594,7 +594,7 @@ test('the Home scan controls hide Waste and expiration and use Home locations', 
   }));
   assert.doesNotMatch(page, />Waste<|Ask for expiration date/);
   assert.match(page, />Audit</);
-  assert.match(page, /Choose Closet, Bathroom, Garage, Laundry, or Office before scanning\./);
+  assert.match(page, /Choose Main Level Double Cabinet, Bathroom, Garage, Laundry, Office, Game Room, Basement, or Print Farm before scanning\./);
 });
 
 test('Home details and the reset dialog hide Food-only fields and wording', async () => {

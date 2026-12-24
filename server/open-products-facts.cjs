@@ -3,10 +3,20 @@ const { label, lookupLimiter, userAgent } = require('./lookup-helpers.cjs');
 
 const checkLimit = lookupLimiter('Open Products Facts');
 const categoryPatterns = [
+  ['Filament', /filament|3d[- ]?print/i],
   ['Batteries', /batter(?:y|ies)|accumulator/i],
   ['Pets', /\b(?:pets?|dogs?|cats?|birds?|fish|animals?)\b|pet[- ](?:care|food|supplies)/i],
   ['Personal care', /personal[- ]care|beauty|cosmetic|hygiene|shampoo|conditioner|toothpaste|toothbrush|deodorant|shav(?:e|ing)|skin[- ]?care|hair[- ]?care|hand[- ]?sanitizer/i],
   ['Tools', /\btools?\b|hardware|garden(?:ing)?|paint|construction|electrical/i],
+  ['Electronics', /electron|headphone|charger|speaker|computer|laptop|monitor|camera|cable|phone/i],
+  ['Automotive', /automotive|vehicle|car[- ](?:parts|care)|motor oil|\btires?\b|windscreen/i],
+  ['Toys', /\btoys?\b|puzzle|\bdolls?\b|action figure|board game/i],
+  ['Sports', /sports?|fitness|bicycl|exercise|outdoor recreation/i],
+  ['Clothing', /cloth(?:ing|es)?|apparel|shirt|trousers|socks|shoes|jacket/i],
+  ['Kitchen', /kitchen|cookware|utensil|tableware|bakeware|dinnerware/i],
+  ['Office', /office|stationery|notebook|binder|envelope/i],
+  ['Decor', /d[ée]cor|decoration|furniture|furnishing|picture frame|candle/i],
+  ['Holiday', /holiday|christmas|halloween|easter|ornament/i],
   ['Household', /household|clean(?:er|ing)?|detergent|soap|laundry|dishwash(?:er)?|sanitizer|paper|tissue|trash|storage|lighting/i],
 ];
 
