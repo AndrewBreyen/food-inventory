@@ -42,7 +42,7 @@
   "devDependencies": {
     "@capacitor/cli": "^9.2.0",
     "@eslint/js": "^10.0.1",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "concurrently": "10.1.0",
     "esbuild": "0.28.2",
     "eslint": "^10.17.0",
