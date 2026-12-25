@@ -27,7 +27,7 @@
     "package:lambda": "rm -rf .build/lambda && mkdir -p .build/lambda && esbuild server/lambda-entry.mjs --bundle --platform=node --target=node22 --format=cjs --outfile=.build/lambda/index.js && cp server/lambda-package.json .build/lambda/package.json && cd .build/lambda && rm -f ../../inventory-api.zip && zip -q -r ../../inventory-api.zip ."
   },
   "dependencies": {
-    "@aws-sdk/client-dynamodb": "3.1193.0",
+    "@aws-sdk/client-dynamodb": "3.1195.0",
     "@aws-sdk/lib-dynamodb": "3.1190.0",
     "@capacitor-mlkit/barcode-scanning": "^9.0.0",
     "@capacitor/android": "^9.2.0",
