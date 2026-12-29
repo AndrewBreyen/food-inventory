@@ -34,6 +34,51 @@ test('api sends the request to the configured base and returns json', async t =>
   assert.equal(requests[0].options.headers.authorization, undefined);
 });
 
+test('api sends the user back to sign-in on a 401 and keeps the error', async t => {
+  const original = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = original;
+    configureApi({ authenticated: false });
+  });
+  const seen = [];
+  configureApi({ authenticated: true, baseUrl: 'https://inventory.test', onUnauthorized: error => seen.push(error.status) });
+  globalThis.fetch = async () => ({ ok: false, status: 401, json: async () => ({ error: 'Sign in again to continue.' }) });
+  await assert.rejects(api('/api/state'), error => {
+    assert.equal(error.status, 401);
+    assert.equal(error.message, 'Sign in again to continue.');
+    return true;
+  });
+  assert.deepEqual(seen, [401]);
+
+  configureApi({ authenticated: true, baseUrl: 'https://inventory.test', onUnauthorized() { throw new Error('handler failed'); } });
+  await assert.rejects(api('/api/state'), error => {
+    assert.equal(error.status, 401);
+    assert.equal(error.message, 'Sign in again to continue.');
+    return true;
+  });
+});
+
+test('api sends the user back to sign-in when the session cannot load', async t => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    configureApi({ authenticated: false });
+  });
+  const fetchCalls = [];
+  const seen = [];
+  const sessionError = new Error('Refresh token expired.');
+  globalThis.fetch = async (...args) => { fetchCalls.push(args); return { ok: true, json: async () => ({}) }; };
+  configureApi({
+    authenticated: true,
+    baseUrl: 'https://inventory.test',
+    loadSession: async () => { throw sessionError; },
+    onUnauthorized: error => seen.push(error.message),
+  });
+  await assert.rejects(api('/api/state'), error => error === sessionError);
+  assert.deepEqual(seen, ['Refresh token expired.']);
+  assert.equal(fetchCalls.length, 0);
+});
+
 test('api reports the server message and the status code', async t => {
   configureApi({ authenticated: false });
   const original = globalThis.fetch;

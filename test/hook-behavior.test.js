@@ -60,7 +60,10 @@ export function useRef(initial) { return active.useRef(initial); }
 export function useState(initial) { return active.useState(initial); }
 export function useCallback(fn, deps) { return active.useCallback(fn, deps); }
 export function useEffect(fn, deps) { active.useEffect(fn, deps); }
-export default { useRef, useState, useCallback, useEffect };
+export default {
+  useRef, useState, useCallback, useEffect,
+  cloneElement(child, props) { return { ...child, props: { ...(child.props || {}), ...props } }; },
+};
 `;
 
 const jsxStub = `
@@ -87,12 +90,18 @@ export function registerPlugin() {
 const apiStub = `
 export let cloudAuth = false;
 export function __setCloudAuth(value) { cloudAuth = value; }
-export const __apiState = { calls: [], response: {} };
+export const __apiState = { calls: [], response: {}, error: null, onUnauthorized: null };
+export function configureApi({ authenticated, onUnauthorized = null }) {
+  cloudAuth = authenticated;
+  __apiState.onUnauthorized = onUnauthorized;
+}
 export async function api(path, options) {
   __apiState.calls.push({ path, options });
+  if (__apiState.error) throw __apiState.error;
   return __apiState.response;
 }
 export function canRetryRequest() { return false; }
+export function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 `;
 
 const feedbackStub = `
@@ -113,13 +122,39 @@ export const BarcodeScanner = {
 };
 `;
 
+const amplifyStub = `export const Amplify = { configure() {} };`;
+const amplifyAuthStub = `
+export const __authState = {
+  session: { tokens: { idToken: { toString: () => 'id-token' } } },
+  user: { username: 'amy', signInDetails: { loginId: 'amy@example.com' } },
+};
+export async function fetchAuthSession() { return __authState.session; }
+export async function getCurrentUser() { return __authState.user; }
+export async function signOut() {}
+export async function signIn() { return { isSignedIn: false, nextStep: { signInStep: 'DONE' } }; }
+export async function signInWithRedirect() {}
+export async function confirmSignIn() { return {}; }
+export async function resetPassword() { return {}; }
+export async function confirmResetPassword() { return {}; }
+`;
+const amplifyCognitoStub = `export const cognitoUserPoolsTokenProvider = { setKeyValueStorage() {} };`;
+const amplifyUtilsStub = `export const defaultStorage = {}; export const sessionStorage = {}; export const Hub = { listen: () => () => {} };`;
+const brandStub = `export function Brand() { return { type: 'span', props: { children: 'Brand' } }; }`;
+const runtimeConfigStub = `export async function fetchRuntimeConfig() { return null; }`;
+
 const stubs = {
   react: reactStub,
   'react/jsx-runtime': jsxStub,
   '@capacitor/core': capacitorStub,
   '@capacitor-mlkit/barcode-scanning': mlkitStub,
+  'aws-amplify': amplifyStub,
+  'aws-amplify/auth': amplifyAuthStub,
+  'aws-amplify/auth/cognito': amplifyCognitoStub,
+  'aws-amplify/utils': amplifyUtilsStub,
   'test:api': apiStub,
   'test:feedback': feedbackStub,
+  'test:brand': brandStub,
+  'test:runtime-config': runtimeConfigStub,
 };
 
 const entry = `
@@ -131,6 +166,10 @@ export { useScannerEvents } from './src/hooks/useScannerEvents.js';
 export { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';
 export { ProductDialog } from './src/components/inventory/ProductDialog.jsx';
 export { QuantityField } from './src/pages/ItemListPage.jsx';
+export { useInventory, resetInventoryPrefetch } from './src/hooks/useInventory.js';
+export { SignInGate } from './src/auth/SignInGate.jsx';
+export { PagesSignInGate } from './src/auth/PagesSignInGate.jsx';
+export { __authState } from 'aws-amplify/auth';
 export { ScanToggles } from './src/components/ScanToggles.jsx';
 export { WasteDialog } from './src/components/scanning/WasteDialog.jsx';
 export { CameraDialog } from './src/components/scanning/CameraDialog.jsx';
@@ -148,7 +187,9 @@ const stubPlugin = {
       const path = stubs[args.path] ? args.path
         : args.path.endsWith('/services/api.js') ? 'test:api'
           : args.path.endsWith('/feedback.js') ? 'test:feedback'
-            : null;
+            : args.path.endsWith('/components/Brand.jsx') ? 'test:brand'
+              : args.path.endsWith('/auth/runtime-config.js') ? 'test:runtime-config'
+                : null;
       return path ? { path, namespace: 'stub' } : undefined;
     });
     context.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js' }));
@@ -162,6 +203,7 @@ async function load() {
   const result = await build({
     stdin: { contents: entry, resolveDir: process.cwd(), loader: 'js' },
     bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'silent',
+    define: { 'import.meta.env.MODE': '"test"', 'import.meta.env.BASE_URL': '"/"' },
     plugins: [stubPlugin],
   });
   const code = result.outputFiles[0].text;
@@ -170,8 +212,8 @@ async function load() {
 }
 
 const {
-  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ProductDialog, QuantityField, ScanToggles, WasteDialog, CameraDialog,
-  __createRuntime: createRuntime, __apiState: apiState, __setCloudAuth: setCloudAuth,
+  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ProductDialog, QuantityField, ScanToggles, WasteDialog, CameraDialog, SignInGate, PagesSignInGate, useInventory, resetInventoryPrefetch,
+  __createRuntime: createRuntime, __apiState: apiState, __setCloudAuth: setCloudAuth, __authState: authState,
   __feedbackState: feedbackState, __capacitorState: capacitorState, __mlkitState: mlkitState,
 } = await load();
 
@@ -607,6 +649,186 @@ test('a scanner waste event shows Wasted and refreshes waste history', async () 
     apiState.response = {};
     delete globalThis.document;
     delete globalThis.window;
+  }
+});
+
+test('a burst of scanner events becomes one summary popup', async () => {
+  let scheduled;
+  globalThis.document = { hidden: false };
+  globalThis.window = { setTimeout: callback => { scheduled = callback; return 1; }, clearTimeout() {} };
+  setCloudAuth(true);
+  apiState.calls = [];
+  apiState.response = { events: [], nextSince: '2026-12-19T00:00:00.000Z' };
+  const popups = [];
+  let refreshed = 0;
+  let wasteRefreshed = 0;
+  const { runtime } = renderHook(useScannerEvents, {
+    inventoryReady: true,
+    refresh: async () => { refreshed += 1; },
+    setError() {},
+    setScannerPopup: value => popups.push(value),
+    onWasteChange: () => { wasteRefreshed += 1; },
+  });
+  try {
+    runtime.flushEffects();
+    await settle();
+    const events = [
+      { id: 'b1', delta: 1, productName: 'Milk', location: 'Fridge' },
+      { id: 'b2', delta: -1, wasteReason: 'unknown', productName: 'Yogurt', location: 'Fridge' },
+      { id: 'b3', delta: 2, productName: 'Jam', location: 'Cabinets' },
+    ];
+    apiState.response = { events, nextSince: '2026-12-19T00:00:05.000Z' };
+    scheduled();
+    await settle();
+    assert.equal(refreshed, 1);
+    assert.equal(wasteRefreshed, 1);
+    assert.deepEqual(popups.at(-1), {
+      id: 'summary:b1:3', summary: true, count: 3,
+    });
+    assert.equal(apiState.calls.at(-1).path, '/api/state?scannerEvents=1&since=2026-12-19T00%3A00%3A00.000Z');
+
+    const popupCount = popups.length;
+    apiState.response = { events, nextSince: '2026-12-19T00:00:10.000Z' };
+    scheduled();
+    await settle();
+    assert.equal(popups.length, popupCount);
+    assert.equal(refreshed, 1);
+  } finally {
+    runtime.unmount();
+    setCloudAuth(false);
+    apiState.response = {};
+    delete globalThis.document;
+    delete globalThis.window;
+  }
+});
+
+test('the inventory reports offline when a later refresh fails and clears it on success', async () => {
+  const storage = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+  };
+  resetInventoryPrefetch();
+  apiState.calls = [];
+  apiState.response = { products: [], events: [], pendingScans: [] };
+  apiState.error = null;
+  const props = { spaceId: 'food', applyAudit() {}, auditIdRef: { current: 'audit-1' } };
+  const { runtime } = renderHook(useInventory, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    let tree = runtime.render(useInventory, props);
+    assert.equal(tree.inventoryReady, true);
+    assert.equal(tree.offline, false);
+
+    apiState.error = new TypeError('Failed to fetch');
+    await assert.rejects(tree.refresh(), /Failed to fetch/);
+    tree = runtime.render(useInventory, props);
+    assert.equal(tree.offline, true);
+
+    apiState.error = null;
+    apiState.response = { products: [{ id: 'p1' }], events: [], pendingScans: [] };
+    await tree.refresh();
+    tree = runtime.render(useInventory, props);
+    assert.equal(tree.offline, false);
+  } finally {
+    runtime.unmount();
+    apiState.error = null;
+    apiState.response = {};
+    delete globalThis.window;
+  }
+});
+
+test('a 401 returns the sign-in gate to the sign-in screen', async () => {
+  const removed = [];
+  globalThis.window = { localStorage: { removeItem(key) { removed.push(key); } } };
+  apiState.calls = [];
+  apiState.response = {};
+  apiState.error = null;
+  apiState.onUnauthorized = null;
+  setCloudAuth(false);
+  const props = {
+    runtimeConfig: { userPoolId: 'pool', userPoolClientId: 'client', apiBaseUrl: '' },
+    children: { type: 'div', props: { children: 'Inventory app' } },
+  };
+  const { runtime } = renderHook(SignInGate, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    await settle();
+    let tree = runtime.render(SignInGate, props);
+    assert.ok(findNode(tree, node => node.props?.signedInEmail === 'amy@example.com'), JSON.stringify(tree));
+    assert.equal(typeof apiState.onUnauthorized, 'function');
+    assert.equal(apiState.calls[0].path, '/api/state?recentActivity=1');
+
+    apiState.onUnauthorized(new Error('Sign in again to continue.'));
+    tree = runtime.render(SignInGate, props);
+    assert.equal(findNode(tree, node => node.props?.signedInEmail), undefined);
+    const notice = findNode(tree, node => node.props?.role === 'status');
+    assert.match(String(notice.props.children), /Your sign-in expired\. Sign in again\./);
+    assert.ok(removed.length > 0);
+
+    const passwordInput = () => findNode(tree, node => node.type === 'input' && node.props?.autoComplete === 'current-password');
+    passwordInput().props.onChange({ target: { value: 'secret' } });
+    tree = runtime.render(SignInGate, props);
+    click(tree, 'Show');
+    tree = runtime.render(SignInGate, props);
+    assert.equal(passwordInput().props.type, 'text');
+    assert.equal(passwordInput().props.value, 'secret');
+    apiState.onUnauthorized(new Error('Sign in again to continue.'));
+    tree = runtime.render(SignInGate, props);
+    assert.equal(passwordInput().props.type, 'password');
+    assert.equal(passwordInput().props.value, '');
+    assert.equal(findNode(tree, node => node.props?.['aria-label'] === 'Show password').props['aria-pressed'], false);
+  } finally {
+    runtime.unmount();
+    apiState.onUnauthorized = null;
+    setCloudAuth(false);
+    delete globalThis.window;
+  }
+});
+
+test('a 401 returns the website sign-in gate to the sign-in screen', async () => {
+  const removed = [];
+  const previousWindow = globalThis.window;
+  globalThis.window = { location: { origin: 'https://site.test' }, localStorage: { removeItem(key) { removed.push(key); } } };
+  apiState.calls = [];
+  apiState.response = {};
+  apiState.error = null;
+  apiState.onUnauthorized = null;
+  setCloudAuth(false);
+  const originalSession = authState.session;
+  authState.session = { tokens: { idToken: { payload: { email: 'amy@example.com' } } } };
+  const props = {
+    runtimeConfig: {
+      userPoolId: 'pool', userPoolClientId: 'client', apiBaseUrl: 'https://api.test',
+      siteUrl: 'https://site.test/', authDomain: 'example.auth.us-east-1.amazoncognito.com',
+    },
+    children: { type: 'div', props: { children: 'Inventory app' } },
+  };
+  const { runtime } = renderHook(PagesSignInGate, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    await settle();
+    let tree = runtime.render(PagesSignInGate, props);
+    assert.ok(findNode(tree, node => node.props?.signedInEmail === 'amy@example.com'), JSON.stringify(tree));
+    assert.equal(typeof apiState.onUnauthorized, 'function');
+    apiState.onUnauthorized(new Error('Sign in again to continue.'));
+    tree = runtime.render(PagesSignInGate, props);
+    assert.equal(findNode(tree, node => node.props?.signedInEmail), undefined);
+    const alert = findNode(tree, node => node.props?.role === 'alert');
+    assert.match(String(alert.props.children), /Your sign-in expired\. Sign in again\./);
+    assert.ok(removed.length > 0);
+  } finally {
+    runtime.unmount();
+    authState.session = originalSession;
+    apiState.onUnauthorized = null;
+    setCloudAuth(false);
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
   }
 });
 

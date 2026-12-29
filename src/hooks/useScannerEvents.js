@@ -23,23 +23,34 @@ export function useScannerEvents({ spaceId = defaultSpaceId, inventoryReady, ref
             since = nextSince || since;
             nextPoll = pollInterval;
             const seen = scannerEventIds.current;
-            const latest = scannerEventsReady.current && events.find(event => !seen.has(event.id) && Number(event.delta) !== 0);
+            const changed = scannerEventsReady.current
+              ? events.filter(event => !seen.has(event.id) && Number(event.delta) !== 0)
+              : [];
             for (const event of [...events].reverse()) seen.add(event.id);
             scannerEventIds.current = seen.size > 200 ? new Set([...seen].slice(-200)) : seen;
             scannerEventsReady.current = true;
             setError(current => current.startsWith('Could not check scanner activity.') ? '' : current);
-            if (latest) {
-              const quantity = Math.abs(Number(latest.delta));
-              setScannerPopup({
-                id: latest.id,
-                action: latest.delta > 0 ? 'Added' : latest.wasteReason ? 'Wasted' : 'Removed',
-                name: latest.productName,
-                quantity,
-                location: latest.location,
-                reason: latest.wasteReason || null,
-              });
+            if (changed.length) {
+              if (changed.length === 1) {
+                const latest = changed[0];
+                const quantity = Math.abs(Number(latest.delta));
+                setScannerPopup({
+                  id: latest.id,
+                  action: latest.delta > 0 ? 'Added' : latest.wasteReason ? 'Wasted' : 'Removed',
+                  name: latest.productName,
+                  quantity,
+                  location: latest.location,
+                  reason: latest.wasteReason || null,
+                });
+              } else {
+                setScannerPopup({
+                  id: `summary:${changed[0].id}:${changed.length}`,
+                  summary: true,
+                  count: changed.length,
+                });
+              }
               refresh().catch(failure => setError(`Could not refresh inventory after scanner update. ${failure.message}`));
-              if (latest.wasteReason) onWasteChange?.();
+              if (changed.some(event => event.wasteReason)) onWasteChange?.();
             }
           }
         } catch (failure) {

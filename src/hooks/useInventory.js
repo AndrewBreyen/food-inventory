@@ -54,6 +54,12 @@ export function startInventoryPrefetch() {
   prefetched.catch(() => {}); // The inventory hook reports a failed load.
 }
 
+// Drops the shared prefetch, so a new session asks for fresh data.
+export function resetInventoryPrefetch() {
+  prefetched = null;
+  prefetchedAt = 0;
+}
+
 // Hands the started request over once. An old one is dropped, so the hook asks again.
 export function takeInventoryPrefetch() {
   const request = prefetched && Date.now() - prefetchedAt < 30_000 ? prefetched : null;
@@ -74,6 +80,7 @@ export function useInventory({ spaceId = defaultSpaceId, applyAudit, auditIdRef 
   const [initialLoadError, setInitialLoadError] = useState('');
   // The time of the saved copy, shown when the server cannot be reached.
   const [staleAt, setStaleAt] = useState('');
+  const [offline, setOffline] = useState(false);
   const stateRequestId = React.useRef(0);
   const statePath = apiPath(spaceId, '/api/state?recentActivity=1');
 
@@ -90,11 +97,15 @@ export function useInventory({ spaceId = defaultSpaceId, applyAudit, auditIdRef 
           setInventoryReady(true);
           setInitialLoadError('');
           setStaleAt('');
+          setOffline(false);
         }
         return;
       } catch (error) {
         if (requestId !== stateRequestId.current) return;
-        if (!canRetryRequest(error) || attempt === 2) throw error;
+        if (!canRetryRequest(error) || attempt === 2) {
+          if (error.status !== 401) setOffline(true);
+          throw error;
+        }
         await wait(750 * 2 ** attempt);
       }
     }
@@ -137,6 +148,6 @@ export function useInventory({ spaceId = defaultSpaceId, applyAudit, auditIdRef 
 
   return {
     data, setData, inventoryReady, initialLoadError, retryInitialLoad, refresh, cancel,
-    clearCached: () => clearCachedInventory(spaceId), staleAt,
+    clearCached: () => clearCachedInventory(spaceId), staleAt, offline,
   };
 }

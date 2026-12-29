@@ -87,7 +87,8 @@ test('the dashboard shows the frame, the pages, and the loading cards', async ()
   assert.match(html, /aria-label="Main navigation"/);
   for (const label of ['Dashboard', 'Scan', 'Item list', 'Waste', 'Profile']) assert.match(html, new RegExp(`>${label}<`));
   assert.match(html, /Loading your inventory…/);
-  assert.match(html, /INVENTORY saved|Inventory saved/);
+  assert.match(html, /class="server-status syncing"/);
+  assert.match(html, />Syncing</);
   assert.match(html, />A</);
   assert.match(html, /class="brand-mark"[^>]*><img src="data:image\/svg\+xml/);
   assert.equal((html.match(/class="brand-mark"/g) || []).length, 2);
@@ -191,6 +192,69 @@ test('the expired and expiring lists do not show a use one button', async () => 
   assert.ok(html.includes(format.format(new Date(`${date(3)}T00:00:00Z`))));
   assert.doesNotMatch(html, /Use one/);
   assert.doesNotMatch(html, />−1</);
+});
+
+test('expired rows show the expired lot amount and date', async () => {
+  stubBrowser('/');
+  const { ExpirationSummary } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const date = offset => {
+    const day = new Date();
+    day.setDate(day.getDate() + offset);
+    return day.toISOString().slice(0, 10);
+  };
+  const expiredDate = date(-2);
+  const freshDate = date(10);
+  const html = renderToStaticMarkup(createElement(ExpirationSummary, {
+    products: [{
+      id: '1', name: 'Yogurt', quantity: 6, unit: 'cup', location: 'Fridge', stockByLocation: { Fridge: 6 },
+      lots: [
+        { expirationDate: expiredDate, quantity: 1, location: 'Fridge' },
+        { expirationDate: freshDate, quantity: 5, location: 'Fridge' },
+      ],
+    }],
+    onEdit() {},
+  }));
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+  assert.match(html, /1 cup/);
+  assert.doesNotMatch(html, /6 cups/);
+  assert.ok(html.includes(format.format(new Date(`${expiredDate}T00:00:00Z`))));
+  assert.ok(!html.includes(format.format(new Date(`${freshDate}T00:00:00Z`))));
+});
+
+test('the low badge says Low here for the location row', async () => {
+  stubBrowser('/');
+  const { ItemListPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const product = {
+    id: 'milk', barcode: 'milk', name: 'Milk', brand: 'Farm', category: 'Dairy', unit: 'carton',
+    location: 'Fridge', quantity: 10, stockByLocation: { Fridge: 10, Freezer: 1 },
+  };
+  const rows = [
+    { ...product, location: 'Fridge', quantity: 10 },
+    { ...product, location: 'Freezer', quantity: 1 },
+  ];
+  const html = renderToStaticMarkup(createElement(ItemListPage, {
+    space: spaces.food,
+    data: { products: [product], pendingScans: [], inventoryReset: null },
+    list: { rows, hasFilters: false },
+    filters: {
+      query: '', setQuery() {}, category: 'All foods', setCategory() {}, categories: ['Dairy'],
+      locationFilter: '', setLocationFilter() {}, locationOptions: ['Fridge', 'Freezer'],
+      sortOrder: 'name', setSortOrder() {}, clear() {},
+    },
+    actions: { clearingPendingScans: false, clearPendingScans() {}, openDialog() {}, changeStock() {}, setStock() {}, moveProduct() {} },
+    format: { stockSummary: () => '', foodEmoji: () => '🥛', daysUntilExpiration: () => 1, expirationDateFormat: { format: date => date.toISOString().slice(0, 10) } },
+  }));
+  const articles = html.split('<article').slice(1);
+  const fridge = articles.find(article => article.includes('Fridge'));
+  const freezer = articles.find(article => article.includes('Freezer'));
+  assert.ok(fridge && freezer);
+  assert.doesNotMatch(fridge, /LOW HERE/);
+  assert.match(freezer, /LOW HERE/);
+  assert.doesNotMatch(html, />LOW</);
 });
 
 test('the item list shows every expiration date for a food', async () => {

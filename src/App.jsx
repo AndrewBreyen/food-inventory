@@ -4,7 +4,7 @@ import { appPages, auditDate, daysUntilExpiration, expirationDateFormat, shortDa
 import { itemEmoji, stockSummary } from './app/formatters.js';
 import { stockLocations } from './locations.js';
 import { apiPath, formatList, resolveSpace, spaces, spaceList } from './spaces.js';
-import { categoryBreakdown, inventoryTotals, locationBreakdown, scanControls, stockRows, visibleRows } from './app/inventory-view.js';
+import { categoryBreakdown, connectionStatus, inventoryTotals, locationBreakdown, scanControls, stockRows, visibleRows } from './app/inventory-view.js';
 import { clearInventory } from './app/inventory-reset-client.js';
 import { restoreProductBody, undoEntry } from './app/undo.js';
 import { InventoryGate } from './inventory-gate.js';
@@ -262,6 +262,10 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
   const activeCategoryTotals = categoryBreakdown(data.products, space).filter(item => item.count > 0);
   const filtered = visibleRows(rows, { query, category, locationFilter, sortOrder, space });
   const totals = inventoryTotals(data.products, data.pendingScans);
+  const serverStatus = connectionStatus({
+    ready: inventory.inventoryReady, initialLoadError: inventory.initialLoadError,
+    staleAt: inventory.staleAt, offline: inventory.offline, shortDate,
+  });
   const activeLocationCount = locationTotals.filter(location => location.quantity > 0).length;
   const latest = data.events.slice(0, 5);
   const hasFilters = Boolean(query || locationFilter || category !== allCategory);
@@ -533,7 +537,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
       <nav className="side-navigation" aria-label="Main navigation">{appPages.filter(item => space.pages.includes(item.id)).map(item => <a key={item.id} href={spacePageUrl(space.id, item.id)} className={`nav-item ${page === item.id ? 'active' : ''}`} aria-current={page === item.id ? 'page' : undefined} onClick={event => openPage(event, item.id)}>
         <span aria-hidden="true">{item.icon}</span>{item.label}{item.id === 'items' && <b>{data.products.length}</b>}
       </a>)}</nav>
-      <div className="sidebar-bottom"><div className="server-status"><span className="status-dot"/><div><strong>Inventory saved</strong><small>{cloudAuth ? 'Shared household' : 'On this Mac'}</small></div></div><div className="sidebar-note">{space.id === 'food' ? <>A little more organized,<br/>one scan at a time.</> : <>Everything in its place,<br/>one scan at a time.</>}</div></div></aside>
+      <div className="sidebar-bottom"><div className={`server-status ${serverStatus.tone}`}><span className="status-dot" aria-hidden="true"/><div><strong>{serverStatus.title}</strong><small>{serverStatus.detail || (cloudAuth ? 'Shared household' : 'On this Mac')}</small></div></div><div className="sidebar-note">{space.id === 'food' ? <>A little more organized,<br/>one scan at a time.</> : <>Everything in its place,<br/>one scan at a time.</>}</div></div></aside>
     <main className="main"><header className="topbar"><div className="topbar-brand"><button type="button" className={`menu-toggle ${menuOpen ? 'is-open' : ''}`} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-controls="main-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><span/><span/><span/></button><Brand mobile space={space}/></div><div className="topbar-right"><button type="button" className="scan-pill" aria-haspopup="dialog" aria-label={`Scanner mode: ${scannerLabel}. Change scanner mode.`} onClick={() => setDialog({ type: 'scanner-mode' })}>{scannerLabel}<span aria-hidden="true">▾</span></button><span className="date-label">{space.id === 'food' ? 'YOUR KITCHEN INVENTORY' : 'HOUSEHOLD INVENTORY'}</span>
       <button className="avatar" type="button" aria-label="Open profile" onClick={event => openPage(event, 'profile')}>
         {signedInEmail?.[0]?.toUpperCase() || 'A'}
@@ -576,8 +580,13 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
       onComplete={() => { setDialog(null); requestAnimationFrame(() => window.scrollTo(0, 0)); }}
     />}
     {scannerPopup && <div className="scanner-popup" role="status" aria-live="polite">
-      <span className={`scanner-popup-icon ${scannerPopup.action === 'Added' ? 'plus' : 'minus'}`} aria-hidden="true">{scannerPopup.action === 'Added' ? '＋' : '−'}</span>
-      <div><small>SCANNER · {scannerPopup.action.toUpperCase()}</small><strong>{scannerPopup.name}</strong><p>{scannerPopup.action} {scannerPopup.quantity > 1 ? `${scannerPopup.quantity} units` : '1 unit'} {scannerPopup.action === 'Added' ? 'to' : 'from'} {scannerPopup.location}{scannerPopup.reason ? ` · ${wasteReasonLabel(scannerPopup.reason)}` : ''}</p></div>
+      {scannerPopup.summary ? <>
+        <span className="scanner-popup-icon plus" aria-hidden="true">＋</span>
+        <div><small>SCANNER · UPDATED</small><strong>{scannerPopup.count} scanner changes</strong><p>Inventory refreshed after several scans.</p></div>
+      </> : <>
+        <span className={`scanner-popup-icon ${scannerPopup.action === 'Added' ? 'plus' : 'minus'}`} aria-hidden="true">{scannerPopup.action === 'Added' ? '＋' : '−'}</span>
+        <div><small>SCANNER · {scannerPopup.action.toUpperCase()}</small><strong>{scannerPopup.name}</strong><p>{scannerPopup.action} {scannerPopup.quantity > 1 ? `${scannerPopup.quantity} units` : '1 unit'} {scannerPopup.action === 'Added' ? 'to' : 'from'} {scannerPopup.location}{scannerPopup.reason ? ` · ${wasteReasonLabel(scannerPopup.reason)}` : ''}</p></div>
+      </>}
       <button type="button" onClick={() => setScannerPopup(null)} aria-label="Dismiss scanner notification">×</button>
     </div>}
     {toast && <div className="toast" role="status" key={toastKey}><span aria-hidden="true">✓</span><span className="toast-message">{toast}</span>{undo && <button type="button" className="toast-undo" onClick={runUndo}>Undo</button>}<button type="button" onClick={() => setToast('')} aria-label="Dismiss notification">×</button></div>}

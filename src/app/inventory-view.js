@@ -1,6 +1,6 @@
 import { spaces } from '../spaces.js';
 import { daysUntilExpiration } from './constants.js';
-import { earliestExpiration } from '../expiration.js';
+import { earliestExpiration, mergeLots, productLots } from '../expiration.js';
 import { stockLocations } from '../locations.js';
 import { scanModeCommand, scannerModeOptions, testScanBarcode } from '../scan-commands.js';
 
@@ -75,15 +75,44 @@ export function visibleRows(rows, { query, category, locationFilter, sortOrder, 
   });
 }
 
+const expirationWindows = [
+  ['expired', days => days < 0],
+  ['expiring', days => days >= 0 && days <= 7],
+];
+
+export function expirationRows(products) {
+  const rows = { expired: [], expiring: [] };
+  for (const product of products) {
+    const lots = mergeLots(productLots(product))
+      .map(lot => ({ ...lot, days: daysUntilExpiration(lot.expirationDate) }));
+    for (const [key, inRange] of expirationWindows) {
+      const selected = lots.filter(lot => inRange(lot.days));
+      if (!selected.length) continue;
+      rows[key].push({
+        product,
+        days: Math.min(...selected.map(lot => lot.days)),
+        quantity: selected.reduce((sum, lot) => sum + lot.quantity, 0),
+        dates: [...new Set(selected.map(lot => lot.expirationDate))].sort(),
+      });
+    }
+  }
+  for (const list of Object.values(rows)) {
+    list.sort((a, b) => a.days - b.days || a.product.name.localeCompare(b.product.name));
+  }
+  return rows;
+}
+
 export function expirationTotals(products) {
-  return products.reduce((counts, product) => {
-    const date = earliestExpiration(product);
-    if (!date) return counts;
-    const days = daysUntilExpiration(date);
-    if (days < 0) counts.expired++;
-    else if (days <= 7) counts.expiring++;
-    return counts;
-  }, { expired: 0, expiring: 0 });
+  const { expired, expiring } = expirationRows(products);
+  return { expired: expired.length, expiring: expiring.length };
+}
+
+export function connectionStatus({ ready, initialLoadError, staleAt, offline = false, shortDate }) {
+  if (staleAt) return { tone: 'offline', title: 'Saved data', detail: `Offline · from ${shortDate(staleAt)}` };
+  if (!ready && initialLoadError) return { tone: 'offline', title: 'Offline', detail: 'Could not load inventory' };
+  if (offline) return { tone: 'offline', title: 'Offline', detail: 'Could not reach the server' };
+  if (!ready) return { tone: 'syncing', title: 'Syncing', detail: 'Loading inventory' };
+  return { tone: 'saved', title: 'Inventory saved', detail: '' };
 }
 
 export function inventoryTotals(products, pendingScans) {
