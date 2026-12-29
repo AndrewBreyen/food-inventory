@@ -80,6 +80,24 @@ test('the location and category breakdowns count the stock', () => {
   assert.equal(categoryBreakdown(products).find(item => item.name === 'Other').count, 1);
 });
 
+test('custom locations join the breakdown so the shares add up', () => {
+  const products = [
+    product('0001', { location: 'Fridge', quantity: 2, stockByLocation: { Fridge: 2 } }),
+    product('0002', { location: 'Garage Shelf', quantity: 3, stockByLocation: { 'Garage Shelf': 3 } }),
+    product('0003', { location: 'Cabinets', quantity: 1, stockByLocation: { Cabinets: 1, 'Old Shelf': 0 } }),
+    product('0004', { location: 'Spice Rack', quantity: 1, stockByLocation: undefined }),
+  ];
+  const locations = locationBreakdown(products);
+  assert.deepEqual(locations, [
+    { location: 'Fridge', quantity: 2 },
+    { location: 'Freezer', quantity: 0 },
+    { location: 'Cabinets', quantity: 1 },
+    { location: 'Garage Shelf', quantity: 3 },
+    { location: 'Spice Rack', quantity: 1 },
+  ]);
+  assert.equal(locations.reduce((sum, item) => sum + item.quantity, 0), inventoryTotals(products, []).total);
+});
+
 test('the visible rows follow the query, the category, the place and the order', () => {
   const rows = stockRows([
     product('0001', { name: 'Milk', quantity: 1, updatedAt: '2026-01-01T00:00:00.000Z' }),

@@ -38,10 +38,20 @@ export function stockRows(products, space = spaces.food) {
 }
 
 export function locationBreakdown(products, space = spaces.food) {
-  return space.locations.map(location => ({
-    location,
-    quantity: products.reduce((sum, product) => sum + Number(stockLocations(product, space)[location] || 0), 0),
-  }));
+  const totals = new Map();
+  for (const product of products) {
+    for (const [location, amount] of Object.entries(stockLocations(product, space))) {
+      const quantity = Number(amount || 0);
+      if (!quantity) continue;
+      totals.set(location, (totals.get(location) || 0) + quantity);
+    }
+  }
+  const configured = space.locations.map(location => ({ location, quantity: totals.get(location) || 0 }));
+  const custom = [...totals.entries()]
+    .filter(([location, quantity]) => !space.locations.includes(location) && quantity > 0)
+    .sort(([first], [second]) => first.localeCompare(second))
+    .map(([location, quantity]) => ({ location, quantity }));
+  return [...configured, ...custom];
 }
 
 export function categoryBreakdown(products, space = spaces.food) {

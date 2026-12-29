@@ -18,6 +18,16 @@ export async function productLookupRoute(path) {
   }
 }
 
+// Returns the first place where dated groups hold more units than stock, or null.
+function overflowLocation(lots, stockByLocation) {
+  const totals = new Map();
+  for (const lot of lots) totals.set(lot.location, (totals.get(lot.location) || 0) + lot.quantity);
+  for (const [location, quantity] of totals) {
+    if (quantity > Number(stockByLocation[location] || 0)) return location;
+  }
+  return null;
+}
+
 // POST /api/products: create, edit, or answer an expiration prompt.
 export async function productsRoute(input, write) {
   const space = currentSpace();
@@ -26,7 +36,7 @@ export async function productsRoute(input, write) {
   if (!space.features.expiration && ['expirationDate', 'lots', 'expirationRequestId'].some(field => input[field] !== undefined)) {
     return json(400, { error: `Expiration dates are not available in ${space.name}.` });
   }
-  const { barcode, quantity: requestedQuantity, pendingDelta, productId, expirationRequestId } = parsed.values;
+  const { barcode, quantity: requestedQuantity, pendingDelta, productId, expirationRequestId, lots: requestedLots } = parsed.values;
   const { expirationDate } = input;
   const fromExpiration = expirationRequestId !== undefined;
   if (fromExpiration && (!barcode || !expirationRequestId)) return json(400, { error: 'An expiration scan is required.' });
@@ -67,8 +77,16 @@ export async function productsRoute(input, write) {
   const product = {
     id, barcode, ...details, ...initialStock(pending, details.location, startingQuantity, pendingDelta, space), createdAt: now,
   };
-  // A food can come back with its old date, for example when an undo puts it back.
-  if (expirationDate) {
+  // A food can come back with its old dates, for example when an undo puts it back.
+  if (requestedLots !== undefined) {
+    const lots = mergeLots(requestedLots.map(lot => ({
+      ...lot,
+      location: locationName(lot.location, space) || product.location || details.location,
+    })));
+    const location = overflowLocation(lots, product.stockByLocation);
+    if (location) return json(400, { error: `Expiration dates for ${location} cannot exceed the stock there.` });
+    Object.assign(product, productsWithLots(product, lots));
+  } else if (expirationDate) {
     const quantity = Number(product.quantity || startingQuantity || 0);
     const lots = addProductLot(product, { expirationDate, quantity, location: product.location || details.location });
     Object.assign(product, productsWithLots(product, lots));
@@ -126,12 +144,8 @@ async function editProduct(input, old, details, key, expirationDate, now, write,
       const location = moved && locationName(lot.location, space) === locationName(source, space) ? target : locationName(lot.location, space) || target;
       return { ...lot, location };
     }));
-    const totals = new Map();
-    for (const lot of lots) totals.set(lot.location, (totals.get(lot.location) || 0) + lot.quantity);
-    for (const [location, lotQuantity] of totals) {
-      const stock = Object.hasOwn(stockByLocation, location) ? Number(stockByLocation[location] || 0) : 0;
-      if (lotQuantity > stock) return json(400, { error: `Expiration dates for ${location} cannot exceed the stock there.` });
-    }
+    const location = overflowLocation(lots, stockByLocation);
+    if (location) return json(400, { error: `Expiration dates for ${location} cannot exceed the stock there.` });
     Object.assign(fields, productsWithLots(old, lots));
   } else if (expirationDate !== undefined) {
     lots = lotsWithDate({ ...old, lots }, expirationDate, {

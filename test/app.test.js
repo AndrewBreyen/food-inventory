@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { build } from 'esbuild';
 import { spaces } from '../src/spaces.js';
+import { categoryBreakdown, inventoryTotals, locationBreakdown } from '../src/app/inventory-view.js';
 
 // App.jsx imports browser-only packages. Esbuild swaps them for these stubs so
 // the file can run under plain Node.
@@ -465,13 +466,39 @@ test('the Home dashboard shows Home wording and hides expiration', async () => {
       activeCategoryTotals: [{ name: 'Batteries', count: 1 }], activeLocationCount: 1,
       datedFoods: 0, expirationStats: { expired: 0, expiring: 0 },
     },
-    view: { scanLocations: home.locations, categories: home.categories, latest: [], shortDate: () => 'Jan 1', onEditFood() {} },
+    view: { categories: home.categories, latest: [], shortDate: () => 'Jan 1', onEditFood() {} },
   }));
   assert.match(html, />ITEMS TRACKED</);
   assert.match(html, />HOME MIX</);
   assert.match(html, />Items by category</);
   assert.match(html, /Batteries/);
   assert.doesNotMatch(html, /EXPIRING SOON|Foods by category|Add foods/);
+});
+
+test('the Food dashboard counts custom stock locations', async () => {
+  stubBrowser('/');
+  const { DashboardPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const products = [
+    { id: 'f1', barcode: 'f1', name: 'Milk', brand: 'Farm', category: 'Dairy', unit: 'carton', location: 'Fridge', quantity: 2, stockByLocation: { Fridge: 2 } },
+    { id: 'f2', barcode: 'f2', name: 'Jam', brand: 'Home', category: 'Pantry', unit: 'jar', location: 'Garage Shelf', quantity: 3, stockByLocation: { 'Garage Shelf': 3 } },
+  ];
+  const locationTotals = locationBreakdown(products, spaces.food);
+  const totals = inventoryTotals(products, []);
+  const html = renderToStaticMarkup(createElement(DashboardPage, {
+    space: spaces.food,
+    data: { products, pendingScans: [] },
+    stats: {
+      ...totals, locationTotals,
+      activeCategoryTotals: categoryBreakdown(products, spaces.food).filter(item => item.count > 0),
+      activeLocationCount: locationTotals.filter(location => location.quantity > 0).length,
+    },
+    view: { categories: spaces.food.categories, latest: [], shortDate: () => 'Jan 1', onEditFood() {} },
+  }));
+  assert.match(html, /Garage Shelf/);
+  assert.ok(html.includes('3 items · 60%'));
+  assert.ok(html.includes('2 of 4 in use · 5 items total'));
 });
 
 test('the Home item list uses Home categories, locations, and item wording', async () => {

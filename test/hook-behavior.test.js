@@ -129,6 +129,8 @@ export { useCameraScanner } from './src/hooks/useCameraScanner.js';
 export { useScanner } from './src/hooks/useScanner.js';
 export { useScannerEvents } from './src/hooks/useScannerEvents.js';
 export { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';
+export { ProductDialog } from './src/components/inventory/ProductDialog.jsx';
+export { QuantityField } from './src/pages/ItemListPage.jsx';
 export { ScanToggles } from './src/components/ScanToggles.jsx';
 export { WasteDialog } from './src/components/scanning/WasteDialog.jsx';
 export { CameraDialog } from './src/components/scanning/CameraDialog.jsx';
@@ -168,7 +170,7 @@ async function load() {
 }
 
 const {
-  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ScanToggles, WasteDialog, CameraDialog,
+  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ProductDialog, QuantityField, ScanToggles, WasteDialog, CameraDialog,
   __createRuntime: createRuntime, __apiState: apiState, __setCloudAuth: setCloudAuth,
   __feedbackState: feedbackState, __capacitorState: capacitorState, __mlkitState: mlkitState,
 } = await load();
@@ -858,4 +860,117 @@ test('native camera scanner reports errors and falls back to the web dialog when
   await result.openCamera();
   assert.deepEqual(scans, []);
   assert.equal(errors.length, 0);
+});
+
+test('skip expiration shows the error and ignores a second click while busy', async () => {
+  let calls = 0;
+  let rejectSkip;
+  const props = {
+    existingProduct: {
+      id: '0001', barcode: '0001', name: 'Milk', brand: 'Farm', category: 'Dairy', unit: 'item',
+      location: 'Fridge', quantity: 1, stockByLocation: { Fridge: 1 },
+      expirationDate: '2027-01-10', lots: [{ expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' }],
+    },
+    expirationRequest: { id: 'r1', barcode: '0001', afterAdd: true, quantity: 1, location: 'Fridge' },
+    onClose() {}, onSave() {},
+    onSkipExpiration() {
+      calls += 1;
+      return new Promise((resolve, reject) => { rejectSkip = reject; });
+    },
+  };
+  const { runtime, result: first } = renderHook(ProductDialog, props);
+  const dialog = findNode(first, node => node.type === 'dialog');
+  dialog.props.ref.current = { showModal() {}, close() {} };
+  runtime.flushEffects();
+  let tree = runtime.render(ProductDialog, props);
+  const skipButton = () => findNode(tree, node => node.type === 'button'
+    && (node.props.children === 'Skip expiration' || node.props.children === 'Skipping…'));
+  const firstClick = skipButton().props.onClick();
+  const secondClick = skipButton().props.onClick();
+  assert.equal(calls, 1);
+
+  tree = runtime.render(ProductDialog, props);
+  assert.equal(skipButton().props.children, 'Skipping…');
+  assert.equal(skipButton().props.disabled, true);
+  assert.equal(findNode(tree, node => node.type === 'button' && node.props.children === 'Save date').props.disabled, true);
+
+  rejectSkip(new Error('The scan was already handled or the product is unavailable. Scan it again if needed.'));
+  await Promise.all([firstClick, secondClick]);
+  tree = runtime.render(ProductDialog, props);
+  assert.equal(skipButton().props.children, 'Skip expiration');
+  assert.equal(skipButton().props.disabled, false);
+  const alert = findNode(tree, node => node.props?.role === 'alert');
+  assert.match(String(alert.props.children), /already handled/);
+  runtime.unmount();
+});
+
+test('a failed quantity save restores the shown amount and blocks a second commit', async () => {
+  let calls = 0;
+  let finish;
+  const props = {
+    value: 2, unit: 'carton', name: 'Milk',
+    onCommit() { calls += 1; return new Promise(resolve => { finish = resolve; }); },
+  };
+  const { runtime, result } = renderHook(QuantityField, props);
+  const initial = findNode(result, node => node.type === 'input');
+  assert.equal(initial.props.value, '2');
+  initial.props.onChange({ target: { value: '9' } });
+  let tree = runtime.render(QuantityField, props);
+  const edited = findNode(tree, node => node.type === 'input');
+  assert.equal(edited.props.value, '9');
+
+  const firstCommit = edited.props.onBlur();
+  const secondCommit = edited.props.onBlur();
+  assert.equal(calls, 1);
+  tree = runtime.render(QuantityField, props);
+  assert.equal(findNode(tree, node => node.type === 'input').props.readOnly, true);
+
+  finish(false);
+  await Promise.all([firstCommit, secondCommit]);
+  tree = runtime.render(QuantityField, props);
+  const restored = findNode(tree, node => node.type === 'input');
+  assert.equal(restored.props.value, '2');
+  assert.equal(restored.props.readOnly, false);
+  runtime.unmount();
+});
+
+test('blank or negative amounts do not change stock', async () => {
+  let calls = 0;
+  const props = {
+    value: 3, unit: 'jar', name: 'Jam',
+    onCommit() { calls += 1; return Promise.resolve(true); },
+  };
+  const { runtime, result } = renderHook(QuantityField, props);
+  const input = findNode(result, node => node.type === 'input');
+  for (const text of ['', '   ', '-2']) {
+    input.props.onChange({ target: { value: text } });
+    let tree = runtime.render(QuantityField, props);
+    await findNode(tree, node => node.type === 'input').props.onBlur();
+    tree = runtime.render(QuantityField, props);
+    assert.equal(findNode(tree, node => node.type === 'input').props.value, '3');
+  }
+  assert.equal(calls, 0);
+  runtime.unmount();
+});
+
+test('a failed save restores the newest quantity from the parent', async () => {
+  let finish;
+  const firstProps = {
+    value: 2, unit: 'cup', name: 'Yogurt',
+    onCommit() { return new Promise(resolve => { finish = resolve; }); },
+  };
+  const { runtime, result } = renderHook(QuantityField, firstProps);
+  const input = findNode(result, node => node.type === 'input');
+  input.props.onChange({ target: { value: '9' } });
+  let tree = runtime.render(QuantityField, firstProps);
+  const commit = findNode(tree, node => node.type === 'input').props.onBlur();
+  const updatedProps = { ...firstProps, value: 5 };
+  runtime.render(QuantityField, updatedProps);
+  runtime.flushEffects();
+  runtime.render(QuantityField, updatedProps);
+  finish(false);
+  await commit;
+  tree = runtime.render(QuantityField, updatedProps);
+  assert.equal(findNode(tree, node => node.type === 'input').props.value, '5');
+  runtime.unmount();
 });

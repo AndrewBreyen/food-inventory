@@ -33,6 +33,8 @@ export function ProductDialog({ space = spaces.food, onClose, onSave, onSkipExpi
   const [date, setDate] = useState(() => formatExpirationEntry(addingExpiration ? '' : (expirationRequest?.expirationDate || (initialLots.length ? '' : existingProduct?.expirationDate))));
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [skipping, setSkipping] = useState(false);
+  const skipInFlight = useRef(false);
   const currentDates = space.features.expiration && existingProduct ? expirationDates(existingProduct) : [];
   const addedQuantity = expirationRequest?.quantity ?? 1;
   const addedLocation = expirationRequest?.location || existingProduct?.location || form.location;
@@ -78,9 +80,18 @@ export function ProductDialog({ space = spaces.food, onClose, onSave, onSkipExpi
       setLookup('');
     } catch { setLookup('Lookup unavailable. You can still enter the details manually.'); }
   }
+  async function skip() {
+    if (skipInFlight.current || saving || !expirationRequest) return;
+    skipInFlight.current = true;
+    setSkipping(true);
+    setSaveError('');
+    try { await onSkipExpiration?.(expirationRequest); }
+    catch (err) { setSaveError(err.message || 'Could not skip expiration. Try again.'); }
+    finally { skipInFlight.current = false; setSkipping(false); }
+  }
   async function submit(event) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || skipping) return;
     setSaveError('');
     const details = { ...form, ...(existingProduct && { productId: existingProduct.id }) };
     if (existingProduct) details.moveStockFrom = existingProduct.location;
@@ -160,7 +171,7 @@ export function ProductDialog({ space = spaces.food, onClose, onSave, onSkipExpi
         </div>
         : existingProduct ? <ExpirationDateField value={date} onChange={setDate} required={false} /> : null)}
       {saveError && <p className="error-banner" role="alert">{saveError}</p>}
-      <div className="dialog-actions"><button type="button" className="button button-light" disabled={saving} onClick={onClose}>Cancel</button>{expirationRequest && space.features.expiration && <button type="button" className="button button-light" disabled={saving} onClick={() => onSkipExpiration?.(expirationRequest)}>Skip expiration</button>}<button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : addingExpiration ? 'Save date' : existingProduct ? 'Save changes' : expirationRequest ? 'Save food and date' : `Save ${space.item}`}</button></div>
+      <div className="dialog-actions"><button type="button" className="button button-light" disabled={saving} onClick={onClose}>Cancel</button>{expirationRequest && space.features.expiration && <button type="button" className="button button-light" disabled={saving || skipping} onClick={skip}>{skipping ? 'Skipping…' : 'Skip expiration'}</button>}<button className="button button-primary" type="submit" disabled={saving || skipping}>{saving ? 'Saving…' : addingExpiration ? 'Save date' : existingProduct ? 'Save changes' : expirationRequest ? 'Save food and date' : `Save ${space.item}`}</button></div>
     </form>
   </dialog>;
 }

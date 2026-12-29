@@ -4,20 +4,41 @@ import { expirationDates } from '../expiration.js';
 import { spaces } from '../spaces.js';
 
 // A whole-number field, so a large change takes one edit instead of many taps.
-function QuantityField({ value, unit, name, onCommit }) {
+export function QuantityField({ value, unit, name, onCommit }) {
   const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
-  function commit() {
-    const next = Math.max(0, Math.floor(Number(draft)));
-    if (!Number.isFinite(next) || next === Number(value)) {
-      setDraft(String(value));
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const latestValue = useRef(value);
+  useEffect(() => {
+    latestValue.current = value;
+    setDraft(String(value));
+  }, [value]);
+  async function commit() {
+    if (savingRef.current) return;
+    const typed = draft.trim();
+    const parsed = Number(typed);
+    const current = Number(latestValue.current);
+    if (typed === '' || !Number.isFinite(parsed) || parsed < 0) {
+      setDraft(String(latestValue.current));
       return;
     }
-    onCommit(next);
+    const next = Math.floor(parsed);
+    if (next === current) {
+      setDraft(String(latestValue.current));
+      return;
+    }
+    savingRef.current = true;
+    setSaving(true);
+    let saved;
+    try { saved = await onCommit(next); }
+    catch { saved = false; }
+    finally { savingRef.current = false; setSaving(false); }
+    if (!saved) setDraft(String(latestValue.current));
   }
   return <input
     className="quantity-input" type="number" min="0" max="9999" inputMode="numeric"
     value={draft} aria-label={`Quantity of ${name} in ${unit || 'items'}`}
+    readOnly={saving}
     onChange={event => setDraft(event.target.value)}
     onBlur={commit}
     onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur(); } }}

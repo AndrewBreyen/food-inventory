@@ -64,6 +64,36 @@ test('a new food keeps the expiration date it is saved with', async t => {
   assert.deepEqual(JSON.parse(response.body).product.lots, [{ expirationDate: '2026-12-31', quantity: 1, location: 'Fridge' }]);
 });
 
+test('a new food saved with lots restores every expiration date', async t => {
+  const db = fakeDb();
+  db.install(t);
+
+  const response = await post('/api/products', {
+    name: 'Milk', barcode: '0001', location: 'Fridge', quantity: 3,
+    lots: [
+      { expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' },
+      { expirationDate: '2027-02-10', quantity: 2, location: 'Fridge' },
+    ],
+  });
+  assert.equal(response.statusCode, 201);
+  const { product } = JSON.parse(response.body);
+  assert.equal(product.expirationDate, '2027-01-10');
+  assert.equal(product.quantity, 3);
+  assert.deepEqual(product.lots, [
+    { expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' },
+    { expirationDate: '2027-02-10', quantity: 2, location: 'Fridge' },
+  ]);
+  assert.deepEqual(db.item('PRODUCT#0001').lots, product.lots);
+
+  const tooMany = await post('/api/products', {
+    name: 'Yogurt', barcode: '0002', location: 'Fridge', quantity: 1,
+    lots: [{ expirationDate: '2027-03-01', quantity: 2, location: 'Fridge' }],
+  });
+  assert.equal(tooMany.statusCode, 400);
+  assert.equal(JSON.parse(tooMany.body).error, 'Expiration dates for Fridge cannot exceed the stock there.');
+  assert.equal(db.item('PRODUCT#0002'), undefined);
+});
+
 test('saving an existing barcode updates it, and a missing product id is a 404', async t => {
   const db = fakeDb({ [sk]: milk() });
   db.install(t);

@@ -6,7 +6,7 @@ import { stockLocations } from './locations.js';
 import { apiPath, formatList, resolveSpace, spaces, spaceList } from './spaces.js';
 import { categoryBreakdown, inventoryTotals, locationBreakdown, scanControls, stockRows, visibleRows } from './app/inventory-view.js';
 import { clearInventory } from './app/inventory-reset-client.js';
-import { undoEntry } from './app/undo.js';
+import { restoreProductBody, undoEntry } from './app/undo.js';
 import { InventoryGate } from './inventory-gate.js';
 import { useAudit } from './hooks/useAudit.js';
 import { useAuditFeed } from './hooks/useAuditFeed.js';
@@ -133,6 +133,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
   const [wasteVersion, setWasteVersion] = useState(0);
   const scanInput = useRef(null);
   const swipe = useRef(null);
+  const skipRequests = useRef(new Map());
   const categories = space.categories;
   const scanLocations = space.locations;
   const allCategory = `All ${space.items}`;
@@ -299,6 +300,8 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
   async function changeStock(product, delta) {
     try {
       await api(apiPath(space.id, '/api/stock'), { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) });
+    } catch (failure) { setError(failure.message); return false; }
+    try {
       await refresh();
       const added = delta > 0;
       // Undo is only for an item that leaves the list. Other changes are one tap to reverse.
@@ -309,6 +312,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
         removesItem ? () => undoStock(product, -delta) : null,
       );
     } catch (failure) { setError(failure.message); }
+    return true;
   }
 
   // The server deletes an item at zero, so an undo adds it back when it is gone.
@@ -319,12 +323,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
           if (failure.status !== 404) throw failure;
           return api(apiPath(space.id, '/api/products'), {
             method: 'POST',
-            body: JSON.stringify({
-              barcode: product.barcode, name: product.name, brand: product.brand,
-              category: product.category, unit: product.unit,
-              location: product.location, quantity: product.quantity,
-              expirationDate: product.expirationDate,
-            }),
+            body: JSON.stringify(restoreProductBody(product)),
           });
         });
       await refresh();
@@ -334,8 +333,8 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
 
   async function setStock(product, value) {
     const delta = Math.max(0, Math.floor(Number(value))) - Number(product.quantity);
-    if (!Number.isFinite(delta) || delta === 0) return;
-    await changeStock(product, delta);
+    if (!Number.isFinite(delta) || delta === 0) return true;
+    return changeStock(product, delta);
   }
 
   async function moveProduct(product, destination) {
@@ -441,22 +440,27 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
   }
 
   async function skipExpirationRequest(request) {
-    await api(apiPath(space.id, '/api/scans'), {
+    const pending = skipRequests.current.get(request.id);
+    if (pending) return pending;
+    const task = api(apiPath(space.id, '/api/scans'), {
       method: 'POST',
       body: JSON.stringify({
         action: 'skip_expiration', barcode: request.barcode, requestId: request.id,
       }),
+    }).then(() => {
+      setDialog(current => current?.type === 'product' && current.expirationRequest?.id === request.id ? null : current);
+      announce(`Expiration scan skipped for ${request.productName || request.barcode}`);
     });
-    if (dialog?.expirationRequest?.id === request.id) setDialog(null);
-    announce(`Expiration scan skipped for ${request.productName || request.barcode}`);
+    skipRequests.current.set(request.id, task);
+    try { await task; }
+    finally { if (skipRequests.current.get(request.id) === task) skipRequests.current.delete(request.id); }
   }
 
   function closeProductDialog() {
     if (dialog?.type === 'product' && dialog.expirationRequest) {
-      skipExpirationRequest(dialog.expirationRequest).catch(failure => {
-        setDialog(null);
-        setError(failure.message);
-      });
+      const request = dialog.expirationRequest;
+      setDialog(null);
+      skipExpirationRequest(request).catch(failure => setError(failure.message));
       return;
     }
     setDialog(null);
@@ -544,7 +548,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
             data={data}
             space={space}
             stats={{ ...totals, activeLocationCount, locationTotals, activeCategoryTotals }}
-            view={{ scanLocations, categories, latest, shortDate, onEditFood }}
+            view={{ categories, latest, shortDate, onEditFood }}
           />}
           {page === 'items' && <ItemListPage
             data={data}
