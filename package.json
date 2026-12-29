@@ -27,8 +27,8 @@
     "package:lambda": "rm -rf .build/lambda && mkdir -p .build/lambda && esbuild server/lambda-entry.mjs --bundle --platform=node --target=node22 --format=cjs --outfile=.build/lambda/index.js && cp server/lambda-package.json .build/lambda/package.json && cd .build/lambda && rm -f ../../inventory-api.zip && zip -q -r ../../inventory-api.zip ."
   },
   "dependencies": {
-    "@aws-sdk/client-dynamodb": "3.1193.0",
-    "@aws-sdk/lib-dynamodb": "3.1190.0",
+    "@aws-sdk/client-dynamodb": "3.1195.0",
+    "@aws-sdk/lib-dynamodb": "3.1195.0",
     "@capacitor-mlkit/barcode-scanning": "^9.0.0",
     "@capacitor/android": "^9.2.0",
     "@capacitor/core": "^9.2.0",
@@ -42,13 +42,13 @@
   "devDependencies": {
     "@capacitor/cli": "^9.2.0",
     "@eslint/js": "^10.0.1",
-    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-react": "6.4.0",
     "concurrently": "10.1.0",
     "esbuild": "0.28.2",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "globals": "^17.15.0",
-    "vite": "8.4.4"
+    "globals": "^17.15.1",
+    "vite": "8.4.5"
   },
   "engines": {
     "node": ">=24.0.0"
