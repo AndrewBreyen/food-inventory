@@ -167,6 +167,7 @@ export { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';
 export { ProductDialog } from './src/components/inventory/ProductDialog.jsx';
 export { QuantityField } from './src/pages/ItemListPage.jsx';
 export { useInventory, resetInventoryPrefetch } from './src/hooks/useInventory.js';
+export { useMenuFocus } from './src/hooks/useMenuFocus.js';
 export { SignInGate } from './src/auth/SignInGate.jsx';
 export { PagesSignInGate } from './src/auth/PagesSignInGate.jsx';
 export { __authState } from 'aws-amplify/auth';
@@ -212,7 +213,7 @@ async function load() {
 }
 
 const {
-  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ProductDialog, QuantityField, ScanToggles, WasteDialog, CameraDialog, SignInGate, PagesSignInGate, useInventory, resetInventoryPrefetch,
+  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ProductDialog, QuantityField, ScanToggles, WasteDialog, CameraDialog, SignInGate, PagesSignInGate, useInventory, resetInventoryPrefetch, useMenuFocus,
   __createRuntime: createRuntime, __apiState: apiState, __setCloudAuth: setCloudAuth, __authState: authState,
   __feedbackState: feedbackState, __capacitorState: capacitorState, __mlkitState: mlkitState,
 } = await load();
@@ -790,6 +791,78 @@ test('a 401 returns the sign-in gate to the sign-in screen', async () => {
   }
 });
 
+test('the mobile menu traps Tab, moves focus in, and returns focus on close', () => {
+  const previousDocument = globalThis.document;
+  const listeners = new Map();
+  let focused = { name: 'background' };
+  let selector = '';
+  const make = name => { const node = { name, focus() { focused = node; } }; return node; };
+  const first = make('first');
+  const last = make('last');
+  let items = [first, last];
+  const menu = {
+    name: 'menu',
+    querySelector(value) { selector = value; return items[0] || null; },
+    querySelectorAll(value) { selector = value; return items; },
+    contains(node) { return items.includes(node); },
+    focus() { focused = menu; },
+  };
+  const button = { name: 'button', focus() { focused = button; } };
+  globalThis.document = {
+    get activeElement() { return focused; },
+    addEventListener(type, handler) { listeners.set(type, handler); },
+    removeEventListener(type, handler) { if (listeners.get(type) === handler) listeners.delete(type); },
+  };
+  try {
+    const { runtime, result } = renderHook(useMenuFocus, false);
+    result.menu.current = menu;
+    result.button.current = button;
+    runtime.flushEffects();
+    assert.equal(focused.name, 'background');
+
+    runtime.render(useMenuFocus, true);
+    runtime.flushEffects();
+    assert.match(selector, /a\[href\]/);
+    assert.match(selector, /button:not\(\[disabled\]\)/);
+    assert.equal(focused, first);
+    assert.equal(listeners.has('keydown'), true);
+
+    const pressTab = (target, shiftKey = false) => {
+      focused = target;
+      let prevented = false;
+      listeners.get('keydown')({ key: 'Tab', shiftKey, preventDefault() { prevented = true; } });
+      return prevented;
+    };
+    assert.equal(pressTab(first), false);
+    assert.equal(pressTab(last), true);
+    assert.equal(focused, first);
+    assert.equal(pressTab(first, true), true);
+    assert.equal(focused, last);
+    assert.equal(pressTab({ name: 'background' }), true);
+    assert.equal(focused, first);
+
+    runtime.render(useMenuFocus, false);
+    runtime.flushEffects();
+    assert.equal(focused, button);
+    assert.equal(listeners.has('keydown'), false);
+
+    items = [];
+    runtime.render(useMenuFocus, true);
+    runtime.flushEffects();
+    assert.equal(focused, menu);
+    assert.equal(pressTab({ name: 'background' }), true);
+    assert.equal(focused, menu);
+
+    runtime.render(useMenuFocus, false);
+    runtime.flushEffects();
+    assert.equal(focused, button);
+    runtime.unmount();
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
 test('a 401 returns the website sign-in gate to the sign-in screen', async () => {
   const removed = [];
   const previousWindow = globalThis.window;
@@ -1136,6 +1209,7 @@ test('a failed quantity save restores the shown amount and blocks a second commi
   const { runtime, result } = renderHook(QuantityField, props);
   const initial = findNode(result, node => node.type === 'input');
   assert.equal(initial.props.value, '2');
+  assert.equal(initial.props['aria-label'], 'Quantity of Milk in cartons');
   initial.props.onChange({ target: { value: '9' } });
   let tree = runtime.render(QuantityField, props);
   const edited = findNode(tree, node => node.type === 'input');

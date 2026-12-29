@@ -13,6 +13,7 @@ import { useAuditFeed } from './hooks/useAuditFeed.js';
 import { useInventory } from './hooks/useInventory.js';
 import { useScanAction } from './hooks/useScanAction.js';
 import { useHardwareScanner } from './hooks/useHardwareScanner.js';
+import { useMenuFocus } from './hooks/useMenuFocus.js';
 import { useCameraScanner } from './hooks/useCameraScanner.js';
 import { useScanner } from './hooks/useScanner.js';
 import { useScannerEvents } from './hooks/useScannerEvents.js';
@@ -59,10 +60,13 @@ export function App({ signedInEmail, onSignOut }) {
   const initial = spaceRouteFromPath(window.location.pathname);
   const [spaceId, setSpaceId] = useState(initial.spaceId);
   const [page, setPage] = useState(initial.page);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const { menu: sidebarRef, button: menuButtonRef } = useMenuFocus(menuOpen);
   const space = spaces[spaceId];
 
   useEffect(() => {
     const syncRoute = () => {
+      setMenuOpen(false);
       const next = spaceRouteFromPath(window.location.pathname);
       setSpaceId(next.spaceId);
       setPage(next.page);
@@ -72,7 +76,7 @@ export function App({ signedInEmail, onSignOut }) {
     syncRoute();
     window.addEventListener('popstate', syncRoute);
     return () => window.removeEventListener('popstate', syncRoute);
-  }, []);
+  }, [setMenuOpen]);
 
   const navigatePage = useCallback((event, targetPage) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -84,6 +88,7 @@ export function App({ signedInEmail, onSignOut }) {
   }, [spaceId, page]);
 
   const switchSpace = useCallback(nextId => {
+    setMenuOpen(false);
     const nextSpace = resolveSpace(nextId) || spaces.food;
     if (nextSpace.id === spaceId) return;
     const targetPage = nextSpace.pages.includes(page) ? page : 'dashboard';
@@ -101,11 +106,14 @@ export function App({ signedInEmail, onSignOut }) {
     onSignOut={onSignOut}
     navigatePage={navigatePage}
     onSwitchSpace={switchSpace}
+    menuOpen={menuOpen}
+    setMenuOpen={setMenuOpen}
+    sidebarRef={sidebarRef}
+    menuButtonRef={menuButtonRef}
   />;
 }
 
-function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitchSpace }) {
-  const [menuOpen, setMenuOpen] = useState(false);
+function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitchSpace, menuOpen, setMenuOpen, sidebarRef, menuButtonRef }) {
   const [error, setError] = useState('');
   const [failedScan, setFailedScan] = useState(null);
   const [query, setQuery] = useState('');
@@ -198,7 +206,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
     const closeOnEscape = event => { if (event.key === 'Escape') setMenuOpen(false); };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [menuOpen]);
+  }, [menuOpen, setMenuOpen]);
   useEffect(() => {
     if (manualBarcodeOpen) requestAnimationFrame(() => scanInput.current?.focus());
   }, [manualBarcodeOpen]);
@@ -529,7 +537,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
 
   return <div className="app-shell" onTouchStart={beginSwipe} onTouchMove={moveSwipe} onTouchEnd={endSwipe} onTouchCancel={endSwipe}>
     <button type="button" className={`menu-backdrop ${menuOpen ? 'is-open' : ''}`} aria-label="Close navigation menu" tabIndex={-1} onClick={() => setMenuOpen(false)}/>
-    <aside id="main-navigation" className={`sidebar ${menuOpen ? 'is-open' : ''}`}><Brand/>
+    <aside ref={sidebarRef} id="main-navigation" className={`sidebar ${menuOpen ? 'is-open' : ''}`} tabIndex={-1}><Brand/>
       <div className="space-switch" role="group" aria-label="Inventory space">
         {spaceList.map(item => <button key={item.id} type="button" className={item.id === space.id ? 'active' : ''} aria-pressed={item.id === space.id} onClick={() => onSwitchSpace(item.id)}>{item.name}</button>)}
       </div>
@@ -538,7 +546,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
         <span aria-hidden="true">{item.icon}</span>{item.label}{item.id === 'items' && <b>{data.products.length}</b>}
       </a>)}</nav>
       <div className="sidebar-bottom"><div className={`server-status ${serverStatus.tone}`}><span className="status-dot" aria-hidden="true"/><div><strong>{serverStatus.title}</strong><small>{serverStatus.detail || (cloudAuth ? 'Shared household' : 'On this Mac')}</small></div></div><div className="sidebar-note">{space.id === 'food' ? <>A little more organized,<br/>one scan at a time.</> : <>Everything in its place,<br/>one scan at a time.</>}</div></div></aside>
-    <main className="main"><header className="topbar"><div className="topbar-brand"><button type="button" className={`menu-toggle ${menuOpen ? 'is-open' : ''}`} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-controls="main-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><span/><span/><span/></button><Brand mobile space={space}/></div><div className="topbar-right"><button type="button" className="scan-pill" aria-haspopup="dialog" aria-label={`Scanner mode: ${scannerLabel}. Change scanner mode.`} onClick={() => setDialog({ type: 'scanner-mode' })}>{scannerLabel}<span aria-hidden="true">▾</span></button><span className="date-label">{space.id === 'food' ? 'YOUR KITCHEN INVENTORY' : 'HOUSEHOLD INVENTORY'}</span>
+    <main className="main"><header className="topbar"><div className="topbar-brand"><button ref={menuButtonRef} type="button" className={`menu-toggle ${menuOpen ? 'is-open' : ''}`} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-controls="main-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><span/><span/><span/></button><Brand mobile space={space}/></div><div className="topbar-right"><button type="button" className="scan-pill" aria-haspopup="dialog" aria-label={`Scanner mode: ${scannerLabel}. Change scanner mode.`} onClick={() => setDialog({ type: 'scanner-mode' })}>{scannerLabel}<span aria-hidden="true">▾</span></button><span className="date-label">{space.id === 'food' ? 'YOUR KITCHEN INVENTORY' : 'HOUSEHOLD INVENTORY'}</span>
       <button className="avatar" type="button" aria-label="Open profile" onClick={event => openPage(event, 'profile')}>
         {signedInEmail?.[0]?.toUpperCase() || 'A'}
       </button>

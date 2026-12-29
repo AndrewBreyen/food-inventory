@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { MoveDialog } from '../components/inventory/MoveDialog.jsx';
 import { expirationDates } from '../expiration.js';
+import { pluralUnit } from '../app/formatters.js';
 import { spaces } from '../spaces.js';
 
 // A whole-number field, so a large change takes one edit instead of many taps.
@@ -37,7 +38,7 @@ export function QuantityField({ value, unit, name, onCommit }) {
   }
   return <input
     className="quantity-input" type="number" min="0" max="9999" inputMode="numeric"
-    value={draft} aria-label={`Quantity of ${name} in ${unit || 'items'}`}
+    value={draft} aria-label={`Quantity of ${name} in ${pluralUnit(unit || 'items', value)}`}
     readOnly={saving}
     onChange={event => setDraft(event.target.value)}
     onBlur={commit}
@@ -121,7 +122,7 @@ export function ItemListPage({ data, list, filters, actions, format, space = spa
                   <div className="quantity-cell">
                     <div className="stock-controls">
                       <button aria-label={`Remove one ${product.name} from ${product.location}`} onClick={() => changeStock(product, -1)}>−</button>
-                      <div className="quantity-value"><QuantityField value={product.quantity} unit={product.unit} name={product.name} onCommit={value => setStock(product, value)} /><small>{product.unit}{Number(product.quantity) === 1 ? '' : 's'}</small></div>
+                      <div className="quantity-value"><QuantityField value={product.quantity} unit={product.unit} name={product.name} onCommit={value => setStock(product, value)} /><small>{pluralUnit(product.unit, product.quantity)}</small></div>
                       <button aria-label={`Add one ${product.name} to ${product.location}`} onClick={() => changeStock(product, 1)}>＋</button>
                     </div>
                   </div>

@@ -293,7 +293,7 @@
 .expiration-pagination > span { color: #8b958c; font-size: 10px; text-align: center; }
 @media (max-width: 680px) {
   .topbar { justify-content: space-between; }
-  .topbar-brand { min-width: 0; }
+  .topbar-brand { flex: none; min-width: 0; }
   .menu-toggle { display: flex; width: 36px; height: 36px; flex-direction: column; justify-content: center; gap: 5px; padding: 8px; border: 1px solid #e4e9e2; border-radius: 9px; background: #fff; }
   .menu-toggle span { display: block; width: 18px; height: 2px; border-radius: 2px; background: #526257; }
 }
@@ -311,10 +311,6 @@
 .admin-dialog > p { color: #59665d; font-size: 13px; line-height: 1.55; }
 .button-danger { background: #a6372c; color: white; }
 .button-danger:disabled { opacity: .55; cursor: default; transform: none; }
-
-@media (max-width: 680px) {
-  .topbar { height: calc(58px + env(safe-area-inset-top, 0px)); }
-}
 
 .expiration-add {
   display: block;
@@ -580,8 +576,33 @@ dialog.camera-dialog { width: min(100%, 460px); }
   .stats-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 680px) {
-  .scan-pill { font-size: 9px; padding: 4px 8px; }
+  .topbar {
+    height: auto;
+    min-height: calc(58px + env(safe-area-inset-top, 0px));
+    gap: 8px;
+  }
+  .topbar-right { flex: 0 1 auto; min-width: 0; gap: 8px; }
+  .avatar { flex: none; }
+  .scan-pill {
+    display: inline-block;
+    max-width: 48vw;
+    min-width: 0;
+    white-space: normal;
+    line-height: 1.2;
+    text-align: left;
+    overflow-wrap: anywhere;
+    border-radius: 12px;
+    font-size: 9px;
+    padding: 4px 8px;
+  }
   .filter-chips { font-size: 9px; }
+}
+@media (max-width: 380px) {
+  /* Very narrow screens put the scanner label on its own row. */
+  .topbar { flex-wrap: wrap; row-gap: 4px; padding-bottom: 4px; }
+  .topbar-right { display: contents; }
+  .scan-pill { order: 1; flex: 0 0 100%; max-width: 100%; }
+  .avatar { order: 0; margin-left: auto; }
 }
 
 /* Keep the location and its Move link on one line beside the stock controls. */
@@ -634,10 +655,6 @@ button.scan-pill:focus-visible { outline: 2px solid #9db59a; outline-offset: 1px
 .scanner-mode-dialog .mode-toggles .scan-toggle:has(input:checked) { border-color: #b9d0be; background: #eef5ef; color: #2e664b; }
 .scanner-mode-dialog .mode-locations button[aria-pressed="true"], .scanner-mode-dialog .mode-choice[aria-pressed="true"] { border-color: #79a085; background: #eaf3eb; color: #29573e; }
 .scanner-mode-dialog button:disabled { cursor: default; opacity: .55; }
-@media (max-width: 680px) {
-  .topbar-right { gap: 8px; }
-  .scan-pill { max-width: 48vw; overflow: hidden; }
-}
 
 /* Each expiration date can be corrected or removed in the edit form. */
 .lot-editor { display: grid; gap: 8px; margin-top: 12px; }

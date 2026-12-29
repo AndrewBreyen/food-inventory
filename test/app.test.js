@@ -453,8 +453,11 @@ test('the Waste page shows totals, reasons, foods, and recent records', async ()
     reasons: [{ name: 'Expired', count: 2, percent: 67 }, { name: 'Other', count: 1, percent: 33 }],
     categories: [{ name: 'Dairy', count: 2, percent: 67 }, { name: 'Produce', count: 1, percent: 33 }],
     locations: [{ name: 'Fridge', count: 3, percent: 100 }],
-    products: [{ id: 'milk', name: 'Milk', category: 'Dairy', unit: 'carton', count: 2 }],
-    recent: [{ id: 'w1', productName: 'Milk', quantity: 1, unit: 'carton', reasonLabel: 'Expired', location: 'Fridge', note: 'old', at: '2026-12-18T10:00:00.000Z' }],
+    products: [
+      { id: 'milk', name: 'Milk', category: 'Dairy', unit: 'carton', count: 2 },
+      { id: 'cereal', name: 'Cereal', category: 'Pantry', unit: 'box', count: 2 },
+    ],
+    recent: [{ id: 'w1', productName: 'Milk', quantity: 1, unit: 'box', reasonLabel: 'Expired', location: 'Fridge', note: 'old', at: '2026-12-18T10:00:00.000Z' }],
   };
   const render = props => renderToStaticMarkup(createElement(WastePage, props));
   const html = render({ summary, loading: false, error: '', onRetry() {} });
@@ -465,6 +468,9 @@ test('the Waste page shows totals, reasons, foods, and recent records', async ()
   assert.match(html, /By location/);
   assert.match(html, /Milk/);
   assert.match(html, /2 cartons/);
+  assert.match(html, /2 boxes/);
+  assert.doesNotMatch(html, /boxs/);
+  assert.match(html, /1 box/);
   assert.match(html, /old/);
   assert.match(html, /Expired/);
 
