@@ -423,7 +423,7 @@
 .food-meta { margin-top: 2px; }
 .food-meta > small { margin-top: 0; overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.35; overflow-wrap: anywhere; }
 .food-content > .expiration-date { max-width: none; overflow: visible; text-overflow: clip; white-space: normal; line-height: 1.35; overflow-wrap: anywhere; }
-.product-row-details { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-left: 49px; }
+.product-row-details { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-left: 49px; }
 .quantity-cell { display: flex; align-items: center; justify-content: flex-end; }
 .stock-controls { display: flex; align-items: center; gap: 5px; }
 .stock-controls > .quantity-value { display: flex; min-width: 62px; align-items: center; justify-content: center; gap: 5px; }
@@ -607,7 +607,7 @@ dialog.camera-dialog { width: min(100%, 460px); }
 
 /* Keep the location and its Move link on one line beside the stock controls. */
 .product-row-details .location-cell { white-space: nowrap; }
-.product-row-details .quantity-cell { flex: none; }
+.product-row-details .quantity-cell { flex: none; margin-left: auto; }
 @media (max-width: 680px) {
   /* The number and LOW badge need the room more than the unit word does. */
   .quantity-value > small { display: none; }

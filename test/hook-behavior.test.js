@@ -167,6 +167,7 @@ export { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';
 export { ProductDialog } from './src/components/inventory/ProductDialog.jsx';
 export { QuantityField } from './src/pages/ItemListPage.jsx';
 export { useInventory, resetInventoryPrefetch } from './src/hooks/useInventory.js';
+export { useAuditFeed } from './src/hooks/useAuditFeed.js';
 export { useMenuFocus } from './src/hooks/useMenuFocus.js';
 export { SignInGate } from './src/auth/SignInGate.jsx';
 export { PagesSignInGate } from './src/auth/PagesSignInGate.jsx';
@@ -213,7 +214,7 @@ async function load() {
 }
 
 const {
-  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ProductDialog, QuantityField, ScanToggles, WasteDialog, CameraDialog, SignInGate, PagesSignInGate, useInventory, resetInventoryPrefetch, useMenuFocus,
+  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ProductDialog, QuantityField, ScanToggles, WasteDialog, CameraDialog, SignInGate, PagesSignInGate, useInventory, resetInventoryPrefetch, useAuditFeed, useMenuFocus,
   __createRuntime: createRuntime, __apiState: apiState, __setCloudAuth: setCloudAuth, __authState: authState,
   __feedbackState: feedbackState, __capacitorState: capacitorState, __mlkitState: mlkitState,
 } = await load();
@@ -703,6 +704,86 @@ test('a burst of scanner events becomes one summary popup', async () => {
   }
 });
 
+test('the inventory refreshes changes from another phone while visible and on focus', async () => {
+  const storage = new Map();
+  const intervals = [];
+  const windowListeners = {};
+  const documentListeners = {};
+  globalThis.window = {
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+    setInterval(callback, delay) { intervals.push({ callback, delay }); return 1; },
+    clearInterval() {},
+    addEventListener(type, handler) { windowListeners[type] = handler; },
+    removeEventListener(type, handler) { if (windowListeners[type] === handler) delete windowListeners[type]; },
+  };
+  globalThis.document = {
+    hidden: false,
+    addEventListener(type, handler) { documentListeners[type] = handler; },
+    removeEventListener(type, handler) { if (documentListeners[type] === handler) delete documentListeners[type]; },
+  };
+  resetInventoryPrefetch();
+  apiState.calls = [];
+  apiState.response = { products: [{ id: 'p1', name: 'Milk' }], events: [], pendingScans: [] };
+  apiState.error = null;
+  const props = { spaceId: 'food', applyAudit() {}, auditIdRef: { current: 'audit-1' } };
+  const { runtime } = renderHook(useInventory, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    runtime.render(useInventory, props);
+    runtime.flushEffects();
+    assert.equal(intervals[0].delay, 20_000);
+
+    const firstVersion = runtime.render(useInventory, props).version;
+    apiState.response = { products: [{ id: 'p1', name: 'Milk' }, { id: 'p2', name: 'Bread' }], events: [], pendingScans: [] };
+    intervals[0].callback();
+    await settle();
+    let tree = runtime.render(useInventory, props);
+    assert.deepEqual(tree.data.products.map(product => product.name), ['Milk', 'Bread']);
+    assert.equal(tree.version, firstVersion + 1);
+
+    apiState.response = { products: [{ id: 'p3', name: 'Eggs' }], events: [], pendingScans: [] };
+    windowListeners.focus();
+    await settle();
+    tree = runtime.render(useInventory, props);
+    assert.deepEqual(tree.data.products.map(product => product.name), ['Eggs']);
+
+    let calls = apiState.calls.length;
+    globalThis.document.hidden = true;
+    intervals[0].callback();
+    await settle();
+    assert.equal(apiState.calls.length, calls);
+
+    globalThis.document.hidden = false;
+    apiState.error = new TypeError('Failed to fetch');
+    calls = apiState.calls.length;
+    intervals[0].callback();
+    await settle();
+    assert.equal(apiState.calls.length, calls + 1);
+
+    let resolveRequest;
+    apiState.error = null;
+    apiState.response = new Promise(resolve => { resolveRequest = resolve; });
+    calls = apiState.calls.length;
+    windowListeners.focus();
+    documentListeners.visibilitychange();
+    assert.equal(apiState.calls.length, calls + 1);
+    resolveRequest({ products: [], events: [], pendingScans: [] });
+    await settle();
+  } finally {
+    runtime.unmount();
+    assert.equal(windowListeners.focus, undefined);
+    assert.equal(documentListeners.visibilitychange, undefined);
+    apiState.error = null;
+    apiState.response = {};
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
 test('the inventory reports offline when a later refresh fails and clears it on success', async () => {
   const storage = new Map();
   globalThis.window = {
@@ -710,7 +791,12 @@ test('the inventory reports offline when a later refresh fails and clears it on 
       getItem: key => storage.get(key) ?? null,
       setItem: (key, value) => storage.set(key, value),
     },
+    setInterval: () => 1,
+    clearInterval() {},
+    addEventListener() {},
+    removeEventListener() {},
   };
+  globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
   resetInventoryPrefetch();
   apiState.calls = [];
   apiState.response = { products: [], events: [], pendingScans: [] };
@@ -739,6 +825,213 @@ test('the inventory reports offline when a later refresh fails and clears it on 
     apiState.error = null;
     apiState.response = {};
     delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
+test('scanner settings poll slowly and refresh when the tab returns', async () => {
+  let interval;
+  const delays = [];
+  const listeners = {};
+  globalThis.window = {
+    setInterval(callback, delay) { delays.push(delay); interval = callback; return 1; },
+    clearInterval() {},
+    addEventListener(type, handler) { listeners[type] = handler; },
+    removeEventListener(type, handler) { if (listeners[type] === handler) delete listeners[type]; },
+  };
+  globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  setCloudAuth(true);
+  apiState.calls = [];
+  apiState.response = { mode: 'add', location: 'Fridge', auditId: 'audit-1' };
+  const props = {
+    inventoryReady: true, applyAudit() {}, auditIdRef: { current: 'audit-1' },
+    readAuditReport: { current: false }, manualBarcodeOpen: false,
+    scanInput: { current: null }, setError() {}, announce() {},
+  };
+  const { runtime } = renderHook(useScanner, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    assert.deepEqual(delays, [15_000]);
+    assert.equal(apiState.calls[0].path, '/api/state?scanner=1');
+    const calls = apiState.calls.length;
+    listeners.focus();
+    await settle();
+    assert.equal(apiState.calls.length, calls + 1);
+    assert.equal(interval, listeners.focus);
+  } finally {
+    runtime.unmount();
+    setCloudAuth(false);
+    apiState.response = {};
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
+test('scanner event polls slow while idle and speed up after a scan', async () => {
+  let scheduled;
+  const delays = [];
+  globalThis.document = { hidden: false };
+  globalThis.window = { setTimeout(callback, delay) { delays.push(delay); scheduled = callback; return 1; }, clearTimeout() {} };
+  setCloudAuth(true);
+  apiState.calls = [];
+  apiState.response = { events: [], nextSince: '2026-12-19T00:00:00.000Z' };
+  const { runtime } = renderHook(useScannerEvents, {
+    inventoryReady: true,
+    refresh: async () => {},
+    setError() {},
+    setScannerPopup() {},
+  });
+  try {
+    runtime.flushEffects();
+    await settle();
+    assert.equal(delays[0], 5000);
+    scheduled();
+    await settle();
+    assert.equal(delays[1], 10_000);
+    scheduled();
+    await settle();
+    assert.equal(delays[2], 10_000);
+
+    apiState.response = { events: [{ id: 'e1', delta: 1, productName: 'Milk', location: 'Fridge' }], nextSince: '2026-12-19T00:00:05.000Z' };
+    scheduled();
+    await settle();
+    assert.equal(delays[3], 2500);
+  } finally {
+    runtime.unmount();
+    setCloudAuth(false);
+    apiState.response = {};
+    delete globalThis.document;
+    delete globalThis.window;
+  }
+});
+
+test('the audit feed slows while idle, stops, and resumes on focus', async () => {
+  let now = 1_000_000;
+  const realNow = Date.now;
+  Date.now = () => now;
+  let scheduled;
+  const delays = [];
+  const windowListeners = {};
+  const documentListeners = {};
+  globalThis.window = {
+    setTimeout(callback, delay) { delays.push(delay); scheduled = callback; return 1; },
+    clearTimeout() {},
+    addEventListener(type, handler) { windowListeners[type] = handler; },
+    removeEventListener(type, handler) { if (windowListeners[type] === handler) delete windowListeners[type]; },
+  };
+  globalThis.document = {
+    hidden: false,
+    addEventListener(type, handler) { documentListeners[type] = handler; },
+    removeEventListener(type, handler) { if (documentListeners[type] === handler) delete documentListeners[type]; },
+  };
+  setCloudAuth(true);
+  apiState.calls = [];
+  apiState.response = { auditId: 'audit-1', auditScans: [] };
+  const applied = [];
+  const props = { auditing: true, applyAudit: (...args) => applied.push(args), auditIdRef: { current: 'audit-1' } };
+  const { runtime } = renderHook(useAuditFeed, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    assert.deepEqual(delays, [1250]);
+    assert.equal(apiState.calls.at(-1).path, '/api/state?auditFeed=1');
+    let tree = runtime.render(useAuditFeed, props);
+    assert.equal(tree.paused, false);
+
+    now += 5000;
+    apiState.response = { auditId: 'audit-1', auditScans: [{ id: 's1', at: '2026-12-29T00:00:00.000Z' }] };
+    scheduled();
+    await settle();
+    assert.equal(applied.length, 2);
+    assert.equal(delays[1], 1250);
+
+    now += 20_000;
+    scheduled();
+    await settle();
+    assert.equal(delays[2], 5000);
+
+    // Taps do not add requests while the feed is still running.
+    let calls = apiState.calls.length;
+    windowListeners.pointerdown({ type: 'pointerdown' });
+    await settle();
+    assert.equal(apiState.calls.length, calls);
+
+    now += 50_000;
+    scheduled();
+    await settle();
+    assert.equal(delays.length, 3);
+    tree = runtime.render(useAuditFeed, props);
+    assert.equal(tree.paused, true);
+
+    calls = apiState.calls.length;
+    const focusedAt = delays.length;
+    windowListeners.focus({ type: 'focus' });
+    await settle();
+    assert.equal(apiState.calls.length, calls + 1);
+    assert.equal(delays.length, focusedAt + 1);
+    assert.equal(delays.at(-1), 1250);
+    tree = runtime.render(useAuditFeed, props);
+    assert.equal(tree.paused, false);
+
+    // A tap resumes the feed after it stops again.
+    now += 70_000;
+    scheduled();
+    await settle();
+    assert.equal(delays.length, focusedAt + 1);
+    calls = apiState.calls.length;
+    windowListeners.pointerdown({ type: 'pointerdown' });
+    await settle();
+    assert.equal(apiState.calls.length, calls + 1);
+    assert.equal(delays.length, focusedAt + 2);
+    assert.equal(runtime.render(useAuditFeed, props).paused, false);
+  } finally {
+    runtime.unmount();
+    Date.now = realNow;
+    setCloudAuth(false);
+    apiState.response = {};
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
+test('the audit feed does not add a request while one is in flight', async () => {
+  const delays = [];
+  const windowListeners = {};
+  const documentListeners = {};
+  globalThis.window = {
+    setTimeout(callback, delay) { delays.push(delay); return 1; },
+    clearTimeout() {},
+    addEventListener(type, handler) { windowListeners[type] = handler; },
+    removeEventListener(type, handler) { if (windowListeners[type] === handler) delete windowListeners[type]; },
+  };
+  globalThis.document = {
+    hidden: false,
+    addEventListener(type, handler) { documentListeners[type] = handler; },
+    removeEventListener(type, handler) { if (documentListeners[type] === handler) delete documentListeners[type]; },
+  };
+  setCloudAuth(true);
+  apiState.calls = [];
+  let resolve;
+  apiState.response = new Promise(done => { resolve = done; });
+  const props = { auditing: true, applyAudit() {}, auditIdRef: { current: 'audit-1' } };
+  const { runtime } = renderHook(useAuditFeed, props);
+  try {
+    runtime.flushEffects();
+    assert.equal(apiState.calls.length, 1);
+    assert.deepEqual(delays, []);
+    windowListeners.focus({ type: 'focus' });
+    documentListeners.visibilitychange({ type: 'visibilitychange' });
+    assert.equal(apiState.calls.length, 1);
+    resolve({ auditId: 'audit-1', auditScans: [] });
+    await settle();
+    assert.deepEqual(delays, [1250]);
+  } finally {
+    runtime.unmount();
+    setCloudAuth(false);
+    apiState.response = {};
+    delete globalThis.window;
+    delete globalThis.document;
   }
 });
 

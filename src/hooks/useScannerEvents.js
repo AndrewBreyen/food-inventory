@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { api, canRetryRequest, cloudAuth } from '../services/api.js';
 import { apiPath, defaultSpaceId } from '../spaces.js';
+import { nextScannerEventsDelay, pollEvery } from '../app/polling.js';
 
 // Shows a small popup when the physical scanner changed stock elsewhere.
 export function useScannerEvents({ spaceId = defaultSpaceId, inventoryReady, refresh, setError, setScannerPopup, onWasteChange }) {
@@ -12,8 +13,7 @@ export function useScannerEvents({ spaceId = defaultSpaceId, inventoryReady, ref
     let active = true;
     let timer;
     let since;
-    const pollInterval = 2500;
-    let nextPoll = pollInterval;
+    let nextPoll = pollEvery.scannerEvents;
     async function pollScannerEvents() {
       if (!document.hidden) {
         try {
@@ -21,7 +21,6 @@ export function useScannerEvents({ spaceId = defaultSpaceId, inventoryReady, ref
           const { events, nextSince } = await api(apiPath(spaceId, path));
           if (active && Array.isArray(events)) {
             since = nextSince || since;
-            nextPoll = pollInterval;
             const seen = scannerEventIds.current;
             const changed = scannerEventsReady.current
               ? events.filter(event => !seen.has(event.id) && Number(event.delta) !== 0)
@@ -52,9 +51,10 @@ export function useScannerEvents({ spaceId = defaultSpaceId, inventoryReady, ref
               refresh().catch(failure => setError(`Could not refresh inventory after scanner update. ${failure.message}`));
               if (changed.some(event => event.wasteReason)) onWasteChange?.();
             }
+            nextPoll = nextScannerEventsDelay(nextPoll, changed.length > 0);
           }
         } catch (failure) {
-          if (canRetryRequest(failure)) nextPoll = Math.min(nextPoll * 2, 15_000);
+          if (canRetryRequest(failure)) nextPoll = nextScannerEventsDelay(nextPoll, false);
           else if (active) setError(`Could not check scanner activity. ${failure.message}`);
         }
       }

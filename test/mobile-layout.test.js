@@ -25,5 +25,9 @@ test('a long scanner label wraps in the top bar on a small screen', async () => 
   assert.match(narrow.rules, /\.topbar\s*\{[^}]*flex-wrap:\s*wrap/);
   const narrowPill = narrow.rules.match(/\.scan-pill\s*\{([^}]*)\}/);
   assert.match(narrowPill[1], /flex:\s*0 0 100%/);
+  const detailRules = [...css.matchAll(/\.product-row-details\s*\{([^}]*)\}/g)].map(match => match[1]);
+  assert.ok(detailRules.some(rules => /flex-wrap:\s*wrap/.test(rules)), 'item row details can wrap');
+  const quantityRules = [...css.matchAll(/\.product-row-details \.quantity-cell\s*\{([^}]*)\}/g)].map(match => match[1]);
+  assert.ok(quantityRules.some(rules => /margin-left:\s*auto/.test(rules)), 'quantity controls stay right aligned');
   assert.doesNotMatch(css, /\.mobile-brand > span:last-child\s*\{[^}]*display:\s*none/);
 });

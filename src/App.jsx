@@ -156,7 +156,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
   const audit = useAudit();
   const { auditIdRef, applyAudit } = audit;
   const inventory = useInventory({ spaceId: space.id, applyAudit, auditIdRef });
-  const { data, refresh, inventoryReady } = inventory;
+  const { data, refresh, inventoryReady, version: inventoryVersion } = inventory;
   const scanner = useScanner({
     spaceId: space.id,
     inventoryReady: inventory.inventoryReady, applyAudit, auditIdRef,
@@ -238,7 +238,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
       setWasteLoading(false);
     });
     return () => { active = false; };
-  }, [space, page, inventoryReady, wasteVersion]);
+  }, [space, page, inventoryReady, wasteVersion, inventoryVersion]);
   // A swipe from the left edge opens the menu. A swipe left on the open menu closes it.
   function beginSwipe(event) {
     const touch = event.touches[0];
@@ -530,7 +530,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
       list: scanLocations, destination: activeDestination, openDialog: openCamera,
     },
     audit: {
-      auditing, feedError: feed.error, scans: audit.audit.auditScans,
+      auditing, feedError: feed.error, feedPaused: feed.paused, scans: audit.audit.auditScans,
       misses: audit.audit.auditMisses, dateFormat: auditDate, shortDate,
     },
   };

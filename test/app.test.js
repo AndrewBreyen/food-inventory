@@ -340,6 +340,11 @@ test('Quick scan uses scanner wording that works with any scanner', async () => 
   for (const html of [render({}), render({ saving: true }), render({ settings: null })]) {
     assert.doesNotMatch(html, /Eyoyo/);
   }
+  const paused = renderToStaticMarkup(createElement(ScanPage, {
+    ...props({ auditing: true, action: 'audit' }),
+    audit: { feedError: '', feedPaused: true, scans: [], misses: [], dateFormat: { format: () => '' }, shortDate: () => '' },
+  }));
+  assert.match(paused, /Paused after no activity/);
   const useScanner = await readFile('src/hooks/useScanner.js', 'utf8');
   assert.match(useScanner, /Could not set the scanner mode\./);
   assert.doesNotMatch(useScanner, /Eyoyo/);
