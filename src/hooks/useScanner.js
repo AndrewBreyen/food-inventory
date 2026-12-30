@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, cloudAuth } from '../services/api.js';
 import { apiPath, defaultSpaceId } from '../spaces.js';
 import { scanModes } from '../scan-commands.js';
+import { pollEvery } from '../app/polling.js';
 
 // The scanner settings, the mode change call, and the settings poll.
 export function useScanner({ spaceId = defaultSpaceId, inventoryReady, applyAudit, auditIdRef, readAuditReport, manualBarcodeOpen, scanInput, setError, announce }) {
@@ -34,7 +35,7 @@ export function useScanner({ spaceId = defaultSpaceId, inventoryReady, applyAudi
       if (!document.hidden) refreshScanner().catch(() => {});
     };
     sync();
-    const interval = cloudAuth ? window.setInterval(sync, 4000) : 0;
+    const interval = cloudAuth ? window.setInterval(sync, pollEvery.scannerSettings) : 0;
     window.addEventListener('focus', sync);
     document.addEventListener('visibilitychange', sync);
     return () => {

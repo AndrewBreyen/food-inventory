@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { build } from 'esbuild';
 import { spaces } from '../src/spaces.js';
+import { categoryBreakdown, inventoryTotals, locationBreakdown } from '../src/app/inventory-view.js';
 
 // App.jsx imports browser-only packages. Esbuild swaps them for these stubs so
 // the file can run under plain Node.
@@ -86,7 +87,8 @@ test('the dashboard shows the frame, the pages, and the loading cards', async ()
   assert.match(html, /aria-label="Main navigation"/);
   for (const label of ['Dashboard', 'Scan', 'Item list', 'Waste', 'Profile']) assert.match(html, new RegExp(`>${label}<`));
   assert.match(html, /Loading your inventory…/);
-  assert.match(html, /INVENTORY saved|Inventory saved/);
+  assert.match(html, /class="server-status syncing"/);
+  assert.match(html, />Syncing</);
   assert.match(html, />A</);
   assert.match(html, /class="brand-mark"[^>]*><img src="data:image\/svg\+xml/);
   assert.equal((html.match(/class="brand-mark"/g) || []).length, 2);
@@ -192,6 +194,69 @@ test('the expired and expiring lists do not show a use one button', async () => 
   assert.doesNotMatch(html, />−1</);
 });
 
+test('expired rows show the expired lot amount and date', async () => {
+  stubBrowser('/');
+  const { ExpirationSummary } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const date = offset => {
+    const day = new Date();
+    day.setDate(day.getDate() + offset);
+    return day.toISOString().slice(0, 10);
+  };
+  const expiredDate = date(-2);
+  const freshDate = date(10);
+  const html = renderToStaticMarkup(createElement(ExpirationSummary, {
+    products: [{
+      id: '1', name: 'Yogurt', quantity: 6, unit: 'cup', location: 'Fridge', stockByLocation: { Fridge: 6 },
+      lots: [
+        { expirationDate: expiredDate, quantity: 1, location: 'Fridge' },
+        { expirationDate: freshDate, quantity: 5, location: 'Fridge' },
+      ],
+    }],
+    onEdit() {},
+  }));
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' });
+  assert.match(html, /1 cup/);
+  assert.doesNotMatch(html, /6 cups/);
+  assert.ok(html.includes(format.format(new Date(`${expiredDate}T00:00:00Z`))));
+  assert.ok(!html.includes(format.format(new Date(`${freshDate}T00:00:00Z`))));
+});
+
+test('the low badge says Low here for the location row', async () => {
+  stubBrowser('/');
+  const { ItemListPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const product = {
+    id: 'milk', barcode: 'milk', name: 'Milk', brand: 'Farm', category: 'Dairy', unit: 'carton',
+    location: 'Fridge', quantity: 10, stockByLocation: { Fridge: 10, Freezer: 1 },
+  };
+  const rows = [
+    { ...product, location: 'Fridge', quantity: 10 },
+    { ...product, location: 'Freezer', quantity: 1 },
+  ];
+  const html = renderToStaticMarkup(createElement(ItemListPage, {
+    space: spaces.food,
+    data: { products: [product], pendingScans: [], inventoryReset: null },
+    list: { rows, hasFilters: false },
+    filters: {
+      query: '', setQuery() {}, category: 'All foods', setCategory() {}, categories: ['Dairy'],
+      locationFilter: '', setLocationFilter() {}, locationOptions: ['Fridge', 'Freezer'],
+      sortOrder: 'name', setSortOrder() {}, clear() {},
+    },
+    actions: { clearingPendingScans: false, clearPendingScans() {}, openDialog() {}, changeStock() {}, setStock() {}, moveProduct() {} },
+    format: { stockSummary: () => '', foodEmoji: () => '🥛', daysUntilExpiration: () => 1, expirationDateFormat: { format: date => date.toISOString().slice(0, 10) } },
+  }));
+  const articles = html.split('<article').slice(1);
+  const fridge = articles.find(article => article.includes('Fridge'));
+  const freezer = articles.find(article => article.includes('Freezer'));
+  assert.ok(fridge && freezer);
+  assert.doesNotMatch(fridge, /LOW HERE/);
+  assert.match(freezer, /LOW HERE/);
+  assert.doesNotMatch(html, />LOW</);
+});
+
 test('the item list shows every expiration date for a food', async () => {
   stubBrowser('/');
   const { ItemListPage } = await loadApp();
@@ -275,6 +340,11 @@ test('Quick scan uses scanner wording that works with any scanner', async () => 
   for (const html of [render({}), render({ saving: true }), render({ settings: null })]) {
     assert.doesNotMatch(html, /Eyoyo/);
   }
+  const paused = renderToStaticMarkup(createElement(ScanPage, {
+    ...props({ auditing: true, action: 'audit' }),
+    audit: { feedError: '', feedPaused: true, scans: [], misses: [], dateFormat: { format: () => '' }, shortDate: () => '' },
+  }));
+  assert.match(paused, /Paused after no activity/);
   const useScanner = await readFile('src/hooks/useScanner.js', 'utf8');
   assert.match(useScanner, /Could not set the scanner mode\./);
   assert.doesNotMatch(useScanner, /Eyoyo/);
@@ -388,8 +458,11 @@ test('the Waste page shows totals, reasons, foods, and recent records', async ()
     reasons: [{ name: 'Expired', count: 2, percent: 67 }, { name: 'Other', count: 1, percent: 33 }],
     categories: [{ name: 'Dairy', count: 2, percent: 67 }, { name: 'Produce', count: 1, percent: 33 }],
     locations: [{ name: 'Fridge', count: 3, percent: 100 }],
-    products: [{ id: 'milk', name: 'Milk', category: 'Dairy', unit: 'carton', count: 2 }],
-    recent: [{ id: 'w1', productName: 'Milk', quantity: 1, unit: 'carton', reasonLabel: 'Expired', location: 'Fridge', note: 'old', at: '2026-12-18T10:00:00.000Z' }],
+    products: [
+      { id: 'milk', name: 'Milk', category: 'Dairy', unit: 'carton', count: 2 },
+      { id: 'cereal', name: 'Cereal', category: 'Pantry', unit: 'box', count: 2 },
+    ],
+    recent: [{ id: 'w1', productName: 'Milk', quantity: 1, unit: 'box', reasonLabel: 'Expired', location: 'Fridge', note: 'old', at: '2026-12-18T10:00:00.000Z' }],
   };
   const render = props => renderToStaticMarkup(createElement(WastePage, props));
   const html = render({ summary, loading: false, error: '', onRetry() {} });
@@ -400,6 +473,9 @@ test('the Waste page shows totals, reasons, foods, and recent records', async ()
   assert.match(html, /By location/);
   assert.match(html, /Milk/);
   assert.match(html, /2 cartons/);
+  assert.match(html, /2 boxes/);
+  assert.doesNotMatch(html, /boxs/);
+  assert.match(html, /1 box/);
   assert.match(html, /old/);
   assert.match(html, /Expired/);
 
@@ -465,13 +541,39 @@ test('the Home dashboard shows Home wording and hides expiration', async () => {
       activeCategoryTotals: [{ name: 'Batteries', count: 1 }], activeLocationCount: 1,
       datedFoods: 0, expirationStats: { expired: 0, expiring: 0 },
     },
-    view: { scanLocations: home.locations, categories: home.categories, latest: [], shortDate: () => 'Jan 1', onEditFood() {} },
+    view: { categories: home.categories, latest: [], shortDate: () => 'Jan 1', onEditFood() {} },
   }));
   assert.match(html, />ITEMS TRACKED</);
   assert.match(html, />HOME MIX</);
   assert.match(html, />Items by category</);
   assert.match(html, /Batteries/);
   assert.doesNotMatch(html, /EXPIRING SOON|Foods by category|Add foods/);
+});
+
+test('the Food dashboard counts custom stock locations', async () => {
+  stubBrowser('/');
+  const { DashboardPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const products = [
+    { id: 'f1', barcode: 'f1', name: 'Milk', brand: 'Farm', category: 'Dairy', unit: 'carton', location: 'Fridge', quantity: 2, stockByLocation: { Fridge: 2 } },
+    { id: 'f2', barcode: 'f2', name: 'Jam', brand: 'Home', category: 'Pantry', unit: 'jar', location: 'Garage Shelf', quantity: 3, stockByLocation: { 'Garage Shelf': 3 } },
+  ];
+  const locationTotals = locationBreakdown(products, spaces.food);
+  const totals = inventoryTotals(products, []);
+  const html = renderToStaticMarkup(createElement(DashboardPage, {
+    space: spaces.food,
+    data: { products, pendingScans: [] },
+    stats: {
+      ...totals, locationTotals,
+      activeCategoryTotals: categoryBreakdown(products, spaces.food).filter(item => item.count > 0),
+      activeLocationCount: locationTotals.filter(location => location.quantity > 0).length,
+    },
+    view: { categories: spaces.food.categories, latest: [], shortDate: () => 'Jan 1', onEditFood() {} },
+  }));
+  assert.match(html, /Garage Shelf/);
+  assert.ok(html.includes('3 items · 60%'));
+  assert.ok(html.includes('2 of 4 in use · 5 items total'));
 });
 
 test('the Home item list uses Home categories, locations, and item wording', async () => {
@@ -525,7 +627,7 @@ test('the Home item dialog hides expiration and uses Open Products Facts lookup'
   assert.match(edit, /<h2 id="product-heading">Edit item<\/h2>/);
   assert.match(edit, /Item name/);
   assert.match(edit, />Save changes</);
-  assert.match(edit, /<option[^>]*>Closet<\/option>/);
+  assert.match(edit, /<option[^>]*>Main Level Double Cabinet<\/option>/);
   assert.match(edit, /<option[^>]*>Garage<\/option>/);
   assert.doesNotMatch(edit, /Expiration|Open Food Facts|Look up|Food name/);
 
@@ -594,7 +696,7 @@ test('the Home scan controls hide Waste and expiration and use Home locations', 
   }));
   assert.doesNotMatch(page, />Waste<|Ask for expiration date/);
   assert.match(page, />Audit</);
-  assert.match(page, /Choose Closet, Bathroom, Garage, Laundry, or Office before scanning\./);
+  assert.match(page, /Choose Main Level Double Cabinet, Bathroom, Garage, Laundry, Office, Game Room, Basement, or Print Farm before scanning\./);
 });
 
 test('Home details and the reset dialog hide Food-only fields and wording', async () => {

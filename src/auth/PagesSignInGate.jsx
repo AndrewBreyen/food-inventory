@@ -5,7 +5,8 @@ import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { Hub, sessionStorage } from 'aws-amplify/utils';
 import { Brand } from '../components/Brand.jsx';
 import { configureApi } from '../services/api.js';
-import { clearCachedInventory, startInventoryPrefetch } from '../hooks/useInventory.js';
+import { startInventoryPrefetch } from '../hooks/useInventory.js';
+import { clearSessionCache, EXPIRED_SIGN_IN_MESSAGE } from './session-reset.js';
 import { fetchRuntimeConfig } from './runtime-config.js';
 
 export function PagesSignInGate({ children, runtimeConfig }) {
@@ -49,7 +50,15 @@ export function PagesSignInGate({ children, runtimeConfig }) {
             !config.authDomain?.endsWith('.amazoncognito.com') || !config.userPoolId || !config.userPoolClientId) {
           throw new Error('Invalid runtime configuration');
         }
-        configureApi({ authenticated: true, baseUrl: apiUrl.origin });
+        configureApi({
+          authenticated: true,
+          baseUrl: apiUrl.origin,
+          onUnauthorized: () => {
+            clearSessionCache();
+            setError(EXPIRED_SIGN_IN_MESSAGE);
+            setSession(null);
+          },
+        });
         cognitoUserPoolsTokenProvider.setKeyValueStorage(sessionStorage);
         Amplify.configure({ Auth: { Cognito: {
           userPoolId: config.userPoolId,
@@ -89,7 +98,7 @@ export function PagesSignInGate({ children, runtimeConfig }) {
   if (session === undefined) return <div className="auth-loading">Opening your inventory…</div>;
   if (session) return React.cloneElement(children, {
     signedInEmail: session.payload.email || 'Household account',
-    onSignOut: async () => { await signOut(); clearCachedInventory(); setSession(null); },
+    onSignOut: async () => { await signOut(); clearSessionCache(); setSession(null); },
   });
   return <main className="auth-screen">
     <section className="auth-card">

@@ -11,7 +11,7 @@ export function ScanPage({ scanner, form, locations, audit, space = spaces.food 
   } = scanner;
   const { open: manualBarcodeOpen, setOpen: setManualBarcodeOpen, inputRef, barcode, setBarcode, submit: submitScan, submitDisabled } = form;
   const { list: scanLocations, destination: activeDestination, openDialog } = locations;
-  const { feedError: auditFeedError, scans: auditScans, misses: auditMisses, dateFormat: auditDate, shortDate } = audit;
+  const { feedError: auditFeedError, feedPaused: auditFeedPaused, scans: auditScans, misses: auditMisses, dateFormat: auditDate, shortDate } = audit;
   const modeOptions = scannerModeOptions.filter(option => space.features.waste || option.id !== 'waste');
   const locationsText = formatList(scanLocations);
 
@@ -71,7 +71,7 @@ export function ScanPage({ scanner, form, locations, audit, space = spaces.food 
             <h3 id="audit-feed-heading">Recent audit scans</h3>
             <span role="status">{auditFeedError
               ? cloudAuth ? 'Could not refresh scans. Retrying…' : 'Could not load recent scans.'
-              : 'Updates automatically'}</span>
+              : auditFeedPaused ? 'Paused after no activity' : 'Updates automatically'}</span>
             <button type="button" className="button button-light" disabled={scannerBusy} onClick={() => chooseMode('stop_audit')}>
               Stop audit
             </button>

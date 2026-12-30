@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { testScanBarcode } from '../src/scan-commands.js';
 import { spaces } from '../src/spaces.js';
 import {
-  categoryBreakdown, expirationTotals, inventoryTotals, locationBreakdown, scanControls, stockRows, visibleRows,
+  categoryBreakdown, connectionStatus, expirationRows, expirationTotals, inventoryTotals, locationBreakdown, scanControls, stockRows, visibleRows,
 } from '../src/app/inventory-view.js';
 
 const product = (id, overrides = {}) => ({
@@ -80,6 +80,24 @@ test('the location and category breakdowns count the stock', () => {
   assert.equal(categoryBreakdown(products).find(item => item.name === 'Other').count, 1);
 });
 
+test('custom locations join the breakdown so the shares add up', () => {
+  const products = [
+    product('0001', { location: 'Fridge', quantity: 2, stockByLocation: { Fridge: 2 } }),
+    product('0002', { location: 'Garage Shelf', quantity: 3, stockByLocation: { 'Garage Shelf': 3 } }),
+    product('0003', { location: 'Cabinets', quantity: 1, stockByLocation: { Cabinets: 1, 'Old Shelf': 0 } }),
+    product('0004', { location: 'Spice Rack', quantity: 1, stockByLocation: undefined }),
+  ];
+  const locations = locationBreakdown(products);
+  assert.deepEqual(locations, [
+    { location: 'Fridge', quantity: 2 },
+    { location: 'Freezer', quantity: 0 },
+    { location: 'Cabinets', quantity: 1 },
+    { location: 'Garage Shelf', quantity: 3 },
+    { location: 'Spice Rack', quantity: 1 },
+  ]);
+  assert.equal(locations.reduce((sum, item) => sum + item.quantity, 0), inventoryTotals(products, []).total);
+});
+
 test('the visible rows follow the query, the category, the place and the order', () => {
   const rows = stockRows([
     product('0001', { name: 'Milk', quantity: 1, updatedAt: '2026-01-01T00:00:00.000Z' }),
@@ -109,6 +127,52 @@ test('the expiry counts split expired food from food that ends this week', () =>
     product('0004'),
   ]);
   assert.deepEqual(counts, { expired: 1, expiring: 1 });
+});
+
+test('expiration rows and totals use only the lots in each window', () => {
+  const date = offset => {
+    const day = new Date();
+    day.setDate(day.getDate() + offset);
+    return day.toISOString().slice(0, 10);
+  };
+  const mixed = product('mixed', {
+    quantity: 6,
+    lots: [
+      { expirationDate: date(-2), quantity: 1, location: 'Fridge' },
+      { expirationDate: date(2), quantity: 5, location: 'Fridge' },
+    ],
+  });
+  const older = product('older', { lots: [{ expirationDate: date(-5), quantity: 1, location: 'Fridge' }] });
+  const sooner = product('sooner', { lots: [{ expirationDate: date(1), quantity: 1, location: 'Fridge' }] });
+  const { expired, expiring } = expirationRows([mixed, sooner, older]);
+  assert.deepEqual(expired.map(({ product, days, quantity, dates }) => ({ name: product.name, days, quantity, dates })), [
+    { name: 'Food older', days: -5, quantity: 1, dates: [date(-5)] },
+    { name: 'Food mixed', days: -2, quantity: 1, dates: [date(-2)] },
+  ]);
+  assert.deepEqual(expiring.map(({ product, days, quantity, dates }) => ({ name: product.name, days, quantity, dates })), [
+    { name: 'Food sooner', days: 1, quantity: 1, dates: [date(1)] },
+    { name: 'Food mixed', days: 2, quantity: 5, dates: [date(2)] },
+  ]);
+  assert.deepEqual(expirationTotals([mixed]), { expired: 1, expiring: 1 });
+});
+
+test('the connection status matches the inventory state', () => {
+  const shortDate = () => 'Dec 28';
+  assert.deepEqual(connectionStatus({ ready: true, initialLoadError: '', staleAt: '', shortDate }), {
+    tone: 'saved', title: 'Inventory saved', detail: '',
+  });
+  assert.deepEqual(connectionStatus({ ready: false, initialLoadError: '', staleAt: '', shortDate }), {
+    tone: 'syncing', title: 'Syncing', detail: 'Loading inventory',
+  });
+  assert.deepEqual(connectionStatus({ ready: false, initialLoadError: 'Could not load inventory.', staleAt: '', shortDate }), {
+    tone: 'offline', title: 'Offline', detail: 'Could not load inventory',
+  });
+  assert.deepEqual(connectionStatus({ ready: true, initialLoadError: '', staleAt: '', offline: true, shortDate }), {
+    tone: 'offline', title: 'Offline', detail: 'Could not reach the server',
+  });
+  assert.deepEqual(connectionStatus({ ready: true, initialLoadError: '', staleAt: '2026-12-28T10:00:00.000Z', shortDate }), {
+    tone: 'offline', title: 'Saved data', detail: 'Offline · from Dec 28',
+  });
 });
 
 test('the totals count stock, low stock, dates and pending scans', () => {

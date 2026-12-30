@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Amplify } from 'aws-amplify';
 import { confirmResetPassword, confirmSignIn, fetchAuthSession, getCurrentUser, resetPassword, signIn, signOut } from 'aws-amplify/auth';
 import { cognitoUserPoolsTokenProvider } from 'aws-amplify/auth/cognito';
 import { defaultStorage, sessionStorage } from 'aws-amplify/utils';
 import { Brand } from '../components/Brand.jsx';
 import { cloudAuth, configureApi } from '../services/api.js';
-import { clearCachedInventory, startInventoryPrefetch } from '../hooks/useInventory.js';
+import { startInventoryPrefetch } from '../hooks/useInventory.js';
+import { clearSessionCache, EXPIRED_SIGN_IN_MESSAGE } from './session-reset.js';
 import { fetchRuntimeConfig } from './runtime-config.js';
 
 export function usesNativeStorage(mode) {
@@ -23,10 +24,28 @@ export function SignInGate({ children, runtimeConfig }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const changeStep = useCallback(nextStep => {
+    setStep(nextStep);
+    setPassword('');
+    setNewPassword('');
+    setResetCode('');
+    setError('');
+    setNotice('');
+    setShowPassword(false);
+  }, []);
   useEffect(() => {
     Promise.resolve(runtimeConfig || fetchRuntimeConfig()).then(async config => {
       if (!config?.userPoolId || !config?.userPoolClientId) return setUser(null);
-      configureApi({ authenticated: true, baseUrl: config.apiBaseUrl || '' });
+      configureApi({
+        authenticated: true,
+        baseUrl: config.apiBaseUrl || '',
+        onUnauthorized: () => {
+          changeStep('sign-in');
+          setNotice(EXPIRED_SIGN_IN_MESSAGE);
+          setUser(null);
+          clearSessionCache();
+        },
+      });
       Amplify.configure({ Auth: { Cognito: { userPoolId: config.userPoolId, userPoolClientId: config.userPoolClientId, loginWith: { email: true } } } });
       cognitoUserPoolsTokenProvider.setKeyValueStorage(usesNativeStorage(import.meta.env.MODE) ? defaultStorage : sessionStorage);
       try {
@@ -39,19 +58,9 @@ export function SignInGate({ children, runtimeConfig }) {
         setUser(null);
       }
     }).catch(() => setUser(null));
-  }, [runtimeConfig]);
+  }, [runtimeConfig, changeStep]);
   if (user === undefined) return <div className="auth-loading">Opening your inventory…</div>;
   if (!cloudAuth) return children;
-
-  function changeStep(nextStep) {
-    setStep(nextStep);
-    setPassword('');
-    setNewPassword('');
-    setResetCode('');
-    setError('');
-    setNotice('');
-    setShowPassword(false);
-  }
 
   async function sendResetCode(event) {
     if (!event.currentTarget.form.elements.namedItem('email').reportValidity()) return;
@@ -97,7 +106,7 @@ export function SignInGate({ children, runtimeConfig }) {
       setBusy(false);
     }
   }
-  if (user) return <>{React.cloneElement(children, { signedInEmail: user.signInDetails?.loginId || user.username, onSignOut: async () => { await signOut(); clearCachedInventory(); setUser(null); } })}</>;
+  if (user) return <>{React.cloneElement(children, { signedInEmail: user.signInDetails?.loginId || user.username, onSignOut: async () => { await signOut(); clearSessionCache(); changeStep('sign-in'); setUser(null); } })}</>;
   const signingIn = step === 'sign-in';
   const resetting = step === 'reset';
   return <main className="auth-screen">

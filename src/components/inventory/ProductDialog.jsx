@@ -4,7 +4,7 @@ import { expirationDateFormat, productLookupPath } from '../../app/constants.js'
 import { scanLocation, totalStock, stockLocations } from '../../locations.js';
 import { spaces } from '../../spaces.js';
 import { expirationDates, formatExpirationEntry, parseExpirationEntry, productLots } from '../../expiration.js';
-import { stockSummary } from '../../app/formatters.js';
+import { pluralUnit, stockSummary } from '../../app/formatters.js';
 import { ExpirationDateField } from './ExpirationDateField.jsx';
 import { isBackdropClick } from '../../app/dialog-click.js';
 
@@ -33,6 +33,8 @@ export function ProductDialog({ space = spaces.food, onClose, onSave, onSkipExpi
   const [date, setDate] = useState(() => formatExpirationEntry(addingExpiration ? '' : (expirationRequest?.expirationDate || (initialLots.length ? '' : existingProduct?.expirationDate))));
   const [saveError, setSaveError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [skipping, setSkipping] = useState(false);
+  const skipInFlight = useRef(false);
   const currentDates = space.features.expiration && existingProduct ? expirationDates(existingProduct) : [];
   const addedQuantity = expirationRequest?.quantity ?? 1;
   const addedLocation = expirationRequest?.location || existingProduct?.location || form.location;
@@ -78,9 +80,18 @@ export function ProductDialog({ space = spaces.food, onClose, onSave, onSkipExpi
       setLookup('');
     } catch { setLookup('Lookup unavailable. You can still enter the details manually.'); }
   }
+  async function skip() {
+    if (skipInFlight.current || saving || !expirationRequest) return;
+    skipInFlight.current = true;
+    setSkipping(true);
+    setSaveError('');
+    try { await onSkipExpiration?.(expirationRequest); }
+    catch (err) { setSaveError(err.message || 'Could not skip expiration. Try again.'); }
+    finally { skipInFlight.current = false; setSkipping(false); }
+  }
   async function submit(event) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || skipping) return;
     setSaveError('');
     const details = { ...form, ...(existingProduct && { productId: existingProduct.id }) };
     if (existingProduct) details.moveStockFrom = existingProduct.location;
@@ -112,7 +123,7 @@ export function ProductDialog({ space = spaces.food, onClose, onSave, onSkipExpi
     : existingProduct ? `Edit ${space.item}` : `Add ${/^[aeiou]/i.test(space.item) ? 'an' : 'a'} ${space.item}`;
   const description = addingExpiration
     ? expirationRequest.afterAdd
-      ? `Add a date for ${addedQuantity} new ${existingProduct.unit || 'item'}${addedQuantity === 1 ? '' : 's'} in ${addedLocation}.`
+      ? `Add a date for ${addedQuantity} new ${pluralUnit(existingProduct.unit, addedQuantity)} in ${addedLocation}.`
       : 'Add an expiration date for this food.'
     : expirationRequest ? 'Add the food and its expiration date.'
       : existingProduct
@@ -137,7 +148,7 @@ export function ProductDialog({ space = spaces.food, onClose, onSave, onSkipExpi
           <div className="lookup-note">Details from <a href={`${space.lookupSite.productBase}${source.code}`} target="_blank" rel="noreferrer">{space.lookupSite.name}</a>. Review before saving.</div>}
         <label>{space.itemTitle} name<input ref={nameInput} required value={form.name} onChange={e => set('name', e.target.value)} placeholder={space.id === 'food' ? 'e.g. Rolled oats' : 'e.g. AA batteries'} /></label>
         <div className="form-grid"><label>Brand<input value={form.brand} onChange={e => set('brand', e.target.value)} placeholder="Optional" /></label><label>Category<select value={form.category} onChange={e => set('category', e.target.value)}>{space.categories.map(c => <option key={c}>{c}</option>)}</select></label></div>
-        {existingProduct && !expirationRequest && <><div className="form-grid"><label>Location<select value={form.location} onChange={e => set('location', e.target.value)}>{[...new Set([form.location, ...space.locations])].map(location => <option key={location}>{location}</option>)}</select></label><label>Unit<input value={form.unit} onChange={e => set('unit', e.target.value)} placeholder="item, bag, jar…" /></label></div><p className="lookup-note">Changing location moves all {existingLocationQuantity} {existingProduct.unit || 'item'}{existingLocationQuantity === 1 ? '' : 's'} shown in this row.</p></>}
+        {existingProduct && !expirationRequest && <><div className="form-grid"><label>Location<select value={form.location} onChange={e => set('location', e.target.value)}>{[...new Set([form.location, ...space.locations])].map(location => <option key={location}>{location}</option>)}</select></label><label>Unit<input value={form.unit} onChange={e => set('unit', e.target.value)} placeholder="item, bag, jar…" /></label></div><p className="lookup-note">Changing location moves all {existingLocationQuantity} {pluralUnit(existingProduct.unit, existingLocationQuantity)} shown in this row.</p></>}
         {!existingProduct && <><div className="form-grid"><label>Starting amount<input type="number" min="0" step="1" value={form.quantity} readOnly={assigned > 0} onChange={e => set('quantity', e.target.value)} /></label><label>Unit<input value={form.unit} onChange={e => set('unit', e.target.value)} placeholder={space.id === 'food' ? 'item, bag, jar…' : 'item, pack, box…'} /></label></div>
           {assigned > 0 && <p className="lookup-note">Scanned to {stockSummary(pendingStock)}</p>}
           {(assigned === 0 || assigned < startingQuantity) && <label>{expirationRequest ? 'Add to' : assigned ? 'Store unassigned scans in' : 'Stored in'}
@@ -153,14 +164,14 @@ export function ProductDialog({ space = spaces.food, onClose, onSave, onSkipExpi
         : existingProduct && initialLots.length > 0 ? <div className="lot-editor">
           <span className="lookup-note">Expiration dates</span>
           {lots.map((lot, index) => <div className="lot-edit-row" key={`${index}-${lot.expirationDate}-${lot.location}`}>
-            <ExpirationDateField label={`${lot.quantity} ${existingProduct.unit || 'item'}${lot.quantity === 1 ? '' : 's'} · ${lot.location || space.defaultLocation}`} hint={false} required value={lot.date} onChange={value => setLotDate(index, value)}
+            <ExpirationDateField label={`${lot.quantity} ${pluralUnit(existingProduct.unit, lot.quantity)} · ${lot.location || space.defaultLocation}`} hint={false} required value={lot.date} onChange={value => setLotDate(index, value)}
               action={<button type="button" className="button button-light" onClick={() => removeLot(index)}>Remove</button>} />
           </div>)}
           {!lots.length && <p className="lookup-note">No expiration dates. Save changes to clear the dates.</p>}
         </div>
         : existingProduct ? <ExpirationDateField value={date} onChange={setDate} required={false} /> : null)}
       {saveError && <p className="error-banner" role="alert">{saveError}</p>}
-      <div className="dialog-actions"><button type="button" className="button button-light" disabled={saving} onClick={onClose}>Cancel</button>{expirationRequest && space.features.expiration && <button type="button" className="button button-light" disabled={saving} onClick={() => onSkipExpiration?.(expirationRequest)}>Skip expiration</button>}<button className="button button-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : addingExpiration ? 'Save date' : existingProduct ? 'Save changes' : expirationRequest ? 'Save food and date' : `Save ${space.item}`}</button></div>
+      <div className="dialog-actions"><button type="button" className="button button-light" disabled={saving} onClick={onClose}>Cancel</button>{expirationRequest && space.features.expiration && <button type="button" className="button button-light" disabled={saving || skipping} onClick={skip}>{skipping ? 'Skipping…' : 'Skip expiration'}</button>}<button className="button button-primary" type="submit" disabled={saving || skipping}>{saving ? 'Saving…' : addingExpiration ? 'Save date' : existingProduct ? 'Save changes' : expirationRequest ? 'Save food and date' : `Save ${space.item}`}</button></div>
     </form>
   </dialog>;
 }

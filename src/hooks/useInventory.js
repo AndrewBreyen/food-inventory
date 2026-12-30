@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, canRetryRequest, cloudAuth, wait } from '../services/api.js';
 import { apiPath, defaultSpaceId, spaceList } from '../spaces.js';
 import { nextStateRequest } from '../app/state-request.js';
+import { pollEvery } from '../app/polling.js';
 
 // The last inventory stays in this browser, so a repeat visit has data to show
 // before the first server answer arrives. The mode and space are part of the
@@ -54,6 +55,12 @@ export function startInventoryPrefetch() {
   prefetched.catch(() => {}); // The inventory hook reports a failed load.
 }
 
+// Drops the shared prefetch, so a new session asks for fresh data.
+export function resetInventoryPrefetch() {
+  prefetched = null;
+  prefetchedAt = 0;
+}
+
 // Hands the started request over once. An old one is dropped, so the hook asks again.
 export function takeInventoryPrefetch() {
   const request = prefetched && Date.now() - prefetchedAt < 30_000 ? prefetched : null;
@@ -74,10 +81,12 @@ export function useInventory({ spaceId = defaultSpaceId, applyAudit, auditIdRef 
   const [initialLoadError, setInitialLoadError] = useState('');
   // The time of the saved copy, shown when the server cannot be reached.
   const [staleAt, setStaleAt] = useState('');
+  const [offline, setOffline] = useState(false);
+  const [version, setVersion] = useState(0);
   const stateRequestId = React.useRef(0);
   const statePath = apiPath(spaceId, '/api/state?recentActivity=1');
 
-  const refresh = React.useCallback(async () => {
+  const refresh = React.useCallback(async ({ retry = true } = {}) => {
     const requestId = ++stateRequestId.current;
     const expectedAuditId = auditIdRef.current;
     for (let attempt = 0; requestId === stateRequestId.current; attempt++) {
@@ -90,11 +99,16 @@ export function useInventory({ spaceId = defaultSpaceId, applyAudit, auditIdRef 
           setInventoryReady(true);
           setInitialLoadError('');
           setStaleAt('');
+          setOffline(false);
+          setVersion(current => current + 1);
         }
         return;
       } catch (error) {
         if (requestId !== stateRequestId.current) return;
-        if (!canRetryRequest(error) || attempt === 2) throw error;
+        if (!canRetryRequest(error) || !retry || attempt === 2) {
+          if (error.status !== 401) setOffline(true);
+          throw error;
+        }
         await wait(750 * 2 ** attempt);
       }
     }
@@ -111,6 +125,25 @@ export function useInventory({ spaceId = defaultSpaceId, applyAudit, auditIdRef 
       if (admin?.inventoryReset) setData(current => ({ ...current, inventoryReset: current.inventoryReset || admin.inventoryReset }));
     });
   }, [refresh, cached, spaceId]);
+
+  // Refresh when another device edits the shared inventory, and when this tab returns.
+  useEffect(() => {
+    if (!inventoryReady || staleAt) return;
+    let refreshing = false;
+    const refreshIfVisible = () => {
+      if (document.hidden || refreshing) return;
+      refreshing = true;
+      refresh({ retry: false }).catch(() => {}).finally(() => { refreshing = false; });
+    };
+    const timer = window.setInterval(refreshIfVisible, pollEvery.inventory);
+    window.addEventListener('focus', refreshIfVisible);
+    document.addEventListener('visibilitychange', refreshIfVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', refreshIfVisible);
+      document.removeEventListener('visibilitychange', refreshIfVisible);
+    };
+  }, [inventoryReady, staleAt, refresh]);
 
   // While saved rows are on screen, keep asking, so the note clears when the server returns.
   useEffect(() => {
@@ -137,6 +170,6 @@ export function useInventory({ spaceId = defaultSpaceId, applyAudit, auditIdRef 
 
   return {
     data, setData, inventoryReady, initialLoadError, retryInitialLoad, refresh, cancel,
-    clearCached: () => clearCachedInventory(spaceId), staleAt,
+    clearCached: () => clearCachedInventory(spaceId), staleAt, offline, version,
   };
 }

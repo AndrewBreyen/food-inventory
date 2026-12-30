@@ -14,8 +14,8 @@ test('spaces define separate keys, locations, categories, and features', () => {
   assert.deepEqual(spaceList.map(space => space.id), ['food', 'home']);
   assert.equal(spaces.food.pk, 'HOME#primary');
   assert.equal(spaces.home.pk, 'HOME#primary#home');
-  assert.equal(spaces.home.defaultLocation, 'Closet');
-  assert.deepEqual(spaces.home.locations, ['Closet', 'Bathroom', 'Garage', 'Laundry', 'Office']);
+  assert.equal(spaces.home.defaultLocation, 'Main Level Double Cabinet');
+  assert.deepEqual(spaces.home.locations, ['Main Level Double Cabinet', 'Bathroom', 'Garage', 'Laundry', 'Office', 'Game Room', 'Basement', 'Print Farm']);
   assert.equal(spaces.home.features.expiration, false);
   assert.equal(spaces.home.features.waste, false);
   assert.equal(spaces.home.features.lookup, true);
@@ -36,7 +36,7 @@ test('space paths default to Food and reject unknown spaces', () => {
   assert.equal(formatList([]), '');
   assert.equal(formatList(['Shelf']), 'Shelf');
   assert.equal(formatList(['A', 'B']), 'A, or B');
-  assert.equal(formatList(['Closet', 'Garage', 'Office']), 'Closet, Garage, or Office');
+  assert.equal(formatList(['Bathroom', 'Garage', 'Office']), 'Bathroom, Garage, or Office');
 });
 
 test('space routes keep Food paths and add Home paths', () => {
@@ -64,7 +64,7 @@ test('Home uses its own locations and wording', () => {
   assert.equal(scanLocation('GARAGE', spaces.home), 'Garage');
   assert.equal(scanLocation('Fridge', spaces.home), undefined);
   assert.deepEqual(stockLocations({ location: 'Garage', quantity: 2 }, spaces.home), { Garage: 2 });
-  assert.deepEqual(stockLocations({ location: '', quantity: 0 }, spaces.home), { Closet: 0 });
+  assert.deepEqual(stockLocations({ location: '', quantity: 0 }, spaces.home), { 'Main Level Double Cabinet': 0 });
   assert.deepEqual(stockChange({ location: 'Garage', quantity: 0, stockByLocation: { Office: 2 } }, -1, undefined, spaces.home), {
     location: 'Office', delta: -1, stockByLocation: { Office: 1 }, quantity: 1,
   });
@@ -78,10 +78,12 @@ test('Home uses its own locations and wording', () => {
     location: 'Garage', quantity: 3, stockByLocation: { Garage: 3 },
   });
   assert.deepEqual(initialStock(null, '', 0, undefined, spaces.home), {
-    location: '', quantity: 0, stockByLocation: { Closet: 0 },
+    location: '', quantity: 0, stockByLocation: { 'Main Level Double Cabinet': 0 },
   });
   assert.equal(foodEmoji('Batteries'), '🥣');
   assert.equal(itemEmoji('Batteries', spaces.home), '🔋');
+  assert.equal(itemEmoji('Filament', spaces.home), '🧵');
+  assert.equal(itemEmoji('Electronics', spaces.home), '🔌');
   assert.equal(itemEmoji('Other', spaces.home), '📦');
   assert.equal(itemEmoji('Unknown', spaces.home), '📦');
   assert.equal(itemEmoji('Dairy', spaces.food), '🥛');

@@ -1,7 +1,8 @@
 import { shortDate } from '../app/constants.js';
+import { pluralUnit } from '../app/formatters.js';
 
 const itemCount = count => `${count} item${count === 1 ? '' : 's'}`;
-const unitCount = (count, unit) => `${count} ${unit}${count === 1 || String(unit).endsWith('s') ? '' : 's'}`;
+const unitCount = (count, unit) => `${count} ${pluralUnit(unit, count)}`;
 
 function Breakdown({ title, eyebrow, items, total, label }) {
   return <section className="waste-section" aria-labelledby={`waste-${title}-heading`}>

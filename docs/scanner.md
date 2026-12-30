@@ -4,7 +4,7 @@ Camera and keyboard-wedge scanning are available now. A Wi-Fi scanner is not imp
 
 ## Modes
 
-For a bulk add in **Quick scan**, choose a location for the active space. Food uses **Fridge**, **Freezer**, or **Cabinets**; Home uses **Closet**, **Bathroom**, **Garage**, **Laundry**, or **Office**. In the hosted app, this sets the same destination for the scanner, barcode field, and camera. Each space has its own scanner mode and destination, so switching spaces does not change the other space's mode. Wait for the scanner status in **Quick scan** to show the new destination before scanning. **Remove** and **Waste** remember the last destination, and **Add** resumes it. Choose a destination before your first add. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
+For a bulk add in **Quick scan**, choose a location for the active space. Food uses **Fridge**, **Freezer**, or **Cabinets**; Home uses **Main Level Double Cabinet**, **Bathroom**, **Garage**, **Laundry**, **Office**, **Game Room**, **Basement**, or **Print Farm**. In the hosted app, this sets the same destination for the scanner, barcode field, and camera. Each space has its own scanner mode and destination, so switching spaces does not change the other space's mode. Wait for the scanner status in **Quick scan** to show the new destination before scanning. **Remove** and **Waste** remember the last destination, and **Add** resumes it. Choose a destination before your first add. The same barcode can have stock in multiple locations, and the inventory can be filtered by location. Unknown scans keep their destination while they wait for product details.
 
 In **Audit** mode, a scan checks for a product record by barcode, even if its stock is zero. **Recent audit scans** updates automatically and shows the latest 20 results from the past day, including scans from your scanner. Missing barcodes also appear under **Missing from inventory**, with a scan count and the time of the last miss. **Stop audit** clears both lists and returns the scanner to Add at the last selected destination. Switching modes with the other controls keeps the current audit results. The scan API returns `audit_matched` or `audit_unmatched`.
 
@@ -78,11 +78,14 @@ Choose a destination from **Quick scan** or scan a destination code before your 
 | `PANTRY-MODE-FRIDGE` | Add to Fridge |
 | `PANTRY-MODE-FREEZER` | Add to Freezer |
 | `PANTRY-MODE-CABINETS` | Add to Cabinets (Food) |
-| `PANTRY-MODE-CLOSET` | Add to Closet (Home) |
+| `PANTRY-MODE-MAINLEVELDOUBLECABINET` | Add to Main Level Double Cabinet (Home) |
 | `PANTRY-MODE-BATHROOM` | Add to Bathroom (Home) |
 | `PANTRY-MODE-GARAGE` | Add to Garage (Home) |
 | `PANTRY-MODE-LAUNDRY` | Add to Laundry (Home) |
 | `PANTRY-MODE-OFFICE` | Add to Office (Home) |
+| `PANTRY-MODE-GAMEROOM` | Add to Game Room (Home) |
+| `PANTRY-MODE-BASEMENT` | Add to Basement (Home) |
+| `PANTRY-MODE-PRINTFARM` | Add to Print Farm (Home) |
 | `PANTRY-MODE-ADD` | Resume adding to the last selected destination |
 | `PANTRY-MODE-REMOVE` | Remove one unit |
 | `PANTRY-MODE-AUDIT` | Check whether each barcode is in the inventory |

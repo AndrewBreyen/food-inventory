@@ -13,7 +13,7 @@ The layout is one DynamoDB table, `InventoryTable`, with one partition per space
 - `PENDING#`, `EXPIRATION#`, `AUDIT#`, `AUDITSCAN#`, `AUDITMISS#`, `AUDITFEED#`, and `SCAN#` store pending scans, audit results, expiration requests, and scanner replay receipts.
 - `SETTINGS#` stores scanner and inventory-reset settings for the space.
 
-Each space has its own locations, categories, scanner mode, audit state, and reset. The same barcode can be a Food record and a Home record at the same time. Food has `Fridge`, `Freezer`, and `Cabinets`; Home has `Closet`, `Bathroom`, `Garage`, `Laundry`, and `Office`. Home has no expiration dates, lots, or waste history. Food lookup uses Open Food Facts; Home lookup uses Open Products Facts. The API enforces these limits, not just the UI.
+Each space has its own locations, categories, scanner mode, audit state, and reset. The same barcode can be a Food record and a Home record at the same time. Food has `Fridge`, `Freezer`, and `Cabinets`; Home has `Main Level Double Cabinet`, `Bathroom`, `Garage`, `Laundry`, `Office`, `Game Room`, `Basement`, and `Print Farm`. Home has no expiration dates, lots, or waste history. Food lookup uses Open Food Facts; Home lookup uses Open Products Facts. The API enforces these limits, not just the UI.
 
 Requests without a space belong to Food, which keeps the old `/api/...` paths. Home uses `/api/spaces/home/...`; `/api/spaces/food/...` also works. Local JSON storage keeps Food at the top level and Home under `spaces.home` in the same file.
 

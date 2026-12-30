@@ -21,7 +21,7 @@ export function DashboardPage({ data, stats, view, space = spaces.food }) {
     total, low, pendingScanTotal, locationTotals, activeCategoryTotals,
     activeLocationCount, datedFoods, expirationStats,
   } = stats;
-  const { scanLocations, categories, latest, shortDate, onEditFood } = view;
+  const { categories, latest, shortDate, onEditFood } = view;
 
   return <>
 
@@ -37,7 +37,7 @@ export function DashboardPage({ data, stats, view, space = spaces.food }) {
           coverage={data.products.length ? `${datedFoods} of ${data.products.length} foods have a date` : ''}
         />}
         <section className="location-summary" aria-labelledby="location-summary-heading">
-          <div className="section-head"><div><div className="eyebrow">WHERE IT’S STORED</div><h2 id="location-summary-heading">Stock by location</h2></div><span className="muted">{activeLocationCount} of {scanLocations.length} in use · {total} items total</span></div>
+          <div className="section-head"><div><div className="eyebrow">WHERE IT’S STORED</div><h2 id="location-summary-heading">Stock by location</h2></div><span className="muted">{activeLocationCount} of {locationTotals.length} in use · {total} items total</span></div>
           {locationTotals.some(({ quantity }) => quantity > 0) ? <div className="location-summary-grid">{locationTotals.map(({ location, quantity }) => {
             const percent = total ? Math.round(quantity / total * 100) : 0;
             return <div className="location-summary-card" key={location}>

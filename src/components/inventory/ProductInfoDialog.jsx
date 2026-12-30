@@ -3,6 +3,7 @@ import { earliestExpiration, productLots } from '../../expiration.js';
 import { stockLocations } from '../../locations.js';
 import { spaces } from '../../spaces.js';
 import { expirationDateFormat, shortDate } from '../../app/constants.js';
+import { pluralUnit } from '../../app/formatters.js';
 import { isBackdropClick } from '../../app/dialog-click.js';
 
 export function ProductInfoDialog({ product, space = spaces.food, onClose }) {
@@ -27,9 +28,9 @@ export function ProductInfoDialog({ product, space = spaces.food, onClose }) {
       <div><dt>Brand</dt><dd>{product.brand || 'Not set'}</dd></div>
       <div><dt>Category</dt><dd>{product.category || 'Other'}</dd></div>
       <div><dt>Barcode</dt><dd><code>{product.barcode || 'Not available'}</code></dd></div>
-      <div><dt>In stock</dt><dd>{Number(product.quantity || 0)} {product.unit || 'item'}{Number(product.quantity || 0) === 1 ? '' : 's'}</dd></div>
+      <div><dt>In stock</dt><dd>{Number(product.quantity || 0)} {pluralUnit(product.unit, product.quantity)}</dd></div>
       {storedLocations.length > 0 && <div><dt>Locations</dt><dd>{storedLocations.map(([location, quantity]) => `${location}: ${quantity}`).join(' · ')}</dd></div>}
-      {space.features.expiration && <div><dt>Expiration</dt><dd>{expirationDate ? lots.map((lot, index) => <span key={`${lot.expirationDate}-${lot.location || space.defaultLocation}-${index}`}>{index > 0 && <br/>}{expirationDateFormat.format(new Date(`${lot.expirationDate}T00:00:00Z`))}{lots.length > 1 || lot.quantity ? ` · ${lot.quantity} ${product.unit || 'item'}${lot.quantity === 1 ? '' : 's'} · ${lot.location || space.defaultLocation}` : ''}</span>) : 'No date set'}</dd></div>}
+      {space.features.expiration && <div><dt>Expiration</dt><dd>{expirationDate ? lots.map((lot, index) => <span key={`${lot.expirationDate}-${lot.location || space.defaultLocation}-${index}`}>{index > 0 && <br/>}{expirationDateFormat.format(new Date(`${lot.expirationDate}T00:00:00Z`))}{lots.length > 1 || lot.quantity ? ` · ${lot.quantity} ${pluralUnit(product.unit, lot.quantity)} · ${lot.location || space.defaultLocation}` : ''}</span>) : 'No date set'}</dd></div>}
       {product.createdAt && <div><dt>Added</dt><dd>{shortDate(product.createdAt)}</dd></div>}
       {product.updatedAt && <div><dt>Last updated</dt><dd>{shortDate(product.updatedAt)}</dd></div>}
     </dl>

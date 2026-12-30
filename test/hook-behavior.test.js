@@ -60,7 +60,10 @@ export function useRef(initial) { return active.useRef(initial); }
 export function useState(initial) { return active.useState(initial); }
 export function useCallback(fn, deps) { return active.useCallback(fn, deps); }
 export function useEffect(fn, deps) { active.useEffect(fn, deps); }
-export default { useRef, useState, useCallback, useEffect };
+export default {
+  useRef, useState, useCallback, useEffect,
+  cloneElement(child, props) { return { ...child, props: { ...(child.props || {}), ...props } }; },
+};
 `;
 
 const jsxStub = `
@@ -87,12 +90,18 @@ export function registerPlugin() {
 const apiStub = `
 export let cloudAuth = false;
 export function __setCloudAuth(value) { cloudAuth = value; }
-export const __apiState = { calls: [], response: {} };
+export const __apiState = { calls: [], response: {}, error: null, onUnauthorized: null };
+export function configureApi({ authenticated, onUnauthorized = null }) {
+  cloudAuth = authenticated;
+  __apiState.onUnauthorized = onUnauthorized;
+}
 export async function api(path, options) {
   __apiState.calls.push({ path, options });
+  if (__apiState.error) throw __apiState.error;
   return __apiState.response;
 }
 export function canRetryRequest() { return false; }
+export function wait(ms) { return new Promise(resolve => setTimeout(resolve, ms)); }
 `;
 
 const feedbackStub = `
@@ -113,13 +122,39 @@ export const BarcodeScanner = {
 };
 `;
 
+const amplifyStub = `export const Amplify = { configure() {} };`;
+const amplifyAuthStub = `
+export const __authState = {
+  session: { tokens: { idToken: { toString: () => 'id-token' } } },
+  user: { username: 'amy', signInDetails: { loginId: 'amy@example.com' } },
+};
+export async function fetchAuthSession() { return __authState.session; }
+export async function getCurrentUser() { return __authState.user; }
+export async function signOut() {}
+export async function signIn() { return { isSignedIn: false, nextStep: { signInStep: 'DONE' } }; }
+export async function signInWithRedirect() {}
+export async function confirmSignIn() { return {}; }
+export async function resetPassword() { return {}; }
+export async function confirmResetPassword() { return {}; }
+`;
+const amplifyCognitoStub = `export const cognitoUserPoolsTokenProvider = { setKeyValueStorage() {} };`;
+const amplifyUtilsStub = `export const defaultStorage = {}; export const sessionStorage = {}; export const Hub = { listen: () => () => {} };`;
+const brandStub = `export function Brand() { return { type: 'span', props: { children: 'Brand' } }; }`;
+const runtimeConfigStub = `export async function fetchRuntimeConfig() { return null; }`;
+
 const stubs = {
   react: reactStub,
   'react/jsx-runtime': jsxStub,
   '@capacitor/core': capacitorStub,
   '@capacitor-mlkit/barcode-scanning': mlkitStub,
+  'aws-amplify': amplifyStub,
+  'aws-amplify/auth': amplifyAuthStub,
+  'aws-amplify/auth/cognito': amplifyCognitoStub,
+  'aws-amplify/utils': amplifyUtilsStub,
   'test:api': apiStub,
   'test:feedback': feedbackStub,
+  'test:brand': brandStub,
+  'test:runtime-config': runtimeConfigStub,
 };
 
 const entry = `
@@ -129,6 +164,14 @@ export { useCameraScanner } from './src/hooks/useCameraScanner.js';
 export { useScanner } from './src/hooks/useScanner.js';
 export { useScannerEvents } from './src/hooks/useScannerEvents.js';
 export { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';
+export { ProductDialog } from './src/components/inventory/ProductDialog.jsx';
+export { QuantityField } from './src/pages/ItemListPage.jsx';
+export { useInventory, resetInventoryPrefetch } from './src/hooks/useInventory.js';
+export { useAuditFeed } from './src/hooks/useAuditFeed.js';
+export { useMenuFocus } from './src/hooks/useMenuFocus.js';
+export { SignInGate } from './src/auth/SignInGate.jsx';
+export { PagesSignInGate } from './src/auth/PagesSignInGate.jsx';
+export { __authState } from 'aws-amplify/auth';
 export { ScanToggles } from './src/components/ScanToggles.jsx';
 export { WasteDialog } from './src/components/scanning/WasteDialog.jsx';
 export { CameraDialog } from './src/components/scanning/CameraDialog.jsx';
@@ -146,7 +189,9 @@ const stubPlugin = {
       const path = stubs[args.path] ? args.path
         : args.path.endsWith('/services/api.js') ? 'test:api'
           : args.path.endsWith('/feedback.js') ? 'test:feedback'
-            : null;
+            : args.path.endsWith('/components/Brand.jsx') ? 'test:brand'
+              : args.path.endsWith('/auth/runtime-config.js') ? 'test:runtime-config'
+                : null;
       return path ? { path, namespace: 'stub' } : undefined;
     });
     context.onLoad({ filter: /.*/, namespace: 'stub' }, args => ({ contents: stubs[args.path], loader: 'js' }));
@@ -160,6 +205,7 @@ async function load() {
   const result = await build({
     stdin: { contents: entry, resolveDir: process.cwd(), loader: 'js' },
     bundle: true, write: false, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'silent',
+    define: { 'import.meta.env.MODE': '"test"', 'import.meta.env.BASE_URL': '"/"' },
     plugins: [stubPlugin],
   });
   const code = result.outputFiles[0].text;
@@ -168,8 +214,8 @@ async function load() {
 }
 
 const {
-  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ScanToggles, WasteDialog, CameraDialog,
-  __createRuntime: createRuntime, __apiState: apiState, __setCloudAuth: setCloudAuth,
+  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ProductDialog, QuantityField, ScanToggles, WasteDialog, CameraDialog, SignInGate, PagesSignInGate, useInventory, resetInventoryPrefetch, useAuditFeed, useMenuFocus,
+  __createRuntime: createRuntime, __apiState: apiState, __setCloudAuth: setCloudAuth, __authState: authState,
   __feedbackState: feedbackState, __capacitorState: capacitorState, __mlkitState: mlkitState,
 } = await load();
 
@@ -608,6 +654,550 @@ test('a scanner waste event shows Wasted and refreshes waste history', async () 
   }
 });
 
+test('a burst of scanner events becomes one summary popup', async () => {
+  let scheduled;
+  globalThis.document = { hidden: false };
+  globalThis.window = { setTimeout: callback => { scheduled = callback; return 1; }, clearTimeout() {} };
+  setCloudAuth(true);
+  apiState.calls = [];
+  apiState.response = { events: [], nextSince: '2026-12-19T00:00:00.000Z' };
+  const popups = [];
+  let refreshed = 0;
+  let wasteRefreshed = 0;
+  const { runtime } = renderHook(useScannerEvents, {
+    inventoryReady: true,
+    refresh: async () => { refreshed += 1; },
+    setError() {},
+    setScannerPopup: value => popups.push(value),
+    onWasteChange: () => { wasteRefreshed += 1; },
+  });
+  try {
+    runtime.flushEffects();
+    await settle();
+    const events = [
+      { id: 'b1', delta: 1, productName: 'Milk', location: 'Fridge' },
+      { id: 'b2', delta: -1, wasteReason: 'unknown', productName: 'Yogurt', location: 'Fridge' },
+      { id: 'b3', delta: 2, productName: 'Jam', location: 'Cabinets' },
+    ];
+    apiState.response = { events, nextSince: '2026-12-19T00:00:05.000Z' };
+    scheduled();
+    await settle();
+    assert.equal(refreshed, 1);
+    assert.equal(wasteRefreshed, 1);
+    assert.deepEqual(popups.at(-1), {
+      id: 'summary:b1:3', summary: true, count: 3,
+    });
+    assert.equal(apiState.calls.at(-1).path, '/api/state?scannerEvents=1&since=2026-12-19T00%3A00%3A00.000Z');
+
+    const popupCount = popups.length;
+    apiState.response = { events, nextSince: '2026-12-19T00:00:10.000Z' };
+    scheduled();
+    await settle();
+    assert.equal(popups.length, popupCount);
+    assert.equal(refreshed, 1);
+  } finally {
+    runtime.unmount();
+    setCloudAuth(false);
+    apiState.response = {};
+    delete globalThis.document;
+    delete globalThis.window;
+  }
+});
+
+test('the inventory refreshes changes from another phone while visible and on focus', async () => {
+  const storage = new Map();
+  const intervals = [];
+  const windowListeners = {};
+  const documentListeners = {};
+  globalThis.window = {
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+    setInterval(callback, delay) { intervals.push({ callback, delay }); return 1; },
+    clearInterval() {},
+    addEventListener(type, handler) { windowListeners[type] = handler; },
+    removeEventListener(type, handler) { if (windowListeners[type] === handler) delete windowListeners[type]; },
+  };
+  globalThis.document = {
+    hidden: false,
+    addEventListener(type, handler) { documentListeners[type] = handler; },
+    removeEventListener(type, handler) { if (documentListeners[type] === handler) delete documentListeners[type]; },
+  };
+  resetInventoryPrefetch();
+  apiState.calls = [];
+  apiState.response = { products: [{ id: 'p1', name: 'Milk' }], events: [], pendingScans: [] };
+  apiState.error = null;
+  const props = { spaceId: 'food', applyAudit() {}, auditIdRef: { current: 'audit-1' } };
+  const { runtime } = renderHook(useInventory, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    runtime.render(useInventory, props);
+    runtime.flushEffects();
+    assert.equal(intervals[0].delay, 20_000);
+
+    const firstVersion = runtime.render(useInventory, props).version;
+    apiState.response = { products: [{ id: 'p1', name: 'Milk' }, { id: 'p2', name: 'Bread' }], events: [], pendingScans: [] };
+    intervals[0].callback();
+    await settle();
+    let tree = runtime.render(useInventory, props);
+    assert.deepEqual(tree.data.products.map(product => product.name), ['Milk', 'Bread']);
+    assert.equal(tree.version, firstVersion + 1);
+
+    apiState.response = { products: [{ id: 'p3', name: 'Eggs' }], events: [], pendingScans: [] };
+    windowListeners.focus();
+    await settle();
+    tree = runtime.render(useInventory, props);
+    assert.deepEqual(tree.data.products.map(product => product.name), ['Eggs']);
+
+    let calls = apiState.calls.length;
+    globalThis.document.hidden = true;
+    intervals[0].callback();
+    await settle();
+    assert.equal(apiState.calls.length, calls);
+
+    globalThis.document.hidden = false;
+    apiState.error = new TypeError('Failed to fetch');
+    calls = apiState.calls.length;
+    intervals[0].callback();
+    await settle();
+    assert.equal(apiState.calls.length, calls + 1);
+
+    let resolveRequest;
+    apiState.error = null;
+    apiState.response = new Promise(resolve => { resolveRequest = resolve; });
+    calls = apiState.calls.length;
+    windowListeners.focus();
+    documentListeners.visibilitychange();
+    assert.equal(apiState.calls.length, calls + 1);
+    resolveRequest({ products: [], events: [], pendingScans: [] });
+    await settle();
+  } finally {
+    runtime.unmount();
+    assert.equal(windowListeners.focus, undefined);
+    assert.equal(documentListeners.visibilitychange, undefined);
+    apiState.error = null;
+    apiState.response = {};
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
+test('the inventory reports offline when a later refresh fails and clears it on success', async () => {
+  const storage = new Map();
+  globalThis.window = {
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+    setInterval: () => 1,
+    clearInterval() {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  resetInventoryPrefetch();
+  apiState.calls = [];
+  apiState.response = { products: [], events: [], pendingScans: [] };
+  apiState.error = null;
+  const props = { spaceId: 'food', applyAudit() {}, auditIdRef: { current: 'audit-1' } };
+  const { runtime } = renderHook(useInventory, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    let tree = runtime.render(useInventory, props);
+    assert.equal(tree.inventoryReady, true);
+    assert.equal(tree.offline, false);
+
+    apiState.error = new TypeError('Failed to fetch');
+    await assert.rejects(tree.refresh(), /Failed to fetch/);
+    tree = runtime.render(useInventory, props);
+    assert.equal(tree.offline, true);
+
+    apiState.error = null;
+    apiState.response = { products: [{ id: 'p1' }], events: [], pendingScans: [] };
+    await tree.refresh();
+    tree = runtime.render(useInventory, props);
+    assert.equal(tree.offline, false);
+  } finally {
+    runtime.unmount();
+    apiState.error = null;
+    apiState.response = {};
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
+test('scanner settings poll slowly and refresh when the tab returns', async () => {
+  let interval;
+  const delays = [];
+  const listeners = {};
+  globalThis.window = {
+    setInterval(callback, delay) { delays.push(delay); interval = callback; return 1; },
+    clearInterval() {},
+    addEventListener(type, handler) { listeners[type] = handler; },
+    removeEventListener(type, handler) { if (listeners[type] === handler) delete listeners[type]; },
+  };
+  globalThis.document = { hidden: false, addEventListener() {}, removeEventListener() {} };
+  setCloudAuth(true);
+  apiState.calls = [];
+  apiState.response = { mode: 'add', location: 'Fridge', auditId: 'audit-1' };
+  const props = {
+    inventoryReady: true, applyAudit() {}, auditIdRef: { current: 'audit-1' },
+    readAuditReport: { current: false }, manualBarcodeOpen: false,
+    scanInput: { current: null }, setError() {}, announce() {},
+  };
+  const { runtime } = renderHook(useScanner, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    assert.deepEqual(delays, [15_000]);
+    assert.equal(apiState.calls[0].path, '/api/state?scanner=1');
+    const calls = apiState.calls.length;
+    listeners.focus();
+    await settle();
+    assert.equal(apiState.calls.length, calls + 1);
+    assert.equal(interval, listeners.focus);
+  } finally {
+    runtime.unmount();
+    setCloudAuth(false);
+    apiState.response = {};
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
+test('scanner event polls slow while idle and speed up after a scan', async () => {
+  let scheduled;
+  const delays = [];
+  globalThis.document = { hidden: false };
+  globalThis.window = { setTimeout(callback, delay) { delays.push(delay); scheduled = callback; return 1; }, clearTimeout() {} };
+  setCloudAuth(true);
+  apiState.calls = [];
+  apiState.response = { events: [], nextSince: '2026-12-19T00:00:00.000Z' };
+  const { runtime } = renderHook(useScannerEvents, {
+    inventoryReady: true,
+    refresh: async () => {},
+    setError() {},
+    setScannerPopup() {},
+  });
+  try {
+    runtime.flushEffects();
+    await settle();
+    assert.equal(delays[0], 5000);
+    scheduled();
+    await settle();
+    assert.equal(delays[1], 10_000);
+    scheduled();
+    await settle();
+    assert.equal(delays[2], 10_000);
+
+    apiState.response = { events: [{ id: 'e1', delta: 1, productName: 'Milk', location: 'Fridge' }], nextSince: '2026-12-19T00:00:05.000Z' };
+    scheduled();
+    await settle();
+    assert.equal(delays[3], 2500);
+  } finally {
+    runtime.unmount();
+    setCloudAuth(false);
+    apiState.response = {};
+    delete globalThis.document;
+    delete globalThis.window;
+  }
+});
+
+test('the audit feed slows while idle, stops, and resumes on focus', async () => {
+  let now = 1_000_000;
+  const realNow = Date.now;
+  Date.now = () => now;
+  let scheduled;
+  const delays = [];
+  const windowListeners = {};
+  const documentListeners = {};
+  globalThis.window = {
+    setTimeout(callback, delay) { delays.push(delay); scheduled = callback; return 1; },
+    clearTimeout() {},
+    addEventListener(type, handler) { windowListeners[type] = handler; },
+    removeEventListener(type, handler) { if (windowListeners[type] === handler) delete windowListeners[type]; },
+  };
+  globalThis.document = {
+    hidden: false,
+    addEventListener(type, handler) { documentListeners[type] = handler; },
+    removeEventListener(type, handler) { if (documentListeners[type] === handler) delete documentListeners[type]; },
+  };
+  setCloudAuth(true);
+  apiState.calls = [];
+  apiState.response = { auditId: 'audit-1', auditScans: [] };
+  const applied = [];
+  const props = { auditing: true, applyAudit: (...args) => applied.push(args), auditIdRef: { current: 'audit-1' } };
+  const { runtime } = renderHook(useAuditFeed, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    assert.deepEqual(delays, [1250]);
+    assert.equal(apiState.calls.at(-1).path, '/api/state?auditFeed=1');
+    let tree = runtime.render(useAuditFeed, props);
+    assert.equal(tree.paused, false);
+
+    now += 5000;
+    apiState.response = { auditId: 'audit-1', auditScans: [{ id: 's1', at: '2026-12-29T00:00:00.000Z' }] };
+    scheduled();
+    await settle();
+    assert.equal(applied.length, 2);
+    assert.equal(delays[1], 1250);
+
+    now += 20_000;
+    scheduled();
+    await settle();
+    assert.equal(delays[2], 5000);
+
+    // Taps do not add requests while the feed is still running.
+    let calls = apiState.calls.length;
+    windowListeners.pointerdown({ type: 'pointerdown' });
+    await settle();
+    assert.equal(apiState.calls.length, calls);
+
+    now += 50_000;
+    scheduled();
+    await settle();
+    assert.equal(delays.length, 3);
+    tree = runtime.render(useAuditFeed, props);
+    assert.equal(tree.paused, true);
+
+    calls = apiState.calls.length;
+    const focusedAt = delays.length;
+    windowListeners.focus({ type: 'focus' });
+    await settle();
+    assert.equal(apiState.calls.length, calls + 1);
+    assert.equal(delays.length, focusedAt + 1);
+    assert.equal(delays.at(-1), 1250);
+    tree = runtime.render(useAuditFeed, props);
+    assert.equal(tree.paused, false);
+
+    // A tap resumes the feed after it stops again.
+    now += 70_000;
+    scheduled();
+    await settle();
+    assert.equal(delays.length, focusedAt + 1);
+    calls = apiState.calls.length;
+    windowListeners.pointerdown({ type: 'pointerdown' });
+    await settle();
+    assert.equal(apiState.calls.length, calls + 1);
+    assert.equal(delays.length, focusedAt + 2);
+    assert.equal(runtime.render(useAuditFeed, props).paused, false);
+  } finally {
+    runtime.unmount();
+    Date.now = realNow;
+    setCloudAuth(false);
+    apiState.response = {};
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
+test('the audit feed does not add a request while one is in flight', async () => {
+  const delays = [];
+  const windowListeners = {};
+  const documentListeners = {};
+  globalThis.window = {
+    setTimeout(callback, delay) { delays.push(delay); return 1; },
+    clearTimeout() {},
+    addEventListener(type, handler) { windowListeners[type] = handler; },
+    removeEventListener(type, handler) { if (windowListeners[type] === handler) delete windowListeners[type]; },
+  };
+  globalThis.document = {
+    hidden: false,
+    addEventListener(type, handler) { documentListeners[type] = handler; },
+    removeEventListener(type, handler) { if (documentListeners[type] === handler) delete documentListeners[type]; },
+  };
+  setCloudAuth(true);
+  apiState.calls = [];
+  let resolve;
+  apiState.response = new Promise(done => { resolve = done; });
+  const props = { auditing: true, applyAudit() {}, auditIdRef: { current: 'audit-1' } };
+  const { runtime } = renderHook(useAuditFeed, props);
+  try {
+    runtime.flushEffects();
+    assert.equal(apiState.calls.length, 1);
+    assert.deepEqual(delays, []);
+    windowListeners.focus({ type: 'focus' });
+    documentListeners.visibilitychange({ type: 'visibilitychange' });
+    assert.equal(apiState.calls.length, 1);
+    resolve({ auditId: 'audit-1', auditScans: [] });
+    await settle();
+    assert.deepEqual(delays, [1250]);
+  } finally {
+    runtime.unmount();
+    setCloudAuth(false);
+    apiState.response = {};
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+});
+
+test('a 401 returns the sign-in gate to the sign-in screen', async () => {
+  const removed = [];
+  globalThis.window = { localStorage: { removeItem(key) { removed.push(key); } } };
+  apiState.calls = [];
+  apiState.response = {};
+  apiState.error = null;
+  apiState.onUnauthorized = null;
+  setCloudAuth(false);
+  const props = {
+    runtimeConfig: { userPoolId: 'pool', userPoolClientId: 'client', apiBaseUrl: '' },
+    children: { type: 'div', props: { children: 'Inventory app' } },
+  };
+  const { runtime } = renderHook(SignInGate, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    await settle();
+    let tree = runtime.render(SignInGate, props);
+    assert.ok(findNode(tree, node => node.props?.signedInEmail === 'amy@example.com'), JSON.stringify(tree));
+    assert.equal(typeof apiState.onUnauthorized, 'function');
+    assert.equal(apiState.calls[0].path, '/api/state?recentActivity=1');
+
+    apiState.onUnauthorized(new Error('Sign in again to continue.'));
+    tree = runtime.render(SignInGate, props);
+    assert.equal(findNode(tree, node => node.props?.signedInEmail), undefined);
+    const notice = findNode(tree, node => node.props?.role === 'status');
+    assert.match(String(notice.props.children), /Your sign-in expired\. Sign in again\./);
+    assert.ok(removed.length > 0);
+
+    const passwordInput = () => findNode(tree, node => node.type === 'input' && node.props?.autoComplete === 'current-password');
+    passwordInput().props.onChange({ target: { value: 'secret' } });
+    tree = runtime.render(SignInGate, props);
+    click(tree, 'Show');
+    tree = runtime.render(SignInGate, props);
+    assert.equal(passwordInput().props.type, 'text');
+    assert.equal(passwordInput().props.value, 'secret');
+    apiState.onUnauthorized(new Error('Sign in again to continue.'));
+    tree = runtime.render(SignInGate, props);
+    assert.equal(passwordInput().props.type, 'password');
+    assert.equal(passwordInput().props.value, '');
+    assert.equal(findNode(tree, node => node.props?.['aria-label'] === 'Show password').props['aria-pressed'], false);
+  } finally {
+    runtime.unmount();
+    apiState.onUnauthorized = null;
+    setCloudAuth(false);
+    delete globalThis.window;
+  }
+});
+
+test('the mobile menu traps Tab, moves focus in, and returns focus on close', () => {
+  const previousDocument = globalThis.document;
+  const listeners = new Map();
+  let focused = { name: 'background' };
+  let selector = '';
+  const make = name => { const node = { name, focus() { focused = node; } }; return node; };
+  const first = make('first');
+  const last = make('last');
+  let items = [first, last];
+  const menu = {
+    name: 'menu',
+    querySelector(value) { selector = value; return items[0] || null; },
+    querySelectorAll(value) { selector = value; return items; },
+    contains(node) { return items.includes(node); },
+    focus() { focused = menu; },
+  };
+  const button = { name: 'button', focus() { focused = button; } };
+  globalThis.document = {
+    get activeElement() { return focused; },
+    addEventListener(type, handler) { listeners.set(type, handler); },
+    removeEventListener(type, handler) { if (listeners.get(type) === handler) listeners.delete(type); },
+  };
+  try {
+    const { runtime, result } = renderHook(useMenuFocus, false);
+    result.menu.current = menu;
+    result.button.current = button;
+    runtime.flushEffects();
+    assert.equal(focused.name, 'background');
+
+    runtime.render(useMenuFocus, true);
+    runtime.flushEffects();
+    assert.match(selector, /a\[href\]/);
+    assert.match(selector, /button:not\(\[disabled\]\)/);
+    assert.equal(focused, first);
+    assert.equal(listeners.has('keydown'), true);
+
+    const pressTab = (target, shiftKey = false) => {
+      focused = target;
+      let prevented = false;
+      listeners.get('keydown')({ key: 'Tab', shiftKey, preventDefault() { prevented = true; } });
+      return prevented;
+    };
+    assert.equal(pressTab(first), false);
+    assert.equal(pressTab(last), true);
+    assert.equal(focused, first);
+    assert.equal(pressTab(first, true), true);
+    assert.equal(focused, last);
+    assert.equal(pressTab({ name: 'background' }), true);
+    assert.equal(focused, first);
+
+    runtime.render(useMenuFocus, false);
+    runtime.flushEffects();
+    assert.equal(focused, button);
+    assert.equal(listeners.has('keydown'), false);
+
+    items = [];
+    runtime.render(useMenuFocus, true);
+    runtime.flushEffects();
+    assert.equal(focused, menu);
+    assert.equal(pressTab({ name: 'background' }), true);
+    assert.equal(focused, menu);
+
+    runtime.render(useMenuFocus, false);
+    runtime.flushEffects();
+    assert.equal(focused, button);
+    runtime.unmount();
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
+test('a 401 returns the website sign-in gate to the sign-in screen', async () => {
+  const removed = [];
+  const previousWindow = globalThis.window;
+  globalThis.window = { location: { origin: 'https://site.test' }, localStorage: { removeItem(key) { removed.push(key); } } };
+  apiState.calls = [];
+  apiState.response = {};
+  apiState.error = null;
+  apiState.onUnauthorized = null;
+  setCloudAuth(false);
+  const originalSession = authState.session;
+  authState.session = { tokens: { idToken: { payload: { email: 'amy@example.com' } } } };
+  const props = {
+    runtimeConfig: {
+      userPoolId: 'pool', userPoolClientId: 'client', apiBaseUrl: 'https://api.test',
+      siteUrl: 'https://site.test/', authDomain: 'example.auth.us-east-1.amazoncognito.com',
+    },
+    children: { type: 'div', props: { children: 'Inventory app' } },
+  };
+  const { runtime } = renderHook(PagesSignInGate, props);
+  try {
+    runtime.flushEffects();
+    await settle();
+    await settle();
+    let tree = runtime.render(PagesSignInGate, props);
+    assert.ok(findNode(tree, node => node.props?.signedInEmail === 'amy@example.com'), JSON.stringify(tree));
+    assert.equal(typeof apiState.onUnauthorized, 'function');
+    apiState.onUnauthorized(new Error('Sign in again to continue.'));
+    tree = runtime.render(PagesSignInGate, props);
+    assert.equal(findNode(tree, node => node.props?.signedInEmail), undefined);
+    const alert = findNode(tree, node => node.props?.role === 'alert');
+    assert.match(String(alert.props.children), /Your sign-in expired\. Sign in again\./);
+    assert.ok(removed.length > 0);
+  } finally {
+    runtime.unmount();
+    authState.session = originalSession;
+    apiState.onUnauthorized = null;
+    setCloudAuth(false);
+    if (previousWindow === undefined) delete globalThis.window;
+    else globalThis.window = previousWindow;
+  }
+});
+
 test('hardware scanner removes its listener on unmount and stops reporting scans', async () => {
   const scans = [];
   const { runtime, calls } = startHardwareScanner(code => scans.push(code));
@@ -858,4 +1448,118 @@ test('native camera scanner reports errors and falls back to the web dialog when
   await result.openCamera();
   assert.deepEqual(scans, []);
   assert.equal(errors.length, 0);
+});
+
+test('skip expiration shows the error and ignores a second click while busy', async () => {
+  let calls = 0;
+  let rejectSkip;
+  const props = {
+    existingProduct: {
+      id: '0001', barcode: '0001', name: 'Milk', brand: 'Farm', category: 'Dairy', unit: 'item',
+      location: 'Fridge', quantity: 1, stockByLocation: { Fridge: 1 },
+      expirationDate: '2027-01-10', lots: [{ expirationDate: '2027-01-10', quantity: 1, location: 'Fridge' }],
+    },
+    expirationRequest: { id: 'r1', barcode: '0001', afterAdd: true, quantity: 1, location: 'Fridge' },
+    onClose() {}, onSave() {},
+    onSkipExpiration() {
+      calls += 1;
+      return new Promise((resolve, reject) => { rejectSkip = reject; });
+    },
+  };
+  const { runtime, result: first } = renderHook(ProductDialog, props);
+  const dialog = findNode(first, node => node.type === 'dialog');
+  dialog.props.ref.current = { showModal() {}, close() {} };
+  runtime.flushEffects();
+  let tree = runtime.render(ProductDialog, props);
+  const skipButton = () => findNode(tree, node => node.type === 'button'
+    && (node.props.children === 'Skip expiration' || node.props.children === 'Skipping…'));
+  const firstClick = skipButton().props.onClick();
+  const secondClick = skipButton().props.onClick();
+  assert.equal(calls, 1);
+
+  tree = runtime.render(ProductDialog, props);
+  assert.equal(skipButton().props.children, 'Skipping…');
+  assert.equal(skipButton().props.disabled, true);
+  assert.equal(findNode(tree, node => node.type === 'button' && node.props.children === 'Save date').props.disabled, true);
+
+  rejectSkip(new Error('The scan was already handled or the product is unavailable. Scan it again if needed.'));
+  await Promise.all([firstClick, secondClick]);
+  tree = runtime.render(ProductDialog, props);
+  assert.equal(skipButton().props.children, 'Skip expiration');
+  assert.equal(skipButton().props.disabled, false);
+  const alert = findNode(tree, node => node.props?.role === 'alert');
+  assert.match(String(alert.props.children), /already handled/);
+  runtime.unmount();
+});
+
+test('a failed quantity save restores the shown amount and blocks a second commit', async () => {
+  let calls = 0;
+  let finish;
+  const props = {
+    value: 2, unit: 'carton', name: 'Milk',
+    onCommit() { calls += 1; return new Promise(resolve => { finish = resolve; }); },
+  };
+  const { runtime, result } = renderHook(QuantityField, props);
+  const initial = findNode(result, node => node.type === 'input');
+  assert.equal(initial.props.value, '2');
+  assert.equal(initial.props['aria-label'], 'Quantity of Milk in cartons');
+  initial.props.onChange({ target: { value: '9' } });
+  let tree = runtime.render(QuantityField, props);
+  const edited = findNode(tree, node => node.type === 'input');
+  assert.equal(edited.props.value, '9');
+
+  const firstCommit = edited.props.onBlur();
+  const secondCommit = edited.props.onBlur();
+  assert.equal(calls, 1);
+  tree = runtime.render(QuantityField, props);
+  assert.equal(findNode(tree, node => node.type === 'input').props.readOnly, true);
+
+  finish(false);
+  await Promise.all([firstCommit, secondCommit]);
+  tree = runtime.render(QuantityField, props);
+  const restored = findNode(tree, node => node.type === 'input');
+  assert.equal(restored.props.value, '2');
+  assert.equal(restored.props.readOnly, false);
+  runtime.unmount();
+});
+
+test('blank or negative amounts do not change stock', async () => {
+  let calls = 0;
+  const props = {
+    value: 3, unit: 'jar', name: 'Jam',
+    onCommit() { calls += 1; return Promise.resolve(true); },
+  };
+  const { runtime, result } = renderHook(QuantityField, props);
+  const input = findNode(result, node => node.type === 'input');
+  for (const text of ['', '   ', '-2']) {
+    input.props.onChange({ target: { value: text } });
+    let tree = runtime.render(QuantityField, props);
+    await findNode(tree, node => node.type === 'input').props.onBlur();
+    tree = runtime.render(QuantityField, props);
+    assert.equal(findNode(tree, node => node.type === 'input').props.value, '3');
+  }
+  assert.equal(calls, 0);
+  runtime.unmount();
+});
+
+test('a failed save restores the newest quantity from the parent', async () => {
+  let finish;
+  const firstProps = {
+    value: 2, unit: 'cup', name: 'Yogurt',
+    onCommit() { return new Promise(resolve => { finish = resolve; }); },
+  };
+  const { runtime, result } = renderHook(QuantityField, firstProps);
+  const input = findNode(result, node => node.type === 'input');
+  input.props.onChange({ target: { value: '9' } });
+  let tree = runtime.render(QuantityField, firstProps);
+  const commit = findNode(tree, node => node.type === 'input').props.onBlur();
+  const updatedProps = { ...firstProps, value: 5 };
+  runtime.render(QuantityField, updatedProps);
+  runtime.flushEffects();
+  runtime.render(QuantityField, updatedProps);
+  finish(false);
+  await commit;
+  tree = runtime.render(QuantityField, updatedProps);
+  assert.equal(findNode(tree, node => node.type === 'input').props.value, '5');
+  runtime.unmount();
 });

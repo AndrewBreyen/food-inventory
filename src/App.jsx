@@ -4,15 +4,16 @@ import { appPages, auditDate, daysUntilExpiration, expirationDateFormat, shortDa
 import { itemEmoji, stockSummary } from './app/formatters.js';
 import { stockLocations } from './locations.js';
 import { apiPath, formatList, resolveSpace, spaces, spaceList } from './spaces.js';
-import { categoryBreakdown, inventoryTotals, locationBreakdown, scanControls, stockRows, visibleRows } from './app/inventory-view.js';
+import { categoryBreakdown, connectionStatus, inventoryTotals, locationBreakdown, scanControls, stockRows, visibleRows } from './app/inventory-view.js';
 import { clearInventory } from './app/inventory-reset-client.js';
-import { undoEntry } from './app/undo.js';
+import { restoreProductBody, undoEntry } from './app/undo.js';
 import { InventoryGate } from './inventory-gate.js';
 import { useAudit } from './hooks/useAudit.js';
 import { useAuditFeed } from './hooks/useAuditFeed.js';
 import { useInventory } from './hooks/useInventory.js';
 import { useScanAction } from './hooks/useScanAction.js';
 import { useHardwareScanner } from './hooks/useHardwareScanner.js';
+import { useMenuFocus } from './hooks/useMenuFocus.js';
 import { useCameraScanner } from './hooks/useCameraScanner.js';
 import { useScanner } from './hooks/useScanner.js';
 import { useScannerEvents } from './hooks/useScannerEvents.js';
@@ -59,10 +60,13 @@ export function App({ signedInEmail, onSignOut }) {
   const initial = spaceRouteFromPath(window.location.pathname);
   const [spaceId, setSpaceId] = useState(initial.spaceId);
   const [page, setPage] = useState(initial.page);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const { menu: sidebarRef, button: menuButtonRef } = useMenuFocus(menuOpen);
   const space = spaces[spaceId];
 
   useEffect(() => {
     const syncRoute = () => {
+      setMenuOpen(false);
       const next = spaceRouteFromPath(window.location.pathname);
       setSpaceId(next.spaceId);
       setPage(next.page);
@@ -72,7 +76,7 @@ export function App({ signedInEmail, onSignOut }) {
     syncRoute();
     window.addEventListener('popstate', syncRoute);
     return () => window.removeEventListener('popstate', syncRoute);
-  }, []);
+  }, [setMenuOpen]);
 
   const navigatePage = useCallback((event, targetPage) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -84,6 +88,7 @@ export function App({ signedInEmail, onSignOut }) {
   }, [spaceId, page]);
 
   const switchSpace = useCallback(nextId => {
+    setMenuOpen(false);
     const nextSpace = resolveSpace(nextId) || spaces.food;
     if (nextSpace.id === spaceId) return;
     const targetPage = nextSpace.pages.includes(page) ? page : 'dashboard';
@@ -101,11 +106,14 @@ export function App({ signedInEmail, onSignOut }) {
     onSignOut={onSignOut}
     navigatePage={navigatePage}
     onSwitchSpace={switchSpace}
+    menuOpen={menuOpen}
+    setMenuOpen={setMenuOpen}
+    sidebarRef={sidebarRef}
+    menuButtonRef={menuButtonRef}
   />;
 }
 
-function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitchSpace }) {
-  const [menuOpen, setMenuOpen] = useState(false);
+function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitchSpace, menuOpen, setMenuOpen, sidebarRef, menuButtonRef }) {
   const [error, setError] = useState('');
   const [failedScan, setFailedScan] = useState(null);
   const [query, setQuery] = useState('');
@@ -133,6 +141,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
   const [wasteVersion, setWasteVersion] = useState(0);
   const scanInput = useRef(null);
   const swipe = useRef(null);
+  const skipRequests = useRef(new Map());
   const categories = space.categories;
   const scanLocations = space.locations;
   const allCategory = `All ${space.items}`;
@@ -147,7 +156,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
   const audit = useAudit();
   const { auditIdRef, applyAudit } = audit;
   const inventory = useInventory({ spaceId: space.id, applyAudit, auditIdRef });
-  const { data, refresh, inventoryReady } = inventory;
+  const { data, refresh, inventoryReady, version: inventoryVersion } = inventory;
   const scanner = useScanner({
     spaceId: space.id,
     inventoryReady: inventory.inventoryReady, applyAudit, auditIdRef,
@@ -197,7 +206,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
     const closeOnEscape = event => { if (event.key === 'Escape') setMenuOpen(false); };
     window.addEventListener('keydown', closeOnEscape);
     return () => window.removeEventListener('keydown', closeOnEscape);
-  }, [menuOpen]);
+  }, [menuOpen, setMenuOpen]);
   useEffect(() => {
     if (manualBarcodeOpen) requestAnimationFrame(() => scanInput.current?.focus());
   }, [manualBarcodeOpen]);
@@ -229,7 +238,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
       setWasteLoading(false);
     });
     return () => { active = false; };
-  }, [space, page, inventoryReady, wasteVersion]);
+  }, [space, page, inventoryReady, wasteVersion, inventoryVersion]);
   // A swipe from the left edge opens the menu. A swipe left on the open menu closes it.
   function beginSwipe(event) {
     const touch = event.touches[0];
@@ -261,6 +270,10 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
   const activeCategoryTotals = categoryBreakdown(data.products, space).filter(item => item.count > 0);
   const filtered = visibleRows(rows, { query, category, locationFilter, sortOrder, space });
   const totals = inventoryTotals(data.products, data.pendingScans);
+  const serverStatus = connectionStatus({
+    ready: inventory.inventoryReady, initialLoadError: inventory.initialLoadError,
+    staleAt: inventory.staleAt, offline: inventory.offline, shortDate,
+  });
   const activeLocationCount = locationTotals.filter(location => location.quantity > 0).length;
   const latest = data.events.slice(0, 5);
   const hasFilters = Boolean(query || locationFilter || category !== allCategory);
@@ -299,6 +312,8 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
   async function changeStock(product, delta) {
     try {
       await api(apiPath(space.id, '/api/stock'), { method: 'POST', body: JSON.stringify({ productId: product.id, location: product.location, delta }) });
+    } catch (failure) { setError(failure.message); return false; }
+    try {
       await refresh();
       const added = delta > 0;
       // Undo is only for an item that leaves the list. Other changes are one tap to reverse.
@@ -309,6 +324,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
         removesItem ? () => undoStock(product, -delta) : null,
       );
     } catch (failure) { setError(failure.message); }
+    return true;
   }
 
   // The server deletes an item at zero, so an undo adds it back when it is gone.
@@ -319,12 +335,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
           if (failure.status !== 404) throw failure;
           return api(apiPath(space.id, '/api/products'), {
             method: 'POST',
-            body: JSON.stringify({
-              barcode: product.barcode, name: product.name, brand: product.brand,
-              category: product.category, unit: product.unit,
-              location: product.location, quantity: product.quantity,
-              expirationDate: product.expirationDate,
-            }),
+            body: JSON.stringify(restoreProductBody(product)),
           });
         });
       await refresh();
@@ -334,8 +345,8 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
 
   async function setStock(product, value) {
     const delta = Math.max(0, Math.floor(Number(value))) - Number(product.quantity);
-    if (!Number.isFinite(delta) || delta === 0) return;
-    await changeStock(product, delta);
+    if (!Number.isFinite(delta) || delta === 0) return true;
+    return changeStock(product, delta);
   }
 
   async function moveProduct(product, destination) {
@@ -441,22 +452,27 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
   }
 
   async function skipExpirationRequest(request) {
-    await api(apiPath(space.id, '/api/scans'), {
+    const pending = skipRequests.current.get(request.id);
+    if (pending) return pending;
+    const task = api(apiPath(space.id, '/api/scans'), {
       method: 'POST',
       body: JSON.stringify({
         action: 'skip_expiration', barcode: request.barcode, requestId: request.id,
       }),
+    }).then(() => {
+      setDialog(current => current?.type === 'product' && current.expirationRequest?.id === request.id ? null : current);
+      announce(`Expiration scan skipped for ${request.productName || request.barcode}`);
     });
-    if (dialog?.expirationRequest?.id === request.id) setDialog(null);
-    announce(`Expiration scan skipped for ${request.productName || request.barcode}`);
+    skipRequests.current.set(request.id, task);
+    try { await task; }
+    finally { if (skipRequests.current.get(request.id) === task) skipRequests.current.delete(request.id); }
   }
 
   function closeProductDialog() {
     if (dialog?.type === 'product' && dialog.expirationRequest) {
-      skipExpirationRequest(dialog.expirationRequest).catch(failure => {
-        setDialog(null);
-        setError(failure.message);
-      });
+      const request = dialog.expirationRequest;
+      setDialog(null);
+      skipExpirationRequest(request).catch(failure => setError(failure.message));
       return;
     }
     setDialog(null);
@@ -514,14 +530,14 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
       list: scanLocations, destination: activeDestination, openDialog: openCamera,
     },
     audit: {
-      auditing, feedError: feed.error, scans: audit.audit.auditScans,
+      auditing, feedError: feed.error, feedPaused: feed.paused, scans: audit.audit.auditScans,
       misses: audit.audit.auditMisses, dateFormat: auditDate, shortDate,
     },
   };
 
   return <div className="app-shell" onTouchStart={beginSwipe} onTouchMove={moveSwipe} onTouchEnd={endSwipe} onTouchCancel={endSwipe}>
     <button type="button" className={`menu-backdrop ${menuOpen ? 'is-open' : ''}`} aria-label="Close navigation menu" tabIndex={-1} onClick={() => setMenuOpen(false)}/>
-    <aside id="main-navigation" className={`sidebar ${menuOpen ? 'is-open' : ''}`}><Brand/>
+    <aside ref={sidebarRef} id="main-navigation" className={`sidebar ${menuOpen ? 'is-open' : ''}`} tabIndex={-1}><Brand/>
       <div className="space-switch" role="group" aria-label="Inventory space">
         {spaceList.map(item => <button key={item.id} type="button" className={item.id === space.id ? 'active' : ''} aria-pressed={item.id === space.id} onClick={() => onSwitchSpace(item.id)}>{item.name}</button>)}
       </div>
@@ -529,8 +545,8 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
       <nav className="side-navigation" aria-label="Main navigation">{appPages.filter(item => space.pages.includes(item.id)).map(item => <a key={item.id} href={spacePageUrl(space.id, item.id)} className={`nav-item ${page === item.id ? 'active' : ''}`} aria-current={page === item.id ? 'page' : undefined} onClick={event => openPage(event, item.id)}>
         <span aria-hidden="true">{item.icon}</span>{item.label}{item.id === 'items' && <b>{data.products.length}</b>}
       </a>)}</nav>
-      <div className="sidebar-bottom"><div className="server-status"><span className="status-dot"/><div><strong>Inventory saved</strong><small>{cloudAuth ? 'Shared household' : 'On this Mac'}</small></div></div><div className="sidebar-note">{space.id === 'food' ? <>A little more organized,<br/>one scan at a time.</> : <>Everything in its place,<br/>one scan at a time.</>}</div></div></aside>
-    <main className="main"><header className="topbar"><div className="topbar-brand"><button type="button" className={`menu-toggle ${menuOpen ? 'is-open' : ''}`} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-controls="main-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><span/><span/><span/></button><Brand mobile space={space}/></div><div className="topbar-right"><button type="button" className="scan-pill" aria-haspopup="dialog" aria-label={`Scanner mode: ${scannerLabel}. Change scanner mode.`} onClick={() => setDialog({ type: 'scanner-mode' })}>{scannerLabel}<span aria-hidden="true">▾</span></button><span className="date-label">{space.id === 'food' ? 'YOUR KITCHEN INVENTORY' : 'HOUSEHOLD INVENTORY'}</span>
+      <div className="sidebar-bottom"><div className={`server-status ${serverStatus.tone}`}><span className="status-dot" aria-hidden="true"/><div><strong>{serverStatus.title}</strong><small>{serverStatus.detail || (cloudAuth ? 'Shared household' : 'On this Mac')}</small></div></div><div className="sidebar-note">{space.id === 'food' ? <>A little more organized,<br/>one scan at a time.</> : <>Everything in its place,<br/>one scan at a time.</>}</div></div></aside>
+    <main className="main"><header className="topbar"><div className="topbar-brand"><button ref={menuButtonRef} type="button" className={`menu-toggle ${menuOpen ? 'is-open' : ''}`} aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-controls="main-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}><span/><span/><span/></button><Brand mobile space={space}/></div><div className="topbar-right"><button type="button" className="scan-pill" aria-haspopup="dialog" aria-label={`Scanner mode: ${scannerLabel}. Change scanner mode.`} onClick={() => setDialog({ type: 'scanner-mode' })}>{scannerLabel}<span aria-hidden="true">▾</span></button><span className="date-label">{space.id === 'food' ? 'YOUR KITCHEN INVENTORY' : 'HOUSEHOLD INVENTORY'}</span>
       <button className="avatar" type="button" aria-label="Open profile" onClick={event => openPage(event, 'profile')}>
         {signedInEmail?.[0]?.toUpperCase() || 'A'}
       </button>
@@ -544,7 +560,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
             data={data}
             space={space}
             stats={{ ...totals, activeLocationCount, locationTotals, activeCategoryTotals }}
-            view={{ scanLocations, categories, latest, shortDate, onEditFood }}
+            view={{ categories, latest, shortDate, onEditFood }}
           />}
           {page === 'items' && <ItemListPage
             data={data}
@@ -572,8 +588,13 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
       onComplete={() => { setDialog(null); requestAnimationFrame(() => window.scrollTo(0, 0)); }}
     />}
     {scannerPopup && <div className="scanner-popup" role="status" aria-live="polite">
-      <span className={`scanner-popup-icon ${scannerPopup.action === 'Added' ? 'plus' : 'minus'}`} aria-hidden="true">{scannerPopup.action === 'Added' ? '＋' : '−'}</span>
-      <div><small>SCANNER · {scannerPopup.action.toUpperCase()}</small><strong>{scannerPopup.name}</strong><p>{scannerPopup.action} {scannerPopup.quantity > 1 ? `${scannerPopup.quantity} units` : '1 unit'} {scannerPopup.action === 'Added' ? 'to' : 'from'} {scannerPopup.location}{scannerPopup.reason ? ` · ${wasteReasonLabel(scannerPopup.reason)}` : ''}</p></div>
+      {scannerPopup.summary ? <>
+        <span className="scanner-popup-icon plus" aria-hidden="true">＋</span>
+        <div><small>SCANNER · UPDATED</small><strong>{scannerPopup.count} scanner changes</strong><p>Inventory refreshed after several scans.</p></div>
+      </> : <>
+        <span className={`scanner-popup-icon ${scannerPopup.action === 'Added' ? 'plus' : 'minus'}`} aria-hidden="true">{scannerPopup.action === 'Added' ? '＋' : '−'}</span>
+        <div><small>SCANNER · {scannerPopup.action.toUpperCase()}</small><strong>{scannerPopup.name}</strong><p>{scannerPopup.action} {scannerPopup.quantity > 1 ? `${scannerPopup.quantity} units` : '1 unit'} {scannerPopup.action === 'Added' ? 'to' : 'from'} {scannerPopup.location}{scannerPopup.reason ? ` · ${wasteReasonLabel(scannerPopup.reason)}` : ''}</p></div>
+      </>}
       <button type="button" onClick={() => setScannerPopup(null)} aria-label="Dismiss scanner notification">×</button>
     </div>}
     {toast && <div className="toast" role="status" key={toastKey}><span aria-hidden="true">✓</span><span className="toast-message">{toast}</span>{undo && <button type="button" className="toast-undo" onClick={runUndo}>Undo</button>}<button type="button" onClick={() => setToast('')} aria-label="Dismiss notification">×</button></div>}
