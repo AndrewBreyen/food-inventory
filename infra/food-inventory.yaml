@@ -232,7 +232,7 @@ Resources:
     Type: AWS::Serverless::Function
     Metadata:
       com.aws.cloudformation.Context:
-        why: Implements the same /api contract as the local JSON server; the Function URL sends events to the bundled Node 22 handler
+        why: Implements the same /api contract as the local JSON server; the Function URL sends events to the bundled Node 24 handler
         must:
           - Protect browser API routes with Cognito JWT authorization
           - Accept the Home Assistant credential only on the scanner submission route
@@ -241,7 +241,7 @@ Resources:
     Properties:
       FunctionName: !Sub ${InventoryRuntimeNamePrefix}-InventoryApiFunction-live
       CodeUri: ../.build/lambda/
-      Runtime: nodejs22.x
+      Runtime: nodejs24.x
       Handler: index.handler
       Role: !GetAtt InventoryLambdaRole.Arn
       MemorySize: 256
