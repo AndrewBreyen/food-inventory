@@ -175,6 +175,7 @@ export { __authState } from 'aws-amplify/auth';
 export { ScanToggles } from './src/components/ScanToggles.jsx';
 export { WasteDialog } from './src/components/scanning/WasteDialog.jsx';
 export { CameraDialog } from './src/components/scanning/CameraDialog.jsx';
+export { LinkLabelDialog } from './src/components/scanning/LinkLabelDialog.jsx';
 export { __createRuntime } from 'react';
 export { __capacitorState } from '@capacitor/core';
 export { __mlkitState } from '@capacitor-mlkit/barcode-scanning';
@@ -214,7 +215,7 @@ async function load() {
 }
 
 const {
-  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ProductDialog, QuantityField, ScanToggles, WasteDialog, CameraDialog, SignInGate, PagesSignInGate, useInventory, resetInventoryPrefetch, useAuditFeed, useMenuFocus,
+  useScanAction, useHardwareScanner, useCameraScanner, useScanner, useScannerEvents, ScannerModeDialog, ProductDialog, QuantityField, ScanToggles, WasteDialog, CameraDialog, LinkLabelDialog, SignInGate, PagesSignInGate, useInventory, resetInventoryPrefetch, useAuditFeed, useMenuFocus,
   __createRuntime: createRuntime, __apiState: apiState, __setCloudAuth: setCloudAuth, __authState: authState,
   __feedbackState: feedbackState, __capacitorState: capacitorState, __mlkitState: mlkitState,
 } = await load();
@@ -1351,6 +1352,83 @@ test('camera dialog switch button cycles to the next video input camera', async 
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
     else delete globalThis.window;
   }
+});
+
+test('the link label dialog picks the original item first, then takes the label code', async () => {
+  const products = [
+    { id: '0001', barcode: '0001', name: 'Milk', brand: 'Farm', location: 'Fridge', quantity: 2 },
+    { id: 'm1', barcode: '', name: 'Loose apples', brand: '', location: 'Cabinets', quantity: 6 },
+  ];
+  const space = { item: 'food', items: 'foods' };
+  capacitorState.platform = 'android';
+  capacitorState.native = true;
+  capacitorState.calls = [];
+  const props = { space, products, onClose() {}, onLink() {} };
+  const { runtime, result } = renderHook(LinkLabelDialog, props);
+  findNode(result, node => node.type === 'dialog').props.ref.current = { showModal() {}, close() {} };
+  runtime.flushEffects();
+  const view = () => runtime.render(LinkLabelDialog, props);
+  const hasText = (tree, text) => nodes(tree).some(node => typeof node.props?.children === 'string' && node.props.children.includes(text));
+  const textOf = node => typeof node === 'string' ? node : Array.isArray(node) ? node.map(textOf).join('') : node?.props ? textOf(node.props.children) : '';
+  const input = (tree, label) => findNode(tree, node => node.type === 'input' && node.props['aria-label'] === label);
+  const button = (tree, text) => findNode(tree, node => node.type === 'button' && textOf(node).includes(text));
+  const alertText = tree => String(findNode(tree, node => node.props?.role === 'alert').props.children);
+  const hardwareScan = value => {
+    const call = capacitorState.calls.filter(entry => entry.event === 'scan').at(-1);
+    assert.ok(call, 'the hardware scan listener is registered');
+    call.handler({ barcode: value });
+    return view();
+  };
+
+  let tree = view();
+  assert.equal(hasText(tree, 'Milk'), false, 'the full item list is hidden until you search');
+  assert.equal(hasText(tree, 'Loose apples'), false);
+  assert.equal(input(tree, 'Label code'), undefined);
+
+  tree = hardwareScan('K7M2-9QXA');
+  assert.match(alertText(tree), /Scan the original food barcode first/);
+  assert.equal(input(tree, 'Label code'), undefined);
+
+  tree = hardwareScan('9999999999999');
+  assert.match(alertText(tree), /No food has barcode 9999999999999/);
+
+  capacitorState.platform = 'web';
+  capacitorState.native = false;
+  button(view(), 'Scan with camera').props.onClick();
+  tree = view();
+  let camera = findNode(tree, node => node.props?.title === 'Scan the original item barcode');
+  assert.ok(camera, 'the camera asks for the original item barcode');
+  camera.props.onClose();
+  tree = view();
+  assert.equal(findNode(tree, node => node.props?.title), undefined);
+
+  tree = hardwareScan('0001');
+  assert.equal(hasText(tree, 'Milk'), true);
+  assert.equal(input(tree, 'Label code').props.value, '');
+
+  button(view(), 'Scan with camera').props.onClick();
+  tree = view();
+  camera = findNode(tree, node => node.props?.title === 'Scan the printed label code');
+  assert.ok(camera, 'the camera asks for the printed label code');
+  camera.props.onScan('k7m2-9qxa');
+  tree = view();
+  assert.equal(input(tree, 'Label code').props.value, 'K7M2-9QXA');
+
+  tree = hardwareScan('0001');
+  assert.match(alertText(tree), /That is not a label code from the printed sheet\./);
+  assert.equal(input(tree, 'Label code').props.value, 'K7M2-9QXA');
+
+  button(tree, 'Change food').props.onClick();
+  tree = view();
+  assert.equal(input(tree, 'Label code'), undefined);
+  input(tree, 'Original food barcode or search').props.onChange({ target: { value: 'Loose' } });
+  tree = view();
+  assert.equal(hasText(tree, 'Loose apples'), true);
+  assert.equal(hasText(tree, 'Milk'), false);
+  button(tree, 'Loose apples').props.onClick();
+  tree = view();
+  assert.equal(hasText(tree, 'Loose apples'), true);
+  assert.equal(input(tree, 'Label code').props.value, 'K7M2-9QXA');
 });
 
 test('native camera scanner sends scanned barcodes and keeps the web dialog for browsers', async () => {

@@ -30,6 +30,7 @@ import { DeleteInventoryDialog } from './components/inventory/DeleteInventoryDia
 import { CameraDialog } from './components/scanning/CameraDialog.jsx';
 import { WasteDialog } from './components/scanning/WasteDialog.jsx';
 import { ScannerModeDialog } from './components/ScannerModeDialog.jsx';
+import { LinkLabelDialog } from './components/scanning/LinkLabelDialog.jsx';
 import { wasteReasonLabel } from './waste.js';
 import { applyScannerModeCommand, scanModeCommand } from './scan-commands.js';
 import { applyTheme, readThemePreference, writeThemePreference } from './app/theme.js';
@@ -444,6 +445,14 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
       : `Wasted ${quantity > 1 ? `${quantity} × ` : ''}${prompt.productName} from ${prompt.location}${stockText}`);
   }
 
+  async function linkLabel({ labelCode, productId }) {
+    const result = await api(apiPath(space.id, '/api/labels'), { method: 'POST', body: JSON.stringify({ labelCode, productId }) });
+    setDialog(null);
+    announce(result.previousProductName
+      ? `Label moved from ${result.previousProductName} to ${result.label.name}`
+      : `Label linked to ${result.label.name}`);
+  }
+
   async function saveProduct(form) {
     await api(apiPath(space.id, '/api/products'), { method: 'POST', body: JSON.stringify(form) });
     setDialog(null);
@@ -499,6 +508,8 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
   // on that page. It uses the current mode and destination.
   useHardwareScanner({
     onScan: code => {
+      // The link label dialog handles its own camera and scanner scans.
+      if (dialog?.type === 'link-label') return;
       if (scanDisabled && !scanModeCommand(code, space)) {
         setError(action === 'add' && !activeDestination
           ? `Choose ${formatList(space.locations)} before scanning.`
@@ -533,6 +544,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
       auditing, feedError: feed.error, feedPaused: feed.paused, scans: audit.audit.auditScans,
       misses: audit.audit.auditMisses, dateFormat: auditDate, shortDate,
     },
+    labels: { open: () => setDialog({ type: 'link-label' }) },
   };
 
   return <div className="app-shell" onTouchStart={beginSwipe} onTouchMove={moveSwipe} onTouchEnd={endSwipe} onTouchCancel={endSwipe}>
@@ -580,6 +592,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
     </main>
     {dialog?.type === 'product' && <ProductDialog key={dialog.product?.id || dialog.barcode || 'new'} space={space} existingProduct={dialog.product} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation || space.defaultLocation} initialCategory={dialog.initialCategory} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={closeProductDialog} onSkipExpiration={skipExpirationRequest} onSave={saveProduct}/>}
     {dialog?.type === 'info' && <ProductInfoDialog product={dialog.product} space={space} onClose={() => setDialog(null)}/>}
+    {dialog?.type === 'link-label' && <LinkLabelDialog space={space} products={data.products} onClose={() => setDialog(null)} onLink={linkLabel}/>}
     {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} error={error}/>}
     {dialog?.type === 'scanner-mode' && <ScannerModeDialog space={space} action={action} destination={activeDestination} locations={scanLocations} busy={scannerBusy} onChoose={(mode, location) => scanner.chooseScanMode(mode, location)} onClose={() => setDialog(null)} askExpiration={askExpiration} setAskExpiration={changeAskExpiration} askDetails={askDetails} setAskDetails={changeAskDetails}/>}
     {dialog?.type === 'waste' && <WasteDialog prompt={dialog.prompt} onClose={() => setDialog(null)} onConfirm={confirmWaste}/>}

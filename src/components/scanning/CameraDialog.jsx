@@ -7,7 +7,7 @@ function videoConstraints({ deviceId, facingMode }) {
     : { facingMode: { ideal: facingMode || 'environment' } };
 }
 
-export function CameraDialog({ onClose, onScan, location, audit, error }) {
+export function CameraDialog({ onClose, onScan, location, audit, error, title }) {
   const dialog = useRef(null);
   const video = useRef(null);
   const onScanRef = useRef(onScan);
@@ -152,7 +152,7 @@ export function CameraDialog({ onClose, onScan, location, audit, error }) {
     event.preventDefault();
     onClose();
   }} onClick={event => isBackdropClick(event) && onClose()}>
-    <div className="dialog-top"><h2 id="camera-title">{audit ? 'Audit barcodes' : location ? `Scan to ${location}` : 'Scan a barcode'}</h2><div className="camera-actions"><button type="button" className="switch-camera-btn" onClick={switchCamera} aria-label="Switch camera">⇄ Switch camera</button><button type="button" className="close-btn" onClick={onClose} aria-label="Close camera">×</button></div></div>
+    <div className="dialog-top"><h2 id="camera-title">{title || (audit ? 'Audit barcodes' : location ? `Scan to ${location}` : 'Scan a barcode')}</h2><div className="camera-actions"><button type="button" className="switch-camera-btn" onClick={switchCamera} aria-label="Switch camera">⇄ Switch camera</button><button type="button" className="close-btn" onClick={onClose} aria-label="Close camera">×</button></div></div>
     <video ref={video} muted playsInline />
     <p className="camera-message">{message}</p>
     {error && <p className="camera-error" role="alert">{error}</p>}

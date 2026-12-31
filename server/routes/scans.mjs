@@ -11,6 +11,8 @@ import { confirmWaste, wastePrompt } from './waste.mjs';
 import { unknownWasteReason } from '../../src/waste.js';
 import { currentScannerMode, currentSpace, getItem, home, json, rows } from './shared.mjs';
 import { commitScan, scanReceipt } from './transactions.mjs';
+import { isLabelCode, normalizeLabelCode } from '../../src/labels.js';
+import { resolveLabelScan } from './labels.mjs';
 
 // POST /api/scans and the Home Assistant scanner route.
 export async function scansRoute({ input, scannerRequest, write }) {
@@ -57,7 +59,8 @@ export async function scansRoute({ input, scannerRequest, write }) {
   if (!scannerRequest && !space.features.expiration && input.askExpiration === true) {
     return json(400, { error: `Expiration dates are not available in ${space.name}.` });
   }
-  const { barcode, quantity: amount, location: requestedLocation } = parsed.values;
+  let { barcode } = parsed.values;
+  const { quantity: amount, location: requestedLocation } = parsed.values;
   const receipt = scannerRequest ? scanReceipt(input.eventId) : null;
   if (barcode === testScanBarcode) {
     return receipt ? await commitScan(write, receipt, testScanResult) : json(200, testScanResult);
@@ -68,10 +71,30 @@ export async function scansRoute({ input, scannerRequest, write }) {
     if (!scannerRequest) return json(400, { error: 'Scan a mode label with a scanner.' });
     return await setScannerMode(write, label, receipt);
   }
-  const productKey = { pk: home, sk: `PRODUCT#${barcode}` };
-  const [product, settings] = await Promise.all([
-    getItem(productKey), scannerRequest || input.action === 'audit' ? currentScannerMode() : null,
+  // Printed label codes use their stored letter case, so a typed lowercase
+  // code still matches a linked label or an item made from that label.
+  if (isLabelCode(barcode)) barcode = normalizeLabelCode(barcode);
+  const directKey = { pk: home, sk: `PRODUCT#${barcode}` };
+  const [directProduct, settings] = await Promise.all([
+    getItem(directKey), scannerRequest || input.action === 'audit' ? currentScannerMode() : null,
   ]);
+  let productKey = directKey;
+  let product = directProduct;
+  // A label-shaped scan that is not a product is a printed label. A linked
+  // label acts as its item. An unlinked label goes through the normal unknown
+  // barcode flow, so it can be saved as a new item with the label as barcode.
+  let itemBarcode = barcode;
+  if (!product && isLabelCode(barcode)) {
+    const labelScan = await resolveLabelScan(barcode);
+    if (labelScan.status) {
+      return receipt ? await commitScan(write, receipt, labelScan) : json(200, labelScan);
+    }
+    if (labelScan.product) {
+      productKey = labelScan.productKey;
+      product = labelScan.product;
+      itemBarcode = product.barcode || labelScan.productId;
+    }
+  }
   const scanner = scannerRequest ? settings : { mode: input.action, location: scanLocation(requestedLocation, space) };
   const now = new Date().toISOString();
   const source = scannerRequest ? 'scanner' : input.source || 'scanner';
@@ -112,7 +135,7 @@ export async function scansRoute({ input, scannerRequest, write }) {
   const addedQuantity = body.status === 'recorded'
     ? Number(body.event?.delta ?? body.product?.quantity ?? amount)
     : Number(body.pending?.delta ?? body.pending?.count ?? amount);
-  const queued = await queueExpirationRequest(write, named, barcode, now, null, true, {
+  const queued = await queueExpirationRequest(write, named, itemBarcode, now, null, true, {
     quantity: addedQuantity > 0 ? addedQuantity : amount, location,
   });
   const payload = JSON.parse(queued.body);

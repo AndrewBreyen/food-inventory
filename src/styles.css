@@ -1013,3 +1013,27 @@ dialog.waste-dialog { width: min(100%, 460px); }
 :root[data-theme="dark"] .waste-bar { background: var(--dm-surface-3); }
 :root[data-theme="dark"] .waste-row b,
 :root[data-theme="dark"] .waste-row time { color: var(--dm-green); }
+
+/* Link a printed label dialog. */
+dialog.link-label-dialog { width: min(100%, 480px); }
+.link-label-dialog .lookup-row { display: flex; gap: 8px; align-items: stretch; margin-top: 6px; }
+.link-label-dialog .lookup-row input { flex: 1; min-width: 0; margin-top: 0; }
+.link-label-dialog .lookup-row .button { flex: none; }
+.link-label-dialog .label-item-list { display: grid; gap: 6px; max-height: 230px; margin-top: 6px; overflow-y: auto; }
+.link-label-dialog .label-item-list button { display: grid; gap: 2px; width: 100%; padding: 9px 11px; border: 1px solid #dce5da; border-radius: 9px; background: #fff; color: #536357; text-align: left; }
+.link-label-dialog .label-item-list button span { font-size: 12px; font-weight: 700; }
+.link-label-dialog .label-item-list button small { color: #8d988e; font-size: 10px; }
+.link-label-dialog .label-item-list button:hover { border-color: #a9c3ac; background: #f1f6f0; }
+.link-label-dialog .label-item-list button:disabled { cursor: default; opacity: .55; }
+.link-label-dialog .link-captured-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 12px 0; padding: 11px 12px; border: 1px solid #dce5da; border-radius: 10px; background: #f4f8f3; }
+.link-label-dialog .link-captured-item > div { min-width: 0; }
+.link-label-dialog .link-captured-item strong { display: block; margin-top: 3px; color: #2e4838; font-size: 13px; overflow-wrap: anywhere; }
+.link-label-dialog .link-captured-item small { display: block; margin-top: 2px; color: #8d988e; font-size: 10px; }
+.link-label-dialog .link-captured-item .button { flex: none; padding: 8px 10px; font-size: 10px; }
+.link-label-dialog .error-banner { margin: 12px 0 0; }
+:root[data-theme="dark"] .link-label-dialog .label-item-list button { background: var(--dm-surface-2); border-color: var(--dm-border-strong); color: var(--dm-text-2); }
+:root[data-theme="dark"] .link-label-dialog .label-item-list button:hover { background: var(--dm-surface-3); }
+:root[data-theme="dark"] .link-label-dialog .label-item-list button small { color: var(--dm-text-muted); }
+:root[data-theme="dark"] .link-label-dialog .link-captured-item { background: var(--dm-surface-3); border-color: var(--dm-border-strong); }
+:root[data-theme="dark"] .link-label-dialog .link-captured-item strong { color: var(--dm-text-strong); }
+:root[data-theme="dark"] .link-label-dialog .link-captured-item small { color: var(--dm-text-muted); }

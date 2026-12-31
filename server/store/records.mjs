@@ -1,4 +1,5 @@
 import { legacyAuditId } from '../../src/scan-commands.js';
+import { labelKey } from '../../src/labels.js';
 
 // One record per item, keyed by a sort key that starts with the record type.
 // Both drivers use these keys, so one set of routes can read either store.
@@ -24,6 +25,7 @@ export function stateToRecords(state, pk = defaultPk) {
   for (const product of state.products || []) add(`PRODUCT#${product.barcode || product.id}`, 'product', product);
   for (const event of state.events || []) add(`EVENT#${event.at}#${event.id}`, 'event', event);
   for (const pending of state.pendingScans || []) add(`PENDING#${pending.barcode}`, 'pending', pending);
+  for (const label of state.labels || []) add(labelKey(label.labelCode), 'label', label);
   // Expired checks lived on DynamoDB's time to live, so drop them here.
   const nowSeconds = Math.floor(Date.now() / 1000);
   for (const scan of state.auditScans || []) {
@@ -48,7 +50,7 @@ export function stateToRecords(state, pk = defaultPk) {
 // Turns keyed records back into the local data file shape. A later step uses
 // this to write the file from the same store calls the routes make.
 export function recordsToState(records) {
-  const state = { products: [], events: [], pendingScans: [], auditScans: [], auditMisses: [], expirationRequests: [] };
+  const state = { products: [], events: [], pendingScans: [], auditScans: [], auditMisses: [], expirationRequests: [], labels: [] };
   for (const [sk, item] of [...records].sort(([a], [b]) => a.localeCompare(b))) {
     const value = { ...item };
     delete value.pk;
@@ -58,6 +60,7 @@ export function recordsToState(records) {
     else if (sk.startsWith('EVENT#')) state.events.push(value);
     else if (sk.startsWith('PENDING#')) state.pendingScans.push(value);
     else if (sk.startsWith('EXPIRATION#')) state.expirationRequests.push(value);
+    else if (sk.startsWith('LABEL#')) state.labels.push(value);
     else if (sk.startsWith('AUDITSCAN#') || sk.startsWith('AUDITFEED#')) {
       value.auditId = auditIdOf(sk);
       state.auditScans.push(value);

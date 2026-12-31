@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { productLookupRoute, productsRoute } from './routes/products.mjs';
 import { inventoryResetRoute } from './routes/reset.mjs';
 import { scansRoute, stockRoute } from './routes/scans.mjs';
+import { labelsRoute } from './routes/labels.mjs';
 import { parseSpacePath, spaceList } from '../src/spaces.js';
 import { json, runWithSpace, scannerPath, setAdminCheck, setReset, setStore, store as activeStore } from './routes/shared.mjs';
 import { readBody } from './read-body.mjs';
@@ -99,6 +100,7 @@ const server = createServer(async (req, res) => {
           return await respond(res, await scansRoute({ input, scannerRequest: false, write: activeStore.write }));
         }
         if (method === 'POST' && routePath === '/api/stock') return await respond(res, await stockRoute(input, activeStore.write));
+        if (method === 'POST' && routePath === '/api/labels') return await respond(res, await labelsRoute(input, activeStore.write));
         return await respond(res, json(404, { error: 'Not found.' }));
       });
     }

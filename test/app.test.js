@@ -45,7 +45,7 @@ async function loadApp() {
   await mkdir(dir, { recursive: true });
   await build({
     loader: { '.svg': 'dataurl' },
-    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { DashboardPage } from './src/pages/DashboardPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';\nexport { ProductInfoDialog } from './src/components/inventory/ProductInfoDialog.jsx';\nexport { DeleteInventoryDialog } from './src/components/inventory/DeleteInventoryDialog.jsx';\nexport { ProfilePage } from './src/pages/ProfilePage.jsx';\nexport { WastePage } from './src/pages/WastePage.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { DashboardPage } from './src/pages/DashboardPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';\nexport { ProductInfoDialog } from './src/components/inventory/ProductInfoDialog.jsx';\nexport { DeleteInventoryDialog } from './src/components/inventory/DeleteInventoryDialog.jsx';\nexport { ProfilePage } from './src/pages/ProfilePage.jsx';\nexport { WastePage } from './src/pages/WastePage.jsx';\nexport { LinkLabelDialog } from './src/components/scanning/LinkLabelDialog.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
     plugins: [stubPlugin],
@@ -56,6 +56,7 @@ async function loadApp() {
     ScanPage: loaded.ScanPage, ItemListPage: loaded.ItemListPage, DashboardPage: loaded.DashboardPage,
     ProductDialog: loaded.ProductDialog, ProductInfoDialog: loaded.ProductInfoDialog,
     DeleteInventoryDialog: loaded.DeleteInventoryDialog, ProfilePage: loaded.ProfilePage, WastePage: loaded.WastePage,
+    LinkLabelDialog: loaded.LinkLabelDialog,
   };
   return appModule;
 }
@@ -333,6 +334,7 @@ test('Quick scan uses scanner wording that works with any scanner', async () => 
     audit: { feedError: '', scans: [], misses: [], dateFormat: { format: () => '' }, shortDate: () => '' },
   });
   const render = scanner => renderToStaticMarkup(createElement(ScanPage, props(scanner)));
+  assert.match(render({}), /Link label<\/button>/);
   assert.match(render({ label: 'Choose a destination' }), /Scanner · Choose a destination/);
   assert.match(render({ settings: null }), /Checking scanner mode…/);
   assert.match(render({ saving: true }), /Setting scanner mode…/);
@@ -395,6 +397,35 @@ test('Add mode with the details switch off says unknown items go to the pending 
   }));
   assert.match(html, /Ask for details for unknown items/);
   assert.match(html, /Unknown items go to the pending queue\./);
+});
+
+test('the link label dialog starts with the original item and hides the full item list', async () => {
+  stubBrowser('/');
+  const { LinkLabelDialog } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const products = [
+    { id: '0001', barcode: '0001', name: 'Milk', brand: 'Farm', location: 'Fridge', quantity: 2 },
+    { id: 'm1', barcode: '', name: 'Loose apples', brand: '', location: 'Cabinets', quantity: 6 },
+  ];
+  const render = props => renderToStaticMarkup(createElement(LinkLabelDialog, {
+    space: spaces.food, products, onClose() {}, onLink() {}, ...props,
+  }));
+  const html = render({});
+  assert.match(html, /<h2 id="link-label-title">Link a label<\/h2>/);
+  assert.match(html, /Step 1 of 2 · Scan the barcode on the original food\. This picks the food and does not change stock\./);
+  assert.match(html, /aria-label="Original food barcode or search"/);
+  assert.match(html, /Scan with camera/);
+  assert.doesNotMatch(html, /Milk/);
+  assert.doesNotMatch(html, /Loose apples/);
+  assert.doesNotMatch(html, /aria-label="Label code"/);
+  assert.match(html, /disabled="">Link label<\/button>/);
+
+  const empty = renderToStaticMarkup(createElement(LinkLabelDialog, { space: spaces.home, products: [], onClose() {}, onLink() {} }));
+  assert.match(empty, /Add an item first, then link a label\./);
+  assert.doesNotMatch(empty, /Scan with camera/);
+  const filtered = render({ products: [] });
+  assert.match(filtered, /Add a food first, then link a label\./);
 });
 
 test('an existing food asks for a new expiration date and shows its current dates', async () => {

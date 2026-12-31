@@ -44,7 +44,15 @@ test('records go back to the state shape', () => {
     ...state(legacyAuditId),
     auditScans: [{ ...scan, auditId: legacyAuditId }],
     auditMisses: [{ ...miss, auditId: legacyAuditId }],
+    labels: [],
   });
+});
+
+test('printed label links keep their keys in the local data file', () => {
+  const label = { labelCode: '123e4567-e89b-42d3-a456-426614174000', productId: '0001', name: 'Milk' };
+  const records = stateToRecords({ ...state(newAuditId), labels: [label] });
+  assert.equal(records.get(`LABEL#${label.labelCode}`).kind, 'label');
+  assert.deepEqual(recordsToState(records).labels, [label]);
 });
 
 test('a scan stays with the audit that recorded it', () => {

@@ -3,6 +3,7 @@ import { inventoryResetRoute } from './routes/reset.mjs';
 import { productLookupRoute, productsRoute } from './routes/products.mjs';
 import { scansRoute, stockRoute } from './routes/scans.mjs';
 import { stateRoute } from './routes/state.mjs';
+import { labelsRoute } from './routes/labels.mjs';
 import { authorizedScanner, json, reset, runWithSpace, scannerPath, storeWriter } from './routes/shared.mjs';
 
 export const handler = async event => {
@@ -18,7 +19,7 @@ export const handler = async event => {
       if (input === null || typeof input !== 'object' || Array.isArray(input)) {
         return json(400, { error: 'Request body must be a JSON object.' });
       }
-      const writesInventory = method === 'POST' && (scannerRequest || ['/api/products', '/api/scans', '/api/stock'].includes(path));
+      const writesInventory = method === 'POST' && (scannerRequest || ['/api/products', '/api/scans', '/api/stock', '/api/labels'].includes(path));
       if (method === 'POST' && path === '/api/scans' && input.action === 'delete_all_inventory') {
         return await inventoryResetRoute(event, input);
       }
@@ -33,6 +34,7 @@ export const handler = async event => {
       if (method === 'POST' && path === '/api/products') return await productsRoute(input, write);
       if (scannerRequest || (method === 'POST' && path === '/api/scans')) return await scansRoute({ input, scannerRequest, write });
       if (method === 'POST' && path === '/api/stock') return await stockRoute(input, write);
+      if (method === 'POST' && path === '/api/labels') return await labelsRoute(input, write);
       return json(404, { error: 'Not found.' });
     });
   } catch (error) {

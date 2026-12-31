@@ -99,6 +99,16 @@ In **Waste** mode, an app scan opens a **Why are you wasting?** popup before sto
 
 When a scanner adds, removes, or wastes a known product, the open app shows a popup with the product, quantity, and location. The popup dismisses automatically after five seconds.
 
+## Printed labels
+
+Some items have no barcode, or the packaging is thrown away. Print a sheet of self-adhesive QR labels for these items and link each label to an item in the inventory.
+
+1. Print a sheet on Avery 8460 labels (1" x 2-5/8", 30 labels per sheet, US Letter). Run `node scripts/generate-code-sheet.mjs` or `npm run codes:sheet` to write `output/pdf/codessheets/pantry-label-codes.pdf`. The script makes 30 new random codes per sheet, each like `K7M2-9QXA`: four letters or digits, a hyphen, then four more. The alphabet leaves out `0`, `1`, `I`, `L`, and `O` so a code is easy to read and type. Use `--sheets 2` for 60 codes (two sheets), or `--out <file>` to save the PDF somewhere else. Every code is new each time you run the script, and old sheets keep working. The QR code holds only the label code, so a label is never looked up on Open Food Facts or Open Products Facts. UUID codes from the first version of the sheet still work.
+2. Open **Scan** and choose **Link label**. Step 1 scans the barcode on the original item's package. This picks the item and does not change stock. You can also type a barcode or search for the item; search results appear only while you type. An item with no barcode is picked from the search results. Step 2 scans the printed label code (or you can type it; lowercase letters and a missing hyphen are fixed for you). The dialog shows the picked item and the label code. Save. A label has one item, and an item can have many labels. Choose the same label code with a different item to move it.
+3. Put the label on the item. Scan it like a barcode in Add, Remove, Audit, or Waste mode. Each scan adds or removes the linked item, in Food and in Home.
+
+Scanning a label code that is not linked to an item goes through the normal unknown barcode flow, in Food and in Home. In Add mode it opens the item form with the label code as the barcode, or goes to the pending queue when **Ask for details for unknown items** is off. Save the name, details, and amount, and the item now uses the label code. The code is never sent to Open Food Facts or Open Products Facts. In Audit mode an unlinked label counts as missing, and in Remove mode it removes nothing. A label whose item was removed at zero stock shows that the item is not in inventory; the link stays, so adding the item again makes the label work again. Deleting all inventory clears the label links too.
+
 ## Test scan announcement
 
 `PANTRY-TEST-SCAN` checks the scanner connection in any mode. The API returns `{"status":"test_scan","message":"Scan successful"}` without touching inventory, the setup queue, or the audit report. A test scan from a Home Assistant scanner uses the same forwarding automation as a product scan.

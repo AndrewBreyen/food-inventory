@@ -2,7 +2,7 @@ import { scannerModeOptions } from '../scan-commands.js';
 import { formatList, spaces } from '../spaces.js';
 import { ScanToggles } from '../components/ScanToggles.jsx';
 
-export function ScanPage({ scanner, form, locations, audit, space = spaces.food }) {
+export function ScanPage({ scanner, form, locations, audit, space = spaces.food, labels }) {
   const {
     cloudAuth, saving: savingScanner, settings: scannerSettings, label: scannerLabel, action,
     busy: scannerBusy, chooseMode, auditing, disabled: scanDisabled,
@@ -39,6 +39,7 @@ export function ScanPage({ scanner, form, locations, audit, space = spaces.food 
                 })}
               </div>
               <button className="button button-camera" disabled={scanDisabled} onClick={() => openDialog({ type: 'camera' })}><span aria-hidden="true">▣</span> Camera</button>
+              <button type="button" className="button button-camera link-label-button" disabled={scannerBusy} onClick={() => labels?.open()}><span aria-hidden="true">🏷</span> Link label</button>
             </div>
           </div>
           {action === 'add' && <div className="scan-destination" role="group" aria-label="Add scans to">

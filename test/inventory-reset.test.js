@@ -12,7 +12,7 @@ test('only an admin can clear inventory, and interrupted resets can finish witho
     [scannerKey, { pk, sk: scannerKey, mode: 'audit', location: 'Freezer', auditId: 'legacy' }],
     ['SCAN#receipt', { pk, sk: 'SCAN#receipt', expiresAt: 1900000000 }],
   ]);
-  for (const prefix of ['PENDING#', 'EXPIRATION#', 'EVENT#', 'AUDIT#', 'AUDITSCAN#', 'AUDITMISS#', 'AUDITFEED#']) {
+  for (const prefix of ['PENDING#', 'EXPIRATION#', 'EVENT#', 'AUDIT#', 'AUDITSCAN#', 'AUDITMISS#', 'AUDITFEED#', 'LABEL#']) {
     entries.set(`${prefix}one`, { pk, sk: `${prefix}one` });
   }
   for (let index = 0; index < 10; index++) {
