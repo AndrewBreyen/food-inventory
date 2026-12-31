@@ -30,6 +30,7 @@ test('the state load reads both settings first, then the inventory and audit rep
     const prefix = command.input.ExpressionAttributeValues[':prefix'];
     calls.push({ kind: 'query', target: prefix });
     if (prefix === 'PRODUCT#') return { Items: [product] };
+    if (prefix === 'LABEL#') return { Items: [{ pk: 'HOME#primary', sk: 'LABEL#K7M2-9QXA', kind: 'label', labelCode: 'K7M2-9QXA', productId: '0001', name: 'Milk', updatedAt: '2026-01-02T00:00:00.000Z' }] };
     if (prefix === 'EVENT#') {
       assert.equal(command.input.Limit, 5);
       return { Items: [{ pk: 'HOME#primary', sk: 'EVENT#2026-01-02T00:00:00.000Z#1', kind: 'event', id: '1', at: '2026-01-02T00:00:00.000Z', delta: 1, productName: 'Milk', source: 'scanner' }] };
@@ -52,6 +53,7 @@ test('the state load reads both settings first, then the inventory and audit rep
   assert.equal(body.products[0].kind, undefined);
   assert.equal(body.products[0].revision, undefined);
   assert.equal(body.events[0].sk, undefined);
+  assert.deepEqual(body.labels, [{ labelCode: 'K7M2-9QXA', productId: '0001', name: 'Milk', updatedAt: '2026-01-02T00:00:00.000Z' }]);
   assert.equal(body.auditId, 'audit-1');
   assert.equal(body.scannerMode, 'audit');
   assert.equal(body.scannerLocation, 'Fridge');
@@ -60,7 +62,7 @@ test('the state load reads both settings first, then the inventory and audit rep
   assert.deepEqual(calls.slice(0, 2).map(call => call.target).sort(), ['SETTINGS#RESET', 'SETTINGS#SCANNER']);
   assert.equal(calls[0].kind, 'get');
   assert.equal(calls[1].kind, 'get');
-  assert.deepEqual(calls.slice(2).map(call => call.target).sort(), ['AUDITMISS#audit-1#', 'EVENT#', 'PENDING#', 'PRODUCT#']);
+  assert.deepEqual(calls.slice(2).map(call => call.target).sort(), ['AUDITMISS#audit-1#', 'EVENT#', 'LABEL#', 'PENDING#', 'PRODUCT#']);
 });
 
 test('a running reset returns empty waste history without reading events', async t => {

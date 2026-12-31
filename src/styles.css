@@ -45,6 +45,45 @@
   flex-wrap: wrap;
 }
 
+.scan-tools-section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+  padding: 10px 16px;
+  background: #fff;
+  border: 1px solid #e7ebe4;
+  border-radius: 12px;
+  box-shadow: 0 3px 12px #293a260a;
+}
+
+.scan-tools-heading {
+  margin: 0;
+  color: #68756c;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.scan-tools {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.button-camera svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .expiration-product {
   display: flex;
   flex-wrap: wrap;
@@ -248,9 +287,6 @@
 }
 
 @media (max-width: 680px) {
-  .scan-header .scan-actions { width: 100%; }
-  .scan-destination button { min-height: 40px; }
-  .scan-toggle { min-height: 40px; }
   .toolbar { flex-wrap: wrap; }
   .toolbar .search-wrap { flex: 1 0 100%; }
   .toolbar .filter-wrap { flex: 1; }
@@ -715,6 +751,7 @@ button.scan-pill:focus-visible { outline: 2px solid #9db59a; outline-offset: 1px
 
 /* Surfaces and navigation. */
 :root[data-theme="dark"] .scan-panel,
+:root[data-theme="dark"] .scan-tools-section,
 :root[data-theme="dark"] .stat-card,
 :root[data-theme="dark"] .product-list,
 :root[data-theme="dark"] .activity-list,
@@ -731,8 +768,10 @@ button.scan-pill:focus-visible { outline: 2px solid #9db59a; outline-offset: 1px
   border-color: var(--dm-border);
 }
 :root[data-theme="dark"] .scan-panel,
+:root[data-theme="dark"] .scan-tools-section,
 :root[data-theme="dark"] .scanner-popup,
 :root[data-theme="dark"] .auth-card { box-shadow: var(--dm-shadow); }
+:root[data-theme="dark"] .scan-tools-heading { color: var(--dm-text-muted); }
 :root[data-theme="dark"] .sidebar { background: var(--dm-surface); border-right-color: var(--dm-border); }
 :root[data-theme="dark"] .topbar { background: #121914; border-bottom-color: var(--dm-border); }
 :root[data-theme="dark"] .side-label,
@@ -1032,6 +1071,25 @@ dialog.link-label-dialog { width: min(100%, 480px); }
 .link-label-dialog .link-captured-item .button { flex: none; padding: 8px 10px; font-size: 10px; }
 .link-label-dialog .error-banner { margin: 12px 0 0; }
 :root[data-theme="dark"] .link-label-dialog .label-item-list button { background: var(--dm-surface-2); border-color: var(--dm-border-strong); color: var(--dm-text-2); }
+
+/* Phone layout for the scan panel: even controls, clear rows, right-aligned tools. */
+@media (max-width: 680px) {
+  .scan-panel { padding: 16px 14px 14px; border-radius: 14px; }
+  .scan-header { gap: 12px; }
+  .scan-header .scan-actions { width: 100%; gap: 8px; }
+  .segmented { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; padding: 3px; border-radius: 10px; }
+  .segmented button { padding: 8px 4px; font-size: 11px; white-space: nowrap; }
+  .scan-tools-section { padding: 10px 12px; }
+  .scan-tools { gap: 8px; }
+  .scan-tools .button-camera { min-width: 108px; min-height: 36px; padding: 7px 12px; border-radius: 9px; font-size: 11px; gap: 6px; }
+  .scan-tools .button-camera span { font-size: 14px; }
+  .scan-destination { margin-top: 14px; gap: 8px 10px; }
+  .scan-destination button { min-height: 36px; padding: 6px 12px; border-radius: 9px; font-size: 11px; }
+  .scan-panel .scan-toggles { display: grid; gap: 8px; margin-top: 12px; }
+  .scan-panel .scan-toggle { width: 100%; min-height: 40px; padding: 8px 12px 8px 10px; border-radius: 11px; font-size: 12px; }
+  .scan-panel .manual-entry-toggle { width: 100%; min-height: 38px; margin-top: 10px; font-size: 11px; }
+  .scan-hint { margin: 10px 2px 0; font-size: 11px; line-height: 1.4; }
+}
 :root[data-theme="dark"] .link-label-dialog .label-item-list button:hover { background: var(--dm-surface-3); }
 :root[data-theme="dark"] .link-label-dialog .label-item-list button small { color: var(--dm-text-muted); }
 :root[data-theme="dark"] .link-label-dialog .link-captured-item { background: var(--dm-surface-3); border-color: var(--dm-border-strong); }

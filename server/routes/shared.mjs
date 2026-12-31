@@ -109,6 +109,7 @@ export async function expirationRows() {
 export const productRow = item => { const { pk, sk, kind, revision, ...product } = item; return product; };
 export const eventRow = item => { const { pk, sk, kind, ...event } = item; return event; };
 export const pendingRow = item => { const { pk, sk, kind, revision, ...pending } = item; return pending; };
+export const labelRow = item => { const { pk, sk, kind, ...label } = item; return label; };
 
 export async function currentScannerMode(consistentRead = true) {
   const space = currentSpace();

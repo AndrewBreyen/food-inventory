@@ -77,6 +77,8 @@ test('a printed label links to an item, can be moved, and scans add and remove t
   assert.equal(db.item(`LABEL#${label}`).productId, '0002');
   const bread = await post('/api/scans', { action: 'add', barcode: label, location: 'Freezer' });
   assert.equal(json(bread).product.name, 'Bread');
+  const state = json(await handler({ rawPath: '/api/state', requestContext: { http: { method: 'GET' } } }));
+  assert.deepEqual(state.labels.map(({ updatedAt, ...rest }) => rest), [{ labelCode: label, productId: '0002', name: 'Bread' }]);
 
   // Linking the label to the same item again is not a move.
   const again = await post('/api/labels', { labelCode: label, productId: '0002' });
@@ -234,6 +236,8 @@ test('Home labels link and scan inside the Home space only', async t => {
   assert.equal(linked.statusCode, 200);
   assert.equal(db.item(`LABEL#${label}`, homePk).productId, 'H1');
   assert.equal(db.item(`LABEL#${label}`), undefined, 'Home labels stay out of Food');
+  const homeState = json(await handler({ rawPath: '/api/spaces/home/state', requestContext: { http: { method: 'GET' } } }));
+  assert.deepEqual(homeState.labels.map(({ updatedAt, ...rest }) => rest), [{ labelCode: label, productId: 'H1', name: 'Tape' }]);
 
   const scanned = await post('/api/spaces/home/scans', { action: 'add', barcode: label, location: 'Garage' });
   assert.equal(json(scanned).status, 'recorded');

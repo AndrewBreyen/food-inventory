@@ -1,7 +1,7 @@
 import { summarizeWaste } from '../../src/app/waste.js';
 import { resetInProgress } from '../inventory-reset.mjs';
 import { auditMisses, recentAuditScans } from './audit.mjs';
-import { currentScannerMode, currentSpace, eventRow, isInventoryAdmin, json, pendingRow, productRow, recentEvents, reset, rows } from './shared.mjs';
+import { currentScannerMode, currentSpace, eventRow, isInventoryAdmin, json, labelRow, pendingRow, productRow, recentEvents, reset, rows } from './shared.mjs';
 
 // GET /api/state: one route with a few read shapes, picked by query string.
 export async function stateRoute(event) {
@@ -40,16 +40,17 @@ export async function stateRoute(event) {
   const resetActive = resetInProgress(resetState);
   const admin = isInventoryAdmin(event) ? { inventoryReset: { id: resetState?.id ?? null, active: resetActive } } : {};
   if (resetActive) {
-    return json(200, { products: [], pendingScans: [], events: [], inventoryResetInProgress: true, ...admin });
+    return json(200, { products: [], pendingScans: [], events: [], labels: [], inventoryResetInProgress: true, ...admin });
   }
-  const [products, events, pendingScans, auditMissList] = await Promise.all([
+  const [products, events, pendingScans, auditMissList, labels] = await Promise.all([
     rows('PRODUCT#'), query.recentActivity === '1' ? recentEvents(5) : rows('EVENT#', false),
-    rows('PENDING#'), auditMisses(scanner.auditId),
+    rows('PENDING#'), auditMisses(scanner.auditId), rows('LABEL#'),
   ]);
   return json(200, {
     products: products.map(productRow).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     events: events.map(eventRow).sort((a, b) => b.at.localeCompare(a.at)),
     pendingScans: pendingScans.map(pendingRow).sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)),
+    labels: labels.map(labelRow).sort((a, b) => a.labelCode.localeCompare(b.labelCode)),
     auditId: scanner.auditId, auditMisses: auditMissList,
     scannerMode: scanner.mode, scannerLocation: scanner.location,
     ...admin,

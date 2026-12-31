@@ -591,7 +591,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
       </div>
     </main>
     {dialog?.type === 'product' && <ProductDialog key={dialog.product?.id || dialog.barcode || 'new'} space={space} existingProduct={dialog.product} initialBarcode={dialog.barcode} initialLocation={dialog.initialLocation || space.defaultLocation} initialCategory={dialog.initialCategory} pendingCount={dialog.pendingCount} pendingDelta={dialog.pendingDelta} pendingStock={dialog.pendingStock} initialDetails={dialog.details} lookUpOnOpen={dialog.lookUpOnOpen} expirationRequest={dialog.expirationRequest} onClose={closeProductDialog} onSkipExpiration={skipExpirationRequest} onSave={saveProduct}/>}
-    {dialog?.type === 'info' && <ProductInfoDialog product={dialog.product} space={space} onClose={() => setDialog(null)}/>}
+    {dialog?.type === 'info' && <ProductInfoDialog product={dialog.product} space={space} labels={data.labels} onClose={() => setDialog(null)}/>}
     {dialog?.type === 'link-label' && <LinkLabelDialog space={space} products={data.products} onClose={() => setDialog(null)} onLink={linkLabel}/>}
     {dialog?.type === 'camera' && <CameraDialog onClose={() => setDialog(null)} onScan={cameraScan} location={activeDestination} audit={auditing} error={error}/>}
     {dialog?.type === 'scanner-mode' && <ScannerModeDialog space={space} action={action} destination={activeDestination} locations={scanLocations} busy={scannerBusy} onChoose={(mode, location) => scanner.chooseScanMode(mode, location)} onClose={() => setDialog(null)} askExpiration={askExpiration} setAskExpiration={changeAskExpiration} askDetails={askDetails} setAskDetails={changeAskDetails}/>}

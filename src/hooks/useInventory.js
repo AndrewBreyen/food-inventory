@@ -18,6 +18,7 @@ function readCachedData(spaceId) {
         products: cached.products,
         events: cached.events || [],
         pendingScans: cached.pendingScans || [],
+        labels: cached.labels || [],
       },
       savedAt: cached.savedAt || '',
     };
@@ -29,7 +30,7 @@ function readCachedData(spaceId) {
 function cacheInventory(data, spaceId) {
   try {
     window.localStorage.setItem(cacheKey(spaceId), JSON.stringify({
-      products: data.products || [], events: data.events || [], pendingScans: data.pendingScans || [],
+      products: data.products || [], events: data.events || [], pendingScans: data.pendingScans || [], labels: data.labels || [],
       savedAt: new Date().toISOString(),
     }));
   } catch { /* A full storage area only costs the shortcut, not the load. */ }

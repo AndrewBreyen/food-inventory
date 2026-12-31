@@ -38,8 +38,6 @@ export function ScanPage({ scanner, form, locations, audit, space = spaces.food,
                   return <button key={option.id} className={className} aria-pressed={active} disabled={scannerBusy} onClick={() => chooseMode(option.id)}>{option.buttonLabel}</button>;
                 })}
               </div>
-              <button className="button button-camera" disabled={scanDisabled} onClick={() => openDialog({ type: 'camera' })}><span aria-hidden="true">▣</span> Camera</button>
-              <button type="button" className="button button-camera link-label-button" disabled={scannerBusy} onClick={() => labels?.open()}><span aria-hidden="true">🏷</span> Link label</button>
             </div>
           </div>
           {action === 'add' && <div className="scan-destination" role="group" aria-label="Add scans to">
@@ -66,6 +64,13 @@ export function ScanPage({ scanner, form, locations, audit, space = spaces.food,
               : action === 'waste' ? 'Scan a barcode to record why a food was wasted.'
                 : auditing ? 'Each scan appears below with its inventory match.'
                   : rememberedLocation ? `Add mode resumes in ${rememberedLocation}.` : 'Scan a barcode to remove one item.'}</div>
+        </section>
+        <section className="scan-tools-section" aria-label="Scan tools">
+          <h3 className="scan-tools-heading">Scan tools</h3>
+          <div className="scan-tools">
+            <button className="button button-camera" disabled={scanDisabled} onClick={() => openDialog({ type: 'camera' })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.2"/></svg> Camera</button>
+            <button type="button" className="button button-camera link-label-button" disabled={scannerBusy} onClick={() => labels?.open()}><span aria-hidden="true">🏷</span> Link label</button>
+          </div>
         </section>
         {auditing && <section className="audit-feed" aria-labelledby="audit-feed-heading">
           <div className="audit-feed-header">

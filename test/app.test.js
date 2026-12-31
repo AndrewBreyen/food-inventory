@@ -701,6 +701,24 @@ test('Food dialogs link to Open Food Facts', async () => {
   assert.doesNotMatch(info, /Open Products Facts/);
 });
 
+test('item details show the printed label codes linked to the item', async () => {
+  stubBrowser('/');
+  const { ProductInfoDialog } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const labels = [
+    { labelCode: 'K7M2-9QXA', productId: 'p1', name: 'Loose apples' },
+    { labelCode: 'ABCD-EFGH', productId: 'p1', name: 'Loose apples' },
+    { labelCode: 'WXYZ-2345', productId: 'p2', name: 'Packing tape' },
+  ];
+  const product = { id: 'p1', barcode: '', name: 'Loose apples', brand: '', category: 'Produce', location: 'Fridge', quantity: 6, stockByLocation: { Fridge: 6 } };
+  const info = renderToStaticMarkup(createElement(ProductInfoDialog, { space: spaces.food, product, labels, onClose() {} }));
+  assert.match(info, /<dt>Printed labels<\/dt><dd><span><code>ABCD-EFGH<\/code><\/span><span> · <code>K7M2-9QXA<\/code><\/span><\/dd>/);
+  assert.doesNotMatch(info, /WXYZ-2345/);
+  const none = renderToStaticMarkup(createElement(ProductInfoDialog, { space: spaces.food, product: { ...product, id: 'p3' }, labels, onClose() {} }));
+  assert.match(none, /<dt>Printed labels<\/dt><dd>None<\/dd>/);
+});
+
 test('the Home scan controls hide Waste and expiration and use Home locations', async () => {
   stubBrowser('/home/scan');
   const { ScanPage, ScannerModeDialog } = await loadApp();
