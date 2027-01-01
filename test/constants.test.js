@@ -7,6 +7,7 @@ test('page paths match the routes the app serves', () => {
   assert.equal(pageFromPath('/scan'), 'scan');
   assert.equal(pageFromPath('/items'), 'items');
   assert.equal(pageFromPath('/waste'), 'waste');
+  assert.equal(pageFromPath('/recipes'), 'recipes');
   assert.equal(pageFromPath('/profile'), 'profile');
   assert.equal(pageFromPath('/'), 'dashboard');
   assert.equal(pageFromPath('/not-a-page'), 'dashboard');

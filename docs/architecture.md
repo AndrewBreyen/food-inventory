@@ -11,7 +11,7 @@ The layout is one DynamoDB table, `InventoryTable`, with one partition per space
 - `PRODUCT#` stores item records for the space.
 - `EVENT#` stores stock history.
 - `PENDING#`, `EXPIRATION#`, `AUDIT#`, `AUDITSCAN#`, `AUDITMISS#`, `AUDITFEED#`, and `SCAN#` store pending scans, audit results, expiration requests, and scanner replay receipts.
-- `SETTINGS#` stores scanner and inventory-reset settings for the space.
+- `SETTINGS#` stores scanner and inventory-reset settings for the space. Food also stores the daily recipe counter in `SETTINGS#RECIPES`.
 
 Each space has its own locations, categories, scanner mode, audit state, and reset. The same barcode can be a Food record and a Home record at the same time. Food has `Fridge`, `Freezer`, and `Cabinets`; Home has `Main Level Double Cabinet`, `Bathroom`, `Garage`, `Laundry`, `Office`, `Game Room`, `Basement`, and `Print Farm`. Home has no expiration dates, lots, or waste history. Food lookup uses Open Food Facts; Home lookup uses Open Products Facts. The API enforces these limits, not just the UI.
 
@@ -20,6 +20,12 @@ Requests without a space belong to Food, which keeps the old `/api/...` paths. H
 The table uses 8 provisioned read and 8 provisioned write units. A transactional write uses 2 write units for each item it writes, so all record types share the one table's capacity. Automatic expiry stays on the `expiresAt` field, which only scan and audit records set. The table has deletion protection and a retain policy. Point-in-time recovery is off because it is not part of the AWS free tier.
 
 This model suits a small household and key-based lookups. If expiration tracking, reporting, complex filters, or multiple homes become central, revisit the schema and compare a relational database before building those features.
+
+## Recipe suggestions
+
+`POST /api/recipes` exists for Food only. The page sends meal type, time limit, the "use food that expires soon first" switch, and optional dietary notes. The route reads the Food inventory itself and sends Groq only the name, quantity, unit, location, and days until expiry of each in-stock food. Barcodes, brands, and account details stay out of the model request. The request uses the Groq free-tier model `openai/gpt-oss-20b` with JSON output, a 15-second timeout, and no automatic retry. The Lambda timeout is 20 seconds.
+
+The server checks both the request and the model answer. Each day allows 30 generations; the count lives in `SETTINGS#RECIPES` under the Food partition key and resets at midnight Pacific time. The update is atomic, so two requests cannot both take the last slot. The cap leaves headroom under Groq's 100 requests per day limit for this model. A call that reaches Groq counts even if Groq then fails. An empty `GROQ_API_KEY` turns the feature off. Groq receives no inventory beyond the food list above.
 
 ## Retired old tables
 

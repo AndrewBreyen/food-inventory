@@ -31,10 +31,15 @@ sam deploy \
   --capabilities CAPABILITY_IAM CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
   --parameter-overrides \
     ExistingHouseholdUserPoolId=YOUR-EXISTING-USER-POOL-ID \
-    ScannerTokenSha256="${SCANNER_TOKEN_SHA256:-}"
+    ScannerTokenSha256="${SCANNER_TOKEN_SHA256:-}" \
+    GroqApiKey="${GROQ_API_KEY:-}"
 ```
 
 Set `SCANNER_TOKEN_SHA256` from a secure local environment variable when scanner access is enabled; do not store the digest in this file or in source control.
+
+## Recipe suggestions key
+
+The Food **Recipes** page calls Groq on its free tier. Make a free API key in the Groq console and keep it only in a local environment variable, not in this file or in source control. The stack defines the `GroqApiKey` parameter with `NoEcho: true`, so the value stays out of stack logs and outputs, and passes it to the Lambda as `GROQ_API_KEY`. Leave the parameter empty to turn Recipes off. The free plan needs no payment card. To change the key later, deploy the stack again with the new value.
 
 SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained user pool; SAM creates or updates the Function URL, Lambda, both Cognito app clients, and the single `InventoryTable`. The stack's `ApiUrl` output is the Function URL. Put it in `apiBaseUrl` in `public-pages/runtime-config.json`, `public-aws/runtime-config.json`, `public-ios/runtime-config.json`, and `public-android/runtime-config.json`, without a trailing slash, then rebuild Pages and the mobile apps. Update the Home Assistant REST command to the same base also; see [Scanner path](scanner.md).
 

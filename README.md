@@ -18,6 +18,10 @@ Run `./launch.sh --help` for the options. See [docs/development.md](docs/develop
 
 The sidebar switches between **Food** and **Home**. The spaces use separate records in the same `InventoryTable`, so the same barcode can exist in both. Food keeps the old URLs and `/api` paths. Home uses `/home` in the app and `/api/spaces/home/...` for the API. Home has its own categories and locations and does not use expiration dates or waste. Food scans look up products on Open Food Facts; Home scans look up products on Open Products Facts. No data migration is needed: Food keeps the `HOME#primary` partition key.
 
+## Recipe suggestions
+
+Food has a **Recipes** page. It sends the food you have in stock to Groq's free tier and shows up to three recipe ideas. Home has no Recipes page. The server reads the Food inventory itself, sends only food names, quantities, units, locations, and days until expiry, and checks the answer before the page shows it. Each day allows 30 suggestions; the count is stored in `SETTINGS#RECIPES` under the Food partition key and resets at midnight Pacific time. Set the `GroqApiKey` stack parameter to turn the feature on; see [docs/deploy.md](docs/deploy.md).
+
 ## How it fits together
 
 - `src/` is the React app. It calls one `/api` contract, so the same code runs on local data and on AWS.

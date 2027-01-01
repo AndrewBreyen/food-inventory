@@ -914,10 +914,13 @@ button.scan-pill:focus-visible { outline: 2px solid #9db59a; outline-offset: 1px
 :root[data-theme="dark"] .admin-dialog::backdrop { background: #050806b3; }
 :root[data-theme="dark"] .dialog label,
 :root[data-theme="dark"] .profile-password-form label,
+:root[data-theme="dark"] .recipe-field,
 :root[data-theme="dark"] .auth-card label { color: var(--dm-text-2); }
 :root[data-theme="dark"] .dialog input,
 :root[data-theme="dark"] .dialog select,
 :root[data-theme="dark"] .profile-password-form input,
+:root[data-theme="dark"] .recipe-field select,
+:root[data-theme="dark"] .recipe-field input,
 :root[data-theme="dark"] .quantity-input,
 :root[data-theme="dark"] .auth-card input { background: var(--dm-input); border-color: var(--dm-border); color: var(--dm-text-strong); }
 :root[data-theme="dark"] .dialog input:focus,
@@ -1070,6 +1073,26 @@ dialog.link-label-dialog { width: min(100%, 480px); }
 .link-label-dialog .link-captured-item small { display: block; margin-top: 2px; color: #8d988e; font-size: 10px; }
 .link-label-dialog .link-captured-item .button { flex: none; padding: 8px 10px; font-size: 10px; }
 .link-label-dialog .error-banner { margin: 12px 0 0; }
+
+/* Recipe suggestions on the Food Recipes page. */
+.recipe-form { display: grid; gap: 14px; }
+.recipe-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.recipe-field { display: grid; gap: 6px; font-size: 11px; font-weight: 700; color: #68756c; }
+.recipe-field select, .recipe-field input[type="text"] { width: 100%; padding: 9px 11px; border: 1px solid #dfe6dd; border-radius: 9px; background: #fafbf9; color: #374239; font-size: 12px; }
+.recipe-toggle { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #4c5a50; }
+.recipe-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.recipe-actions .button[disabled] { opacity: .6; cursor: default; transform: none; }
+.recipe-results { display: grid; gap: 14px; margin-top: 22px; }
+.recipe-card h3 { font: 700 18px Manrope, sans-serif; margin: 0 0 6px; }
+.recipe-card p { margin: 0; color: #68756c; font-size: 12px; line-height: 1.55; }
+.recipe-meta { display: flex; gap: 12px; flex-wrap: wrap; margin: 10px 0 0; color: #4c7a5f; font-size: 11px; font-weight: 700; }
+.recipe-card h4 { margin: 14px 0 6px; }
+.recipe-card ul, .recipe-card ol { margin: 0; padding-left: 20px; color: #39443b; font-size: 12px; line-height: 1.6; }
+:root[data-theme="dark"] .recipe-toggle { color: var(--dm-text-2); }
+:root[data-theme="dark"] .recipe-card p { color: var(--dm-text-muted); }
+:root[data-theme="dark"] .recipe-meta { color: var(--dm-green); }
+:root[data-theme="dark"] .recipe-card ul,
+:root[data-theme="dark"] .recipe-card ol { color: var(--dm-text-2); }
 :root[data-theme="dark"] .link-label-dialog .label-item-list button { background: var(--dm-surface-2); border-color: var(--dm-border-strong); color: var(--dm-text-2); }
 
 /* Phone layout for the scan panel: even controls, clear rows, right-aligned tools. */

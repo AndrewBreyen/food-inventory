@@ -15,6 +15,10 @@ Run `npm run lint` and `./test.sh` before you push. `./test.sh` runs every file 
 
 Every code change under `src/`, `server/`, or `scripts/` needs a test added or changed in `test/`. Run `node scripts/check-code-has-tests.mjs` before you push; it compares your branch with `main` and lists code files that came with no test change. CI runs the same check against `origin/main`. CSS, docs, and config files need no test.
 
+## Recipe suggestions
+
+Recipe suggestions need a Groq API key. Set `GROQ_API_KEY` in your shell before `npm run dev` to try the Food **Recipes** page locally. Without the key, the page shows a setup message and makes no model call. The local server uses the same daily cap and keeps the count in `data/inventory.json` under the Food space.
+
 ## Run against the live AWS API
 
 To run the local UI against the live AWS API and inventory, run `npm run dev:aws` instead. It uses the Cognito and API settings in `public-aws/runtime-config.json` and signs in with the household account. Changes made in this mode update the shared live inventory. The config contains public client settings, not AWS credentials.

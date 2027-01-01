@@ -22,6 +22,7 @@ import { LoadingCards } from './components/LoadingCards.jsx';
 import { ScanPage } from './pages/ScanPage.jsx';
 import { DashboardPage } from './pages/DashboardPage.jsx';
 import { ItemListPage } from './pages/ItemListPage.jsx';
+import { RecipesPage } from './pages/RecipesPage.jsx';
 import { WastePage } from './pages/WastePage.jsx';
 import { ProfilePage } from './pages/ProfilePage.jsx';
 import { ProductDialog } from './components/inventory/ProductDialog.jsx';
@@ -39,6 +40,7 @@ const pageHeadings = (space) => ({
   dashboard: ['Dashboard', space.features.expiration ? 'Inventory totals, recent activity, and what needs using soon.' : 'Inventory totals, recent activity, and stock by location.'],
   scan: ['Scan', space.features.expiration ? 'Scan items, update quantities, and manage expiration dates.' : 'Scan items, update quantities, and manage stock by location.'],
   items: ['Item list', `Search and update the ${space.items} in your inventory.`],
+  recipes: ['Recipes', 'Recipe ideas from the food in your kitchen.'],
   waste: ['Waste', 'Track discarded food, see why it left, and find what you waste most.'],
   profile: ['Profile', 'Manage your account, appearance, and sign-in settings.'],
 });
@@ -47,6 +49,7 @@ const foodArt = {
   dashboard: ['🥬', '🥫', '🍋'],
   scan: ['🏷️', '📷', '🛒'],
   items: ['🥕', '🧺', '🥛'],
+  recipes: ['🍳', '🥘', '🍽️'],
   waste: ['🗑️', '♻️', '📉'],
   profile: ['🎨', '👤', '🔒'],
 };
@@ -582,6 +585,7 @@ function SpaceApp({ space, page, signedInEmail, onSignOut, navigatePage, onSwitc
             actions={{ clearingPendingScans, clearPendingScans, openDialog: setDialog, changeStock, setStock, moveProduct }}
             format={{ stockSummary, itemEmoji: value => itemEmoji(value, space), daysUntilExpiration, expirationDateFormat }}
           />}
+          {page === 'recipes' && <RecipesPage space={space} products={data.products}/>}
           {page === 'waste' && <WastePage
             summary={wasteSummary} loading={wasteLoading} error={wasteError}
             onRetry={bumpWasteVersion}

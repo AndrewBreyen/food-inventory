@@ -13,9 +13,9 @@ export const spaces = {
     locations: ['Fridge', 'Freezer', 'Cabinets'],
     locationAliases: { pantry: 'Cabinets', cabinet: 'Cabinets' },
     categories: ['Pantry', 'Produce', 'Dairy', 'Meat & seafood', 'Bakery', 'Frozen', 'Beverages', 'Snacks', 'Condiments', 'Other'],
-    pages: ['dashboard', 'scan', 'items', 'waste', 'profile'],
+    pages: ['dashboard', 'scan', 'items', 'recipes', 'waste', 'profile'],
     lookupSite: { name: 'Open Food Facts', productBase: 'https://world.openfoodfacts.org/product/' },
-    features: { expiration: true, waste: true, lookup: true },
+    features: { expiration: true, waste: true, lookup: true, recipes: true },
   },
   home: {
     id: 'home',
@@ -33,7 +33,7 @@ export const spaces = {
     ],
     pages: ['dashboard', 'scan', 'items', 'profile'],
     lookupSite: { name: 'Open Products Facts', productBase: 'https://world.openproductsfacts.org/product/' },
-    features: { expiration: false, waste: false, lookup: true },
+    features: { expiration: false, waste: false, lookup: true, recipes: false },
   },
 };
 

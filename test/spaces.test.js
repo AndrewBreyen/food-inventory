@@ -19,6 +19,10 @@ test('spaces define separate keys, locations, categories, and features', () => {
   assert.equal(spaces.home.features.expiration, false);
   assert.equal(spaces.home.features.waste, false);
   assert.equal(spaces.home.features.lookup, true);
+  assert.equal(spaces.food.features.recipes, true);
+  assert.equal(spaces.home.features.recipes, false);
+  assert.ok(spaces.food.pages.includes('recipes'));
+  assert.equal(spaces.home.pages.includes('recipes'), false);
   assert.equal(spaces.food.lookupSite.name, 'Open Food Facts');
   assert.equal(spaces.home.lookupSite.name, 'Open Products Facts');
   assert.equal(spaces.home.lookupSite.productBase, 'https://world.openproductsfacts.org/product/');
@@ -47,6 +51,8 @@ test('space routes keep Food paths and add Home paths', () => {
   assert.equal(spacePageUrl('missing', 'scan'), '/scan');
   assert.deepEqual(spaceRouteFromPath('/'), { spaceId: 'food', page: 'dashboard' });
   assert.deepEqual(spaceRouteFromPath('/waste'), { spaceId: 'food', page: 'waste' });
+  assert.deepEqual(spaceRouteFromPath('/recipes'), { spaceId: 'food', page: 'recipes' });
+  assert.deepEqual(spaceRouteFromPath('/home/recipes'), { spaceId: 'home', page: 'dashboard' });
   assert.deepEqual(spaceRouteFromPath('/home'), { spaceId: 'home', page: 'dashboard' });
   assert.deepEqual(spaceRouteFromPath('/home/items'), { spaceId: 'home', page: 'items' });
   assert.deepEqual(spaceRouteFromPath('/home/scan'), { spaceId: 'home', page: 'scan' });

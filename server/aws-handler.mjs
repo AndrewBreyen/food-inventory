@@ -4,6 +4,7 @@ import { productLookupRoute, productsRoute } from './routes/products.mjs';
 import { scansRoute, stockRoute } from './routes/scans.mjs';
 import { stateRoute } from './routes/state.mjs';
 import { labelsRoute } from './routes/labels.mjs';
+import { recipesRoute } from './routes/recipes.mjs';
 import { authorizedScanner, json, reset, runWithSpace, scannerPath, storeWriter } from './routes/shared.mjs';
 
 export const handler = async event => {
@@ -26,6 +27,7 @@ export const handler = async event => {
       if (method === 'GET' && path.startsWith('/api/products/lookup/')) return await productLookupRoute(path);
       if (method === 'GET' && path === '/api/health') return json(200, { ok: true });
       if (method === 'GET' && path === '/api/state') return await stateRoute(event);
+      if (method === 'POST' && path === '/api/recipes') return await recipesRoute(input);
 
       const resetState = writesInventory ? await reset.beforeWrite() : null;
       if (resetState?.active) return json(409, { error: 'Inventory is being cleared. Wait for the reset to finish before trying again.' });

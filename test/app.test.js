@@ -45,7 +45,7 @@ async function loadApp() {
   await mkdir(dir, { recursive: true });
   await build({
     loader: { '.svg': 'dataurl' },
-    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { DashboardPage } from './src/pages/DashboardPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';\nexport { ProductInfoDialog } from './src/components/inventory/ProductInfoDialog.jsx';\nexport { DeleteInventoryDialog } from './src/components/inventory/DeleteInventoryDialog.jsx';\nexport { ProfilePage } from './src/pages/ProfilePage.jsx';\nexport { WastePage } from './src/pages/WastePage.jsx';\nexport { LinkLabelDialog } from './src/components/scanning/LinkLabelDialog.jsx';", resolveDir: process.cwd(), loader: 'js' },
+    stdin: { contents: "export { App } from './src/App.jsx';\nexport { ScannerModeDialog } from './src/components/ScannerModeDialog.jsx';\nexport { ExpirationSummary } from './src/components/inventory/ExpirationSummary.jsx';\nexport { ScanPage } from './src/pages/ScanPage.jsx';\nexport { ItemListPage } from './src/pages/ItemListPage.jsx';\nexport { DashboardPage } from './src/pages/DashboardPage.jsx';\nexport { ProductDialog } from './src/components/inventory/ProductDialog.jsx';\nexport { ProductInfoDialog } from './src/components/inventory/ProductInfoDialog.jsx';\nexport { DeleteInventoryDialog } from './src/components/inventory/DeleteInventoryDialog.jsx';\nexport { ProfilePage } from './src/pages/ProfilePage.jsx';\nexport { WastePage } from './src/pages/WastePage.jsx';\nexport { RecipesPage, RecipeCards } from './src/pages/RecipesPage.jsx';\nexport { LinkLabelDialog } from './src/components/scanning/LinkLabelDialog.jsx';", resolveDir: process.cwd(), loader: 'js' },
     bundle: true, format: 'esm', platform: 'node', outfile, jsx: 'automatic', logLevel: 'silent',
     external: ['react', 'react-dom', 'react/jsx-runtime'],
     plugins: [stubPlugin],
@@ -56,6 +56,7 @@ async function loadApp() {
     ScanPage: loaded.ScanPage, ItemListPage: loaded.ItemListPage, DashboardPage: loaded.DashboardPage,
     ProductDialog: loaded.ProductDialog, ProductInfoDialog: loaded.ProductInfoDialog,
     DeleteInventoryDialog: loaded.DeleteInventoryDialog, ProfilePage: loaded.ProfilePage, WastePage: loaded.WastePage,
+    RecipesPage: loaded.RecipesPage, RecipeCards: loaded.RecipeCards,
     LinkLabelDialog: loaded.LinkLabelDialog,
   };
   return appModule;
@@ -114,6 +115,7 @@ test('each page shows its own kitchen art beside the heading', async () => {
     '/': ['🥬', '🥫', '🍋'],
     '/scan': ['🏷️', '📷', '🛒'],
     '/items': ['🥕', '🧺', '🥛'],
+    '/recipes': ['🍳', '🥘', '🍽️'],
     '/waste': ['🗑️', '♻️', '📉'],
     '/profile': ['🎨', '👤', '🔒'],
   };
@@ -516,6 +518,60 @@ test('the Waste page shows totals, reasons, foods, and recent records', async ()
   assert.match(render({ summary, loading: false, error: 'Could not refresh', onRetry() {} }), /Could not refresh/);
 });
 
+test('Food has a Recipes page between Item list and Waste', async () => {
+  const { html } = await render('/recipes', { signedInEmail: 'sam@example.com', onSignOut() {} });
+  assert.match(html, /<h1>Recipes<\/h1>/);
+  const nav = html.match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
+  const itemList = nav.indexOf('>Item list<');
+  const recipes = nav.indexOf('>Recipes<');
+  const waste = nav.indexOf('>Waste<');
+  assert.ok(itemList >= 0 && itemList < recipes && recipes < waste);
+});
+
+test('the Recipes page asks for food before it offers suggestions', async () => {
+  stubBrowser('/recipes');
+  const { RecipesPage } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const empty = renderToStaticMarkup(createElement(RecipesPage, { space: spaces.food, products: [] }));
+  assert.match(empty, /No food in the kitchen yet/);
+  assert.match(empty, /href="\/scan"[^>]*>Go to Scan<\/a>/);
+  assert.doesNotMatch(empty, /Suggest recipes/);
+
+  const stock = renderToStaticMarkup(createElement(RecipesPage, { space: spaces.food, products: [
+    { id: '1', name: 'Milk', quantity: 2, unit: 'carton', location: 'Fridge', expirationDate: '2027-01-03' },
+  ] }));
+  assert.match(stock, /Suggest recipes/);
+  assert.match(stock, /Use food that expires soon first/);
+  assert.match(stock, /checked=""/);
+  assert.match(stock, /Any meal/);
+  assert.match(stock, /Up to 30 minutes/);
+  assert.match(stock, /daily limit of 30/);
+  assert.doesNotMatch(stock, /No food in the kitchen yet/);
+});
+
+test('recipe cards show ingredients, missing items, steps, and the safety note', async () => {
+  stubBrowser('/recipes');
+  const { RecipeCards } = await loadApp();
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const recipes = [
+    { title: 'Milk oats', description: 'Warm oats.', timeMinutes: 10, servings: 2, ingredients: ['Milk', 'Oats'], missingIngredients: ['Honey'], steps: ['Cook.', 'Serve.'] },
+    { title: 'Quick toast', description: '', timeMinutes: 0, servings: 0, ingredients: ['Bread'], missingIngredients: [], steps: ['Toast.'] },
+  ];
+  const html = renderToStaticMarkup(createElement(RecipeCards, { recipes }));
+  assert.match(html, /Milk oats/);
+  assert.match(html, /10 min/);
+  assert.match(html, /2 servings/);
+  assert.match(html, /From your kitchen/);
+  assert.match(html, /You’ll also need/);
+  assert.match(html, /Honey/);
+  assert.match(html, /Check for food allergies/);
+  assert.match(html, /Quick toast/);
+  assert.doesNotMatch(html, /1 servings/);
+  assert.equal(renderToStaticMarkup(createElement(RecipeCards, { recipes: [] })), '');
+});
+
 test('the app source still exports App', async () => {
   const source = await readFile('src/App.jsx', 'utf8');
   assert.match(source, /export function App/);
@@ -551,6 +607,7 @@ test('the Home route opens the Home space without Food-only pages', async () => 
   const nav = html.match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
   for (const label of ['Dashboard', 'Scan', 'Item list', 'Profile']) assert.match(nav, new RegExp(`>${label}<`));
   assert.doesNotMatch(nav, />Waste</);
+  assert.doesNotMatch(nav, />Recipes</);
   assert.match(html, /Everything in its place,/);
 
   const items = await render('/home/items', { signedInEmail: 'sam@example.com', onSignOut() {} });
