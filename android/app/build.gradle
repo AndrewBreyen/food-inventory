@@ -13,8 +13,8 @@ android {
     defaultConfig {
         applicationId "com.andrewbreyen.foodinventory"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 20270102
+        versionName "2027.1.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
