@@ -17,7 +17,7 @@ Every code change under `src/`, `server/`, or `scripts/` needs a test added or c
 
 ## Recipe suggestions
 
-Recipe suggestions need a Groq API key. Set `GROQ_API_KEY` in your shell before `npm run dev` to try the Food **Recipes** page locally. Without the key, the page shows a setup message and makes no model call. The local server uses the same daily cap and keeps the count in `data/inventory.json` under the Food space.
+Recipe suggestions have two sources. Set `SPOONACULAR_API_KEY` in your shell before `npm run dev` to use the default **Spoonacular** tab. Set `GROQ_API_KEY` to use the **Groq AI** tab. Without a key, that tab shows a setup message and makes no call. The local server uses the same daily limits as AWS and keeps the counters in `data/inventory.json` under the Food space.
 
 ## Run against the live AWS API
 

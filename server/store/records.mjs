@@ -46,6 +46,7 @@ export function stateToRecords(state, pk = defaultPk) {
   });
   // The daily recipe counter lives in its own settings record.
   if (state.recipeQuota) add('SETTINGS#RECIPES', 'settings', state.recipeQuota);
+  if (state.recipePoints) add('SETTINGS#RECIPES#SPOONACULAR', 'settings', state.recipePoints);
   return records;
 }
 
@@ -72,6 +73,9 @@ export function recordsToState(records) {
     }
     else if (sk === 'SETTINGS#RECIPES') {
       state.recipeQuota = value;
+    }
+    else if (sk === 'SETTINGS#RECIPES#SPOONACULAR') {
+      state.recipePoints = value;
     }
     else if (sk.startsWith('SETTINGS#')) {
       state.auditId = value.auditId ?? legacyAuditId;

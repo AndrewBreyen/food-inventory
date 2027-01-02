@@ -2,6 +2,7 @@ import { earliestExpiration } from '../expiration.js';
 import { daysUntilExpiration } from './constants.js';
 
 export const dailyRecipeLimit = 30;
+export const spoonacularDailyPointLimit = 45;
 export const recipeNoteLimit = 200;
 export const recipeCacheTtlMs = 10 * 60 * 1000;
 export const recipeCacheStorageKey = 'pantry-recipe-cache';
@@ -14,12 +15,28 @@ export const mealTypeLabels = {
   snack: 'Snack',
 };
 export const recipeTimeLimits = [15, 30, 45, 60];
+export const recipeProviders = ['spoonacular', 'groq'];
+export const defaultRecipeProvider = 'spoonacular';
+export const providerLabels = { spoonacular: 'Spoonacular', groq: 'Groq AI' };
 export const defaultRecipePreferences = { mealType: 'any', timeLimit: 30, useExpiringFirst: true, dietaryNotes: '' };
+
+// One short line for the daily limit, with the remaining amount when known.
+export function recipeLimitNote(provider, usage) {
+  const spoonacular = provider === 'spoonacular';
+  const limit = usage?.limit ?? (spoonacular ? spoonacularDailyPointLimit : dailyRecipeLimit);
+  const unit = spoonacular ? 'Spoonacular points' : 'suggestions';
+  const base = `Daily limit: ${limit} ${unit}.`;
+  if (!usage) return base;
+  const left = Math.max(0, Math.round((limit - Number(usage.used || 0)) * 10) / 10);
+  return `${base} ${left} left today.`;
+}
 
 export function recipeRequest(preferences = {}) {
   const mealType = mealTypes.includes(preferences.mealType) ? preferences.mealType : 'any';
   const timeLimit = recipeTimeLimits.includes(Number(preferences.timeLimit)) ? Number(preferences.timeLimit) : 30;
+  const provider = recipeProviders.includes(preferences.provider) ? preferences.provider : defaultRecipeProvider;
   return {
+    provider,
     mealType,
     timeLimit,
     useExpiringFirst: preferences.useExpiringFirst !== false,
@@ -50,7 +67,7 @@ export function recipeStock(products = []) {
 
 export function recipeCacheKey(stock, request) {
   const items = stock.map(item => [item.name, item.quantity, item.unit, item.location, item.daysUntilExpiry ?? ''].join('~')).join('|');
-  const preferences = [request.mealType, request.timeLimit, request.useExpiringFirst ? '1' : '0', request.dietaryNotes].join('~');
+  const preferences = [request.provider, request.mealType, request.timeLimit, request.useExpiringFirst ? '1' : '0', request.dietaryNotes].join('~');
   return `${items}::${preferences}`;
 }
 

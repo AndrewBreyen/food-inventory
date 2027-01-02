@@ -20,7 +20,7 @@ The sidebar switches between **Food** and **Home**. The spaces use separate reco
 
 ## Recipe suggestions
 
-Food has a **Recipes** page. It sends the food you have in stock to Groq's free tier and shows up to three recipe ideas. Home has no Recipes page. The server reads the Food inventory itself, sends only food names, quantities, units, locations, and days until expiry, and checks the answer before the page shows it. Each day allows 30 suggestions; the count is stored in `SETTINGS#RECIPES` under the Food partition key and resets at midnight Pacific time. Set the `GroqApiKey` stack parameter to turn the feature on; see [docs/deploy.md](docs/deploy.md).
+Food has a **Recipes** page with two tabs. **Spoonacular** is the default tab: it finds real recipes posted online and shows the original source link. **Groq AI** is the second tab: it asks Groq's free tier for recipe ideas. Both tabs show up to three recipes and today's remaining limit. Home has no Recipes page. The server reads the Food inventory itself and checks each answer before the page shows it. Spoonacular uses 45 points a day; the points used are stored in `SETTINGS#RECIPES#SPOONACULAR` and reset at midnight UTC. Groq allows 30 suggestions a day; the count is stored in `SETTINGS#RECIPES` and resets at midnight Pacific time. Set the `SpoonacularApiKey` and `GroqApiKey` stack parameters to turn each tab on; see [docs/deploy.md](docs/deploy.md).
 
 ## How it fits together
 

@@ -1075,17 +1075,22 @@ dialog.link-label-dialog { width: min(100%, 480px); }
 .link-label-dialog .error-banner { margin: 12px 0 0; }
 
 /* Recipe suggestions on the Food Recipes page. */
+.recipe-tabs { width: max-content; margin-bottom: 14px; }
+.recipe-tabs button[disabled] { opacity: .6; cursor: default; }
 .recipe-form { display: grid; gap: 14px; }
 .recipe-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
 .recipe-field { display: grid; gap: 6px; font-size: 11px; font-weight: 700; color: #68756c; }
 .recipe-field select, .recipe-field input[type="text"] { width: 100%; padding: 9px 11px; border: 1px solid #dfe6dd; border-radius: 9px; background: #fafbf9; color: #374239; font-size: 12px; }
 .recipe-toggle { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #4c5a50; }
 .recipe-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.recipe-actions .profile-note { flex: 1 1 100%; }
 .recipe-actions .button[disabled] { opacity: .6; cursor: default; transform: none; }
 .recipe-results { display: grid; gap: 14px; margin-top: 22px; }
+.recipe-card .recipe-image { display: block; width: 100%; max-height: 190px; object-fit: cover; border-radius: 10px; margin-bottom: 10px; }
 .recipe-card h3 { font: 700 18px Manrope, sans-serif; margin: 0 0 6px; }
 .recipe-card p { margin: 0; color: #68756c; font-size: 12px; line-height: 1.55; }
 .recipe-meta { display: flex; gap: 12px; flex-wrap: wrap; margin: 10px 0 0; color: #4c7a5f; font-size: 11px; font-weight: 700; }
+.recipe-meta a { color: inherit; text-decoration: underline; }
 .recipe-card h4 { margin: 14px 0 6px; }
 .recipe-card ul, .recipe-card ol { margin: 0; padding-left: 20px; color: #39443b; font-size: 12px; line-height: 1.6; }
 :root[data-theme="dark"] .recipe-toggle { color: var(--dm-text-2); }
@@ -1102,6 +1107,7 @@ dialog.link-label-dialog { width: min(100%, 480px); }
   .scan-header .scan-actions { width: 100%; gap: 8px; }
   .segmented { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; padding: 3px; border-radius: 10px; }
   .segmented button { padding: 8px 4px; font-size: 11px; white-space: nowrap; }
+  .recipe-tabs { width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .scan-tools-section { padding: 10px 12px; }
   .scan-tools { gap: 8px; }
   .scan-tools .button-camera { min-width: 108px; min-height: 36px; padding: 7px 12px; border-radius: 9px; font-size: 11px; gap: 6px; }

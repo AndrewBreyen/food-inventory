@@ -36,7 +36,12 @@ Parameters:
     Type: String
     Default: ''
     NoEcho: true
-    Description: Groq API key for Food recipe suggestions. An empty value turns the feature off.
+    Description: Groq API key for Food recipe suggestions from the Groq AI tab. An empty value turns that tab off.
+  SpoonacularApiKey:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: Spoonacular API key for Food recipe suggestions from the Spoonacular tab. An empty value turns that tab off.
 Conditions:
   HasExistingHouseholdUserPool: !Not [!Equals [!Ref ExistingHouseholdUserPoolId, '']]
   CreateHouseholdUserPool: !Equals [!Ref ExistingHouseholdUserPoolId, '']
@@ -261,6 +266,7 @@ Resources:
           COGNITO_CLIENT_ID: !Ref HouseholdWebClient
           COGNITO_PAGES_CLIENT_ID: !Ref GitHubPagesWebClient
           GROQ_API_KEY: !Ref GroqApiKey
+          SPOONACULAR_API_KEY: !Ref SpoonacularApiKey
       Description: Household inventory API used by the React pantry app
       Tags:
         App: pantry-food-inventory

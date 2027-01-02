@@ -32,14 +32,17 @@ sam deploy \
   --parameter-overrides \
     ExistingHouseholdUserPoolId=YOUR-EXISTING-USER-POOL-ID \
     ScannerTokenSha256="${SCANNER_TOKEN_SHA256:-}" \
-    GroqApiKey="${GROQ_API_KEY:-}"
+    GroqApiKey="${GROQ_API_KEY:-}" \
+    SpoonacularApiKey="${SPOONACULAR_API_KEY:-}"
 ```
 
 Set `SCANNER_TOKEN_SHA256` from a secure local environment variable when scanner access is enabled; do not store the digest in this file or in source control.
 
-## Recipe suggestions key
+## Recipe suggestion keys
 
-The Food **Recipes** page calls Groq on its free tier. Make a free API key in the Groq console and keep it only in a local environment variable, not in this file or in source control. The stack defines the `GroqApiKey` parameter with `NoEcho: true`, so the value stays out of stack logs and outputs, and passes it to the Lambda as `GROQ_API_KEY`. Leave the parameter empty to turn Recipes off. The free plan needs no payment card. To change the key later, deploy the stack again with the new value.
+The Food **Recipes** page has two tabs. The default **Spoonacular** tab calls Spoonacular on its free plan (50 points a day, no payment card). Make a free API key at spoonacular.com/food-api and keep it only in a local environment variable, not in this file or in source control. The stack defines the `SpoonacularApiKey` parameter with `NoEcho: true`, so the value stays out of stack logs and outputs, and passes it to the Lambda as `SPOONACULAR_API_KEY`. Leave it empty to turn that tab off.
+
+The **Groq AI** tab calls Groq on its free tier. Make a free API key in the Groq console and set `GROQ_API_KEY` the same way. The stack defines the `GroqApiKey` parameter with `NoEcho: true` and passes it as `GROQ_API_KEY`. Leave it empty to turn that tab off. To change a key later, deploy the stack again with the new value.
 
 SAM uploads the Lambda package using the credentials running `sam deploy`. CloudFormation then reads that package using its execution role. These parameters reconnect the stack to the retained user pool; SAM creates or updates the Function URL, Lambda, both Cognito app clients, and the single `InventoryTable`. The stack's `ApiUrl` output is the Function URL. Put it in `apiBaseUrl` in `public-pages/runtime-config.json`, `public-aws/runtime-config.json`, `public-ios/runtime-config.json`, and `public-android/runtime-config.json`, without a trailing slash, then rebuild Pages and the mobile apps. Update the Home Assistant REST command to the same base also; see [Scanner path](scanner.md).
 

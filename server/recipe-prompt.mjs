@@ -1,4 +1,4 @@
-import { mealTypes, recipeNoteLimit, recipeRequest, recipeTimeLimits } from '../src/app/recipes.js';
+import { mealTypes, recipeNoteLimit, recipeProviders, recipeRequest, recipeTimeLimits } from '../src/app/recipes.js';
 
 export const recipeQuotaSk = 'SETTINGS#RECIPES';
 export const recipeTimeoutMs = 15_000;
@@ -15,6 +15,9 @@ export function pacificDate(date = new Date()) {
 export function parseRecipeInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  if (input.provider !== undefined && !recipeProviders.includes(input.provider)) {
+    return { ok: false, error: 'Choose a recipe source from the list.' };
   }
   if (input.mealType !== undefined && !mealTypes.includes(input.mealType)) {
     return { ok: false, error: 'Choose a meal type from the list.' };

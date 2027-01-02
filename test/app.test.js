@@ -546,7 +546,11 @@ test('the Recipes page asks for food before it offers suggestions', async () => 
   assert.match(stock, /checked=""/);
   assert.match(stock, /Any meal/);
   assert.match(stock, /Up to 30 minutes/);
-  assert.match(stock, /daily limit of 30/);
+  assert.match(stock, /role="tablist"[^>]*aria-label="Recipe source"/);
+  assert.match(stock, /aria-selected="true"[^>]*>Spoonacular</);
+  assert.match(stock, /aria-selected="false"[^>]*>Groq AI</);
+  assert.match(stock, /<p class="profile-note">Daily limit: 45 Spoonacular points\.<\/p>/);
+  assert.doesNotMatch(stock, /daily limit of 30\./);
   assert.doesNotMatch(stock, /No food in the kitchen yet/);
 });
 
@@ -559,17 +563,31 @@ test('recipe cards show ingredients, missing items, steps, and the safety note',
     { title: 'Milk oats', description: 'Warm oats.', timeMinutes: 10, servings: 2, ingredients: ['Milk', 'Oats'], missingIngredients: ['Honey'], steps: ['Cook.', 'Serve.'] },
     { title: 'Quick toast', description: '', timeMinutes: 0, servings: 0, ingredients: ['Bread'], missingIngredients: [], steps: ['Toast.'] },
   ];
-  const html = renderToStaticMarkup(createElement(RecipeCards, { recipes }));
+  const html = renderToStaticMarkup(createElement(RecipeCards, { recipes, provider: 'groq' }));
   assert.match(html, /Milk oats/);
   assert.match(html, /10 min/);
   assert.match(html, /2 servings/);
   assert.match(html, /From your kitchen/);
   assert.match(html, /You’ll also need/);
   assert.match(html, /Honey/);
+  assert.match(html, /Recipe ideas come from an AI model/);
   assert.match(html, /Check for food allergies/);
   assert.match(html, /Quick toast/);
   assert.doesNotMatch(html, /1 servings/);
+  assert.doesNotMatch(html, /spoonacular\.com/);
   assert.equal(renderToStaticMarkup(createElement(RecipeCards, { recipes: [] })), '');
+
+  const fromSpoonacular = [{
+    ...recipes[0], sourceName: 'Example Kitchen', sourceUrl: 'https://example.com/milk-oats', image: 'https://img.example.com/oats.jpg',
+  }];
+  const spoonacularHtml = renderToStaticMarkup(createElement(RecipeCards, { recipes: fromSpoonacular, provider: 'spoonacular' }));
+  assert.match(spoonacularHtml, /class="recipe-image" src="https:\/\/img\.example\.com\/oats\.jpg" alt=""/);
+  assert.match(spoonacularHtml, /<a href="https:\/\/example\.com\/milk-oats" target="_blank" rel="noreferrer">Example Kitchen<\/a>/);
+  assert.match(spoonacularHtml, /Recipes come from Spoonacular and the original recipe sites\./);
+  assert.match(spoonacularHtml, /href="https:\/\/spoonacular\.com\/food-api"[^>]*>Spoonacular<\/a>/);
+  assert.doesNotMatch(spoonacularHtml, /AI model/);
+  const noSource = renderToStaticMarkup(createElement(RecipeCards, { recipes: [recipes[1]], provider: 'spoonacular' }));
+  assert.doesNotMatch(noSource, /recipe-image|recipe-source/);
 });
 
 test('the app source still exports App', async () => {

@@ -7,7 +7,7 @@ import { productLookupRoute, productsRoute } from './routes/products.mjs';
 import { inventoryResetRoute } from './routes/reset.mjs';
 import { scansRoute, stockRoute } from './routes/scans.mjs';
 import { labelsRoute } from './routes/labels.mjs';
-import { recipesRoute } from './routes/recipes.mjs';
+import { recipeUsageRoute, recipesRoute } from './routes/recipes.mjs';
 import { parseSpacePath, spaceList } from '../src/spaces.js';
 import { json, runWithSpace, scannerPath, setAdminCheck, setReset, setStore, store as activeStore } from './routes/shared.mjs';
 import { readBody } from './read-body.mjs';
@@ -102,6 +102,7 @@ const server = createServer(async (req, res) => {
         }
         if (method === 'POST' && routePath === '/api/stock') return await respond(res, await stockRoute(input, activeStore.write));
         if (method === 'POST' && routePath === '/api/labels') return await respond(res, await labelsRoute(input, activeStore.write));
+        if (method === 'GET' && routePath === '/api/recipes/usage') return await respond(res, await recipeUsageRoute());
         if (method === 'POST' && routePath === '/api/recipes') return await respond(res, await recipesRoute(input));
         return await respond(res, json(404, { error: 'Not found.' }));
       });
